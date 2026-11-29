@@ -690,7 +690,10 @@ def _turns(conn, viewer: dict, provider: dict, conv: dict, adapter: adapters.Ada
                 # relaxed schemas (adapters.base.parameters): put back what the model left out, as run_tool does
                 args = fill_defaults(card_tool.input_schema, args)
                 key = cards.spec_key(args)
-                if key in shown:
+                valid_types = (*cards.TYPES, *cards.TYPES_V2, cards.PRODUCT_TYPE) if v2 else cards.TYPES
+                if args.get("type") not in valid_types:
+                    card, status, text = None, "error", f"ValueError: type 只能是 {' / '.join(valid_types)}"
+                elif key in shown:
                     card, status, text = None, "done", "这张卡片这一轮已经显示过了，直接基于已有卡片回答。"
                 elif len(shown) >= MAX_CARDS_PER_TURN:
                     card, status, text = None, "done", f"这一轮已经显示了 {MAX_CARDS_PER_TURN} 张卡片（达到上限），直接用文字回答即可。"
