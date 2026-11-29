@@ -72,8 +72,12 @@ struct TrendsView: View {
       DispatchQueue.main.async {
         guard let r = TrendsLink.shared.take() else { return }
         mode = r.mode
-        path = [.all(r.mode)]
         store.apply(r)
+        if let metric = r.metric, r.mode == .metrics {
+          path = [.all(r.mode), .metric(metric)]
+        } else {
+          path = [.all(r.mode)]
+        }
       }
     }
   }

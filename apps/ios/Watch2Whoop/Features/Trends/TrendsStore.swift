@@ -48,12 +48,16 @@ final class TrendsLink: ObservableObject {
     /// nil = keep the tab's range.
     var range: TrendRange?
     var mode: TrendsView.Mode = .metrics
+    /// When set in `.metrics` mode, push directly to that metric's level-3 page.
+    var metric: String? = nil
   }
 
   @Published private(set) var pending: Request?
 
-  /// This mode, up to today, in the range the tab has.
-  func open(mode: TrendsView.Mode) { pending = Request(end: nil, range: nil, mode: mode) }
+  /// This mode (optionally ending on `end` and opening `metric`), in the range the tab has.
+  func open(mode: TrendsView.Mode, end: String? = nil, metric: String? = nil) {
+    pending = Request(end: end, range: nil, mode: mode, metric: metric)
+  }
 
   /// The pending request, once.
   func take() -> Request? {

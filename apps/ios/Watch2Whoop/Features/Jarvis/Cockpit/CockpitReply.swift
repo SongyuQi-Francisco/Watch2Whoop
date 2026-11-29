@@ -43,6 +43,7 @@ enum CockpitReply: Equatable {
   struct Primary: Equatable {
     var title: String
     var page: String
+    var card: JSONValue? = nil
   }
 
   /// 「已记到午餐」: what was logged, its kcal and macros, and the day's kcal before and after.

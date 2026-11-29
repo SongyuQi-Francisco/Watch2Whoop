@@ -44,6 +44,7 @@ GROUPS = {
 PAGE_GROUPS = {
     "today": ("body", "training", "home"),
     "trends": ("body",),
+    "circles": ("body",),
     "food": ("nutrition", "recipes"),
     "food.diet": ("nutrition", "recipes"),
     "food.recipes": ("recipes", "nutrition"),
