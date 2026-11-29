@@ -12,6 +12,10 @@ tags it and the workflow publishes this section as the release notes. The Flutte
 
 1.0.9 (build 10) was never released: its content ships in 2.0.0, and the `## 1.0.9` section below is a development record only. 1.0.9 从未发布：它的内容并入 2.0.0 一起发布，下面 `## 1.0.9` 一节只是开发记录。
 
+## Unreleased
+
+- 「我」页首屏主圆环从同步天数更换为主打功能「身体年龄」（270° 衰老速度刻度环，内显身体年龄、较实际年龄差值与衰老速度），圆环下方新增核心影响因子 2×2 子指标卡片（按影响年数排序展示前 4 项及双向贡献条），点击直达完整身体年龄详情页；同步入口保留在顶部同步胶囊与「同步中心」行。 / Replaced the Me tab's hero dial with Body Age (a 270° pace-of-aging tick dial showing body age, delta vs actual age, and aging pace) plus a 2×2 key-factor sub-metric grid directly beneath the ring, opening the full Body Age view on tap; sync status remains in the header capsule and Sync center row.
+
 ## 2.1.0
 
 iPhone 界面重做（五个新 tab、各页新首屏、今天和身体分三层、Jarvis 座舱、同步中心），和第一版 Apple Watch app（训练记组、今天一眼、快记、按住说话、三个表盘小组件）一起发布。
