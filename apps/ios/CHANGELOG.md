@@ -15,6 +15,8 @@ tags it and the workflow publishes this section as the release notes. The Flutte
 ## Unreleased
 
 - 「我」页首屏主圆环从同步天数更换为主打功能「身体年龄」（270° 衰老速度刻度环，内显身体年龄、较实际年龄差值与衰老速度），圆环下方新增核心影响因子 2×2 子指标卡片（按影响年数排序展示前 4 项及双向贡献条），点击直达完整身体年龄详情页；同步入口保留在顶部同步胶囊与「同步中心」行。 / Replaced the Me tab's hero dial with Body Age (a 270° pace-of-aging tick dial showing body age, delta vs actual age, and aging pace) plus a 2×2 key-factor sub-metric grid directly beneath the ring, opening the full Body Age view on tap; sync status remains in the header capsule and Sync center row.
+- 修复 Jarvis 座舱短回答点主按钮进睡眠、身体年龄、化验、补剂、数据状态、个人资料等弹层页时不弹出的问题，并在座舱跳转时保留卡片里的日期与指标参数。 / Fixed Jarvis cockpit primary buttons failing to present detail sheets (sleep, body age, lab, supplements, data status, profile), and passed card dates and metrics through from the cockpit.
+- Jarvis 卡片按钮新增支持打开日记、圈子、「我」、同步中心、消息中心和更新记录 6 个 app 已有页面；「看趋势」按钮随 tab 改名为「打开身体」，并在打开身体页时带入卡片里的指标和日期；「设置性别」按钮改为通用的「个人资料」。 / Jarvis card buttons can now open six more existing app destinations (Journal, Circles, Me, Sync center, Messages, What's new); the "See trends" button is renamed to "Open body" and passes the card's metric and end date into the Body tab; "Set your sex" is now "Profile".
 
 ## 2.1.0
 

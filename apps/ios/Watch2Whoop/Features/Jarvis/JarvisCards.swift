@@ -1,3 +1,4 @@
+import os
 import SwiftUI
 
 /// Interactive cards in the Jarvis chat (body_engine ai/cards.py, `card` events). The server builds every card from the
@@ -103,10 +104,10 @@ enum JarvisCards {
     switch page {
     case "record.training": return tr("去记录", "Log it")
     case "food": return tr("打开饮食", "Open food")
-    case "trends": return tr("看趋势", "See trends")
+    case "trends": return tr("打开身体", "Open body")
     case "today": return tr("回到今天", "Back to today")
     case "sleep": return tr("睡眠详情", "Sleep detail")
-    case "profile": return tr("设置性别", "Set your sex")
+    case "profile": return tr("个人资料", "Profile")
     case "food.recipes": return tr("全部食谱", "All recipes")
     case "food.shopping": return tr("打开采购", "Open shopping")
     case "recipe": return tr("打开食谱", "Open recipe")
@@ -115,6 +116,12 @@ enum JarvisCards {
     case "trends.report": return tr("打开报告", "Open report")
     case "supplements": return tr("我的补剂", "My supplements")
     case "data_status": return tr("数据状态", "Data status")
+    case "journal": return tr("打开日记", "Open journal")
+    case "circles": return tr("打开圈子", "Open circles")
+    case "me": return tr("打开「我」", "Open Me")
+    case "sync_center": return tr("同步中心", "Sync center")
+    case "inbox": return tr("消息中心", "Messages")
+    case "whats_new": return tr("更新记录", "What's new")
     default: return nil
     }
   }
@@ -217,22 +224,41 @@ struct JarvisCardView: View {
     }
   }
 
+  private static let log = Logger(subsystem: "org.watch2whoop.native", category: "JarvisCards")
+
   private struct Act { let label: String; let send: Bool; let run: () -> Void }
 
   private var buttons: [Act] {
     (card["actions"]?.array ?? []).compactMap { a in
       switch a["kind"]?.string {
       case "open":
-        guard let p = a["page"]?.string, let l = JarvisCards.openLabel(p) else { return nil }
+        guard let p = a["page"]?.string else {
+          Self.log.debug("Skipping Jarvis card open action with missing page key")
+          return nil
+        }
+        guard let l = JarvisCards.openLabel(p) else {
+          Self.log.debug("Skipping Jarvis card open action with unknown page: \(p, privacy: .public)")
+          return nil
+        }
         return Act(label: l, send: false) { open(p, card) }
       case "send":
         if let k = a["key"]?.string {
-          guard let (l, t) = JarvisCards.send(k, card) else { return nil }
+          guard let (l, t) = JarvisCards.send(k, card) else {
+            if k != "record_price" {
+              Self.log.debug("Skipping Jarvis card send action with unknown key: \(k, privacy: .public)")
+            }
+            return nil
+          }
           return Act(label: l, send: true) { send(t) }
         }
-        guard let l = a["label"]?.string, let t = a["text"]?.string, !l.isEmpty, !t.isEmpty else { return nil }
+        guard let l = a["label"]?.string, let t = a["text"]?.string, !l.isEmpty, !t.isEmpty else {
+          Self.log.debug("Skipping Jarvis card send action with empty label or text")
+          return nil
+        }
         return Act(label: l, send: true) { send(t) }
       default:
+        let kind = a["kind"]?.string ?? "<missing>"
+        Self.log.debug("Skipping Jarvis card action with unknown kind: \(kind, privacy: .public)")
         return nil
       }
     }

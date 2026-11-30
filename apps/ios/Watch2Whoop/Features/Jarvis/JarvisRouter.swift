@@ -74,8 +74,10 @@ final class JarvisRouter: ObservableObject {
 
   private(set) var chat: JarvisChat?
   private(set) var session: AccountSession?
-  /// Switches the tab bar (a card's 「看趋势」…); set by the layer.
+  /// Switches the tab bar (a card's 「打开身体」…); set by the layer.
   var selectTab: ((AppTab) -> Void)?
+  /// Opens an app-level route (journal, circles, sync center, inbox, what's new); set by the layer.
+  var openAppRoute: ((AppModel.Route) -> Void)?
   private var toastTask: Task<Void, Never>?
   /// The question a camera photo goes into the chat with, for the user to send (一键小票); nil = the 拍照 key's way.
   private var photoPrompt: String?
@@ -298,14 +300,58 @@ final class JarvisRouter: ObservableObject {
     else { chat.insertVoice(take.text, correction: correction) }
   }
 
-  /// Where a card's button goes: the sheets over the chat, or a tab and what that tab should show.
+  /// Where a card's button goes: the sheets over the chat/cockpit, a tab with its link request, or an app-level route.
   enum Route: Equatable {
     case detail(JarvisDetail)
     case tab(AppTab, JarvisPageLink.Request?)
+    case app(AppModel.Route)
   }
 
-  /// `card`: the card or the row the button is on (a lab's key, a night's date, a recipe's id). The page keys are
-  /// cards.OPEN_PAGES plus `explain.<metric>` from a card's own title.
+  /// Composite metric ids that `MetricCatalog` handles directly (besides every `TrendDay.conf` key).
+  private static let compositeMetrics: Set<String> = [
+    "training_load", "azm", "vol", "hr_zones", "sleep_regularity", "recovery_vs_strain",
+  ]
+
+  /// Extracts a valid `MetricCatalog` metric id from a card payload for opening the Body tab directly on that metric.
+  static func trendMetric(for card: JSONValue?) -> String? {
+    guard let card else { return nil }
+    let raw: String?
+    if let m = card["metric"]?.string, !m.isEmpty {
+      raw = m
+    } else {
+      switch card["type"]?.string {
+      case "weight": raw = "weight"
+      case "strain": raw = "strain"
+      case "vo2max": raw = "vo2max"
+      case "hr_zones": raw = "hr_zones"
+      default: raw = nil
+      }
+    }
+    guard let raw else { return nil }
+    let normalized: String
+    switch raw {
+    case "rhr": normalized = "resting_hr"
+    case "sleep": normalized = "sleep_hours"
+    case "ctl", "atl": normalized = "training_load"
+    default: normalized = raw
+    }
+    return (TrendDay.conf(normalized) != nil || compositeMetrics.contains(normalized)) ? normalized : nil
+  }
+
+  /// Extracts an ISO date (`YYYY-MM-DD`) end date from a card payload (`trend.end`, `end`, `date`, or `dates.last`).
+  static func trendEnd(for card: JSONValue?) -> String? {
+    guard let card else { return nil }
+    let candidate = card["trend"]?["end"]?.string
+      ?? card["end"]?.string
+      ?? card["date"]?.string
+      ?? card["dates"]?.array?.last?.string
+    guard let candidate, candidate.count >= 10 else { return nil }
+    let day = String(candidate.prefix(10))
+    return day.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil ? day : nil
+  }
+
+  /// `card`: the card or the row the button is on (a lab's key, a night's date, a recipe's id, a trend's metric/end).
+  /// The page keys are cards.OPEN_PAGES plus `explain.<metric>` from a card's own title.
   static func route(page p: String, card: JSONValue?, circles: Bool) -> Route {
     let foodTab: AppTab = .record   // 2.0.1: 饮食 is a segment of 记录 (AppTab.landing)
     if p.hasPrefix("explain.") {
@@ -319,13 +365,19 @@ final class JarvisRouter: ObservableObject {
     case "sleep": return .detail(.sleep(date: card?["date"]?.string))
     case "healthspan": return .detail(.bodyAge)
     case "today": return .tab(.today, nil)
-    case "trends": return .tab(.trends, .trends(.metrics))
-    case "trends.report": return .tab(.trends, .trends(.report))
+    case "trends": return .tab(.trends, .trends(.metrics, end: trendEnd(for: card), metric: trendMetric(for: card)))
+    case "trends.report": return .tab(.trends, .trends(.report, end: trendEnd(for: card), metric: nil))
     case "record.training": return .tab(.record, .training)
     case "food": return .tab(foodTab, .food(.diet))
     case "food.shopping": return .tab(foodTab, .food(.shopping))
     case "food.recipes": return .tab(foodTab, .food(.recipes))
     case "recipe": return .tab(foodTab, .food(.recipe(id: card?["id"]?.string ?? "")))
+    case "me": return .tab(.me, nil)
+    case "journal": return .app(.journal)
+    case "circles": return .app(.circles(post: nil))
+    case "sync_center": return .app(.syncCenter)
+    case "inbox": return .app(.inbox(item: nil))
+    case "whats_new": return .app(.whatsNew)
     default: return .tab(.record, nil)
     }
   }
@@ -334,11 +386,22 @@ final class JarvisRouter: ObservableObject {
   func open(page p: String, card: JSONValue? = nil) {
     switch Self.route(page: p, card: card, circles: session?.circlesTab ?? false) {
     case .detail(let d):
+      if sheet != .chat { sheet = nil }
       detail = d
     case .tab(let tab, let request):
+      detail = nil
       sheet = nil
       if let request { JarvisPageLink.shared.ask(request, circles: session?.circlesTab ?? false) }
       selectTab?(tab)
+    case .app(let r):
+      let hadSheet = sheet != nil || detail != nil
+      detail = nil
+      sheet = nil
+      if hadSheet {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.openAppRoute?(r) }
+      } else {
+        openAppRoute?(r)
+      }
     }
   }
 
