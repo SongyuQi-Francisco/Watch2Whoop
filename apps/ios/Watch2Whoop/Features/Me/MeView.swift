@@ -36,6 +36,8 @@ private struct MeScreen: View {
   @State private var devPage: MePage?
   /// 谁能看我, pushed from the 共享 face (2.1.0).
   @State private var openAudience = false
+  /// Incremented when a sheet closes so `MeGlance` refreshes body age (e.g. after setting a birthday in Profile).
+  @State private var glanceRefresh = 0
 
   private var menu: MeMenu {
     let server = session.config.server
@@ -52,8 +54,8 @@ private struct MeScreen: View {
     ScrollViewReader { proxy in
       ScrollView(.vertical, showsIndicators: false) {
         VStack(alignment: .leading, spacing: 18) {
-          // 2.0.1 (`07-me`): no page title; the first glance, then the rows of 我 below the fold
-          MeGlance(session: session, inbox: inbox, run: glanceActions).padding(.bottom, 40)
+          // 2.0.1 (`07-me`): no page title; the first glance (body age + factors + faces), then the rows of 我 below
+          MeGlance(session: session, inbox: inbox, run: glanceActions, refreshTick: glanceRefresh).padding(.bottom, 18)
           ForEach(Array(groups.enumerated()), id: \.offset) { i, g in
             if i == groups.count - 1 && !session.meLinks.isEmpty { links }   // the server's rows, before the last group
             MeRowGroup(group: g, menu: menu, perform: perform).id(i == groups.count - 1 ? "me-end" : "me-\(i)")
@@ -95,7 +97,10 @@ private struct MeScreen: View {
       await loadAccountRows()
       await inbox.refresh()
     }
-    .sheet(item: $sheet, onDismiss: { Task { await countUnsent(); await loadAccountRows() } }) { s in
+    .sheet(item: $sheet, onDismiss: {
+      glanceRefresh += 1
+      Task { await countUnsent(); await loadAccountRows() }
+    }) { s in
       MeSheetView(sheet: s).environmentObject(session).environmentObject(app)
     }
     .sheet(isPresented: Binding(get: { handbook != nil }, set: { if !$0 { handbook = nil } })) {
@@ -187,6 +192,7 @@ private struct MeScreen: View {
   private var glanceActions: MeGlanceActions {
     MeGlanceActions(
       profile: { sheet = .profile },
+      bodyAge: { sheet = .bodyAge },
       syncCenter: { app.route = .syncCenter },
       syncNow: { Task { _ = await HealthSyncService.shared.syncNow() } },
       inbox: { openInbox = true },
