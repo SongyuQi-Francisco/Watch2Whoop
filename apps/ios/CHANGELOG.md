@@ -12,6 +12,11 @@ tags it and the workflow publishes this section as the release notes. The Flutte
 
 1.0.9 (build 10) was never released: its content ships in 2.0.0, and the `## 1.0.9` section below is a development record only. 1.0.9 从未发布：它的内容并入 2.0.0 一起发布，下面 `## 1.0.9` 一节只是开发记录。
 
+## Unreleased
+
+- 修复 Jarvis 座舱短回答点主按钮进睡眠、身体年龄、化验、补剂、数据状态、个人资料等弹层页时不弹出的问题，并在座舱跳转时保留卡片里的日期与指标参数。 / Fixed Jarvis cockpit primary buttons failing to present detail sheets (sleep, body age, lab, supplements, data status, profile), and passed card dates and metrics through from the cockpit.
+- Jarvis 卡片按钮新增支持打开日记、圈子、「我」、同步中心、消息中心和更新记录 6 个 app 已有页面；「看趋势」按钮随 tab 改名为「打开身体」，并在打开身体页时带入卡片里的指标和日期；「设置性别」按钮改为通用的「个人资料」。 / Jarvis card buttons can now open six more existing app destinations (Journal, Circles, Me, Sync center, Messages, What's new); the "See trends" button is renamed to "Open body" and passes the card's metric and end date into the Body tab; "Set your sex" is now "Profile".
+
 ## 2.1.0
 
 iPhone 界面重做（五个新 tab、各页新首屏、今天和身体分三层、Jarvis 座舱、同步中心），和第一版 Apple Watch app（训练记组、今天一眼、快记、按住说话、三个表盘小组件）一起发布。

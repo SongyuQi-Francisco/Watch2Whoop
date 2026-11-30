@@ -27,10 +27,11 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
+from ..client import policy as client_policy
 from ..i18n import L, lang
 from ..rollout import flags
 from .. import deps
-from . import asr, catalog, chat, choice, crypto, fallback, oauth, posture, providers, quota_cards, runs, tokens, voice_fix
+from . import asr, cards, catalog, chat, choice, crypto, fallback, oauth, posture, providers, quota_cards, runs, tokens, voice_fix
 from . import watch
 from . import posture_params
 from . import quota_cards_params as qcp
@@ -410,23 +411,28 @@ def _sse_response(body) -> StreamingResponse:
 
 
 @router.post("/v1/assistant/chat")
-def post_chat(body: ChatIn, viewer=Depends(stream_voice_user)):
+def post_chat(body: ChatIn, request: Request, viewer=Depends(stream_voice_user)):
     """In-Today-page chat: uses the current user's own default API provider. Returns text/event-stream:
     conversation -> text (many) -> tool / usage -> confirm (a write awaits confirmation, the stream ends here) or done; error on failure.
     Not set up / subscription type / budget used up: 409 / 402, detail = {code, message, assistant_url?}.
     page "watch" (and every request with the Apple Watch's token): short answers for the watch screen (watch.py)."""
     # A read-only login can chat too (read tools work as usual), write tools are rejected (chat.py decides by token_scopes)
+    extended_pages = cards.supports_extended_pages(client_policy.client_of(request, viewer))
     return _start_run(viewer, lambda conn: chat.start_chat(conn, viewer, body.message,
                                                            [i.model_dump() for i in body.images], body.conversation_id,
-                                                           page=body.page, purpose=body.purpose))
+                                                           page=body.page, purpose=body.purpose,
+                                                           extended_pages=extended_pages))
 
 
 @router.post("/v1/assistant/chat/confirm")
-def post_confirm(body: ConfirmIn, viewer=Depends(stream_voice_user)):
+def post_confirm(body: ConfirmIn, request: Request, viewer=Depends(stream_voice_user)):
     """Confirm / reject a pending write, then continue the conversation (also SSE)."""
+    extended_pages = cards.supports_extended_pages(client_policy.client_of(request, viewer))
+
     def start(conn):
         row, conv, provider, adapter = chat.prepare_confirm(conn, viewer, body.call_id, body.approve)
-        return conv["id"], chat.confirm_events(conn, viewer, row, conv, provider, adapter, body.approve)
+        return conv["id"], chat.confirm_events(conn, viewer, row, conv, provider, adapter, body.approve,
+                                               extended_pages=extended_pages)
     return _start_run(viewer, start)
 
 

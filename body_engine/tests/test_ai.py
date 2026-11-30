@@ -603,6 +603,7 @@ def test_v2_diet_cards(client, world, setup, dsn, monkeypatch, v2):
     ids, tok = world
     from body_engine.assistant import meals, recipe_seed, recipes
     _fake_day(monkeypatch)
+    monkeypatch.setattr(chat_mod, "MAX_CARDS_PER_TURN", 10)   # exercise all 5 diet card builders in one turn
     with db(dsn) as c:
         r = recipes.create_recipe(c, ids["A"], {
             "name": "测试鸡胸饭", "slots": ["lunch"], "tags": ["鸡肉"], "prep_min": 10, "cook_min": 15, "servings": 2,
@@ -732,22 +733,25 @@ def test_product_card_needs_its_own_flag(client, world, setup, v2):
 def test_product_card_after_save_product_and_on_request(client, world, setup, dsn, product_card):
     ids, tok = world
     FakeAdapter.script = [{"tool_calls": [{"id": "sp", "name": "save_product", "args": _save_product_args(name="测试希腊酸奶二号")}]},
-                          {"tool_calls": [{"id": "p1", "name": "show_card", "args": SC(type="product", metric="测试希腊酸奶二号")}]},
-                          {"text": "好"}]
-    evs = sse(chat(client, tok["A"], "存一下这个酸奶，再给我看看").text)
+                          {"text": "存好了"}]
+    evs = sse(chat(client, tok["A"], "存一下这个酸奶").text)
+    conv_id = evs[0][1]["id"]
     first = FakeAdapter.calls[0]
     assert f"{cards.PROMPT_PRODUCT}\n\n## 用户\n" in first["system"] and first["tools"][-1] == cards.NAME
-    got = [d["card"] for e, d in evs if e == "card"]
+    FakeAdapter.script = [{"tool_calls": [{"id": "p1", "name": "show_card", "args": SC(type="product", metric="测试希腊酸奶二号")}]},
+                          {"text": "好"}]
+    evs2 = sse(chat(client, tok["A"], "再给我看看这个酸奶", conversation_id=conv_id).text)
+    got = [d["card"] for e, d in (*evs, *evs2) if e == "card"]
     assert [c["type"] for c in got] == ["product", "product"]            # after the save, and the one the model asked for
     for c in got:
         assert c["name"] == "测试希腊酸奶二号" and c["nutrition"]["per100"]["kcal"] == 97 and c["nutrition"]["serving"]["kind"] == "pack"
         assert c["stores"] == [] and c["history"] is None and c["pantry"] == []          # nothing recorded: the blocks are not there
         assert {"kind": "send", "key": "record_price"} in c["actions"] and {"kind": "send", "key": "log_product"} in c["actions"]
-    last = {r["id"]: r for r in FakeAdapter.calls[2]["history"][-1]["content"]}["p1"]
+    last = {r["id"]: r for r in FakeAdapter.calls[-1]["history"][-1]["content"]}["p1"]
     assert last["content"].startswith("已显示商品卡「测试希腊酸奶二号」") and "拍价签或小票" in last["content"] and not last["is_error"]
     with db(dsn) as c:
         rows = c.execute("SELECT tool, card IS NOT NULL AS has FROM ai_tool_calls WHERE conversation_id = %s ORDER BY id",
-                         (evs[0][1]["id"],)).fetchall()
+                         (conv_id,)).fetchall()
     assert [(r["tool"], r["has"]) for r in rows] == [("save_product", True), ("show_card", True)]   # stored: a reopened chat draws them
 
 
@@ -1190,3 +1194,78 @@ def test_gemini_api_adapter_cached_tokens():
     assert usage["input_tokens"] == 400
     assert usage["cache_read_tokens"] == 600
     assert usage["output_tokens"] == 200
+
+
+def test_confirm_undo_emits_auto_card(client, world, setup, dsn, monkeypatch, v2):
+    """B2: confirming an undo tool listed in AUTO_V2 emits its automatic card and stores it on ai_tool_calls."""
+    ids, tok = world
+    _fake_day(monkeypatch)
+    monkeypatch.setattr(chat_mod, "run_tool", lambda conn, uid, ch, name, args, **kw: {"undone": True})
+    FakeAdapter.script = [{"tool_calls": [{"id": "u1", "name": "undo_meal_log", "args": {"log_id": 1}}]}]
+    evs = sse(chat(client, tok["A"], "撤销刚才那餐").text)
+    assert evs[-1][0] == "confirm"
+    call_id = evs[-1][1]["calls"][0]["call_id"]
+    FakeAdapter.script = [{"text": "已撤销。"}]
+    evs2 = sse(client.post("/v1/assistant/chat/confirm", headers=H(tok["A"]),
+                           json={"call_id": call_id, "approve": True}).text)
+    got = [d["card"] for e, d in evs2 if e == "card"]
+    assert [c["type"] for c in got] == ["meal"], evs2
+    with db(dsn) as c:
+        row = c.execute("SELECT card FROM ai_tool_calls WHERE id = %s", (call_id,)).fetchone()
+    assert row["card"] and row["card"]["type"] == "meal"
+
+
+def test_chat_version_gate_for_new_open_pages(client, world, setup, v2):
+    """iOS native 2.1.1+ gets the 6 new OPEN_PAGES; 2.1.0, web and headerless requests stay on the 14 legacy pages."""
+    _, tok = world
+    action_call = [{"tool_calls": [{"id": "a1", "name": "show_card",
+                                    "args": {"type": "actions", "buttons": [{"page": "sync_center"}]}}]},
+                   {"text": "好"}]
+
+    # Headerless -> blocked
+    FakeAdapter.script = list(action_call)
+    evs_none = sse(client.post("/v1/assistant/chat", headers=H(tok["A"]), json={"message": "看同步"}).text)
+    assert cards.PROMPT_PAGES_211 not in FakeAdapter.calls[-2]["system"]
+    assert not [d for e, d in evs_none if e == "card"]
+
+    # iOS 2.1.0 -> blocked
+    FakeAdapter.script = list(action_call)
+    h210 = {**H(tok["A"]), "X-App-Client": "ios-native", "X-App-Version": "2.1.0", "X-App-Build": "12"}
+    evs_210 = sse(client.post("/v1/assistant/chat", headers=h210, json={"message": "看同步"}).text)
+    assert cards.PROMPT_PAGES_211 not in FakeAdapter.calls[-2]["system"]
+    assert not [d for e, d in evs_210 if e == "card"]
+
+    # Web cookie session -> blocked
+    client.cookies.clear()
+    client.post("/v1/web/login", json={"token": tok["A"]})
+    FakeAdapter.script = list(action_call)
+    evs_web = sse(client.post("/v1/assistant/chat", headers={"X-Body-Web": "1"}, json={"message": "看同步"}).text)
+    client.cookies.clear()
+    assert cards.PROMPT_PAGES_211 not in FakeAdapter.calls[-2]["system"]
+    assert not [d for e, d in evs_web if e == "card"]
+
+    # iOS 2.1.1 -> allowed
+    FakeAdapter.script = list(action_call)
+    h211 = {**H(tok["A"]), "X-App-Client": "ios-native", "X-App-Version": "2.1.1", "X-App-Build": "13"}
+    evs_211 = sse(client.post("/v1/assistant/chat", headers=h211, json={"message": "看同步"}).text)
+    assert cards.PROMPT_PAGES_211 in FakeAdapter.calls[-2]["system"]
+    got = [d["card"] for e, d in evs_211 if e == "card"]
+    assert len(got) == 1 and got[0]["actions"] == [{"kind": "open", "page": "sync_center"}]
+
+
+def test_api_provider_triggers_read_auto_and_caps_at_two_cards(client, world, setup, monkeypatch, v2):
+    """READ_AUTO fires for own API providers too, and a turn emits at most MAX_CARDS_PER_TURN (2) cards."""
+    _, tok = world
+    _fake_day(monkeypatch)
+    monkeypatch.setattr(chat_mod, "run_tool", lambda conn, uid, ch, name, args, **kw: {"ok": True})
+    FakeAdapter.script = [
+        {"tool_calls": [
+            {"id": "r1", "name": "get_nutrition_goals", "args": {"date": None}},
+            {"id": "r2", "name": "get_meal_templates", "args": {}},
+            {"id": "r3", "name": "list_recipes", "args": {"slot": None}},
+        ]},
+        {"text": "好"},
+    ]
+    evs = sse(chat(client, tok["A"], "看看饮食目标模板和菜谱").text)
+    got = [d["card"]["type"] for e, d in evs if e == "card"]
+    assert got == ["goals", "templates"] and len(got) == chat_mod.MAX_CARDS_PER_TURN == 2
