@@ -578,16 +578,28 @@ MANIFEST_REV = _manifest_rev()
 
 # ---------------------------------------------------------------- version negotiation
 def parse_cap_header(header: str | None) -> dict[str, Any]:
-    """Parse optional `X-App-Capabilities` header, e.g. `v2;rev=8a3f1c2e` or `v2;actions=workout.start,sync.start`."""
-    out: dict[str, Any] = {"protocol": None, "rev": None, "actions": None}
+    """Parse optional `X-App-Capabilities` header.
+    Accepts both `v2;rev=8a3f1c2e;actions=workout.start,sync.start` and compact `v2.2:actions,navigate`."""
+    out: dict[str, Any] = {"protocol": None, "rev": None, "actions": None, "features": None}
     if not header or not isinstance(header, str):
         return out
     for part in header.split(";"):
         token = part.strip()
         if not token:
             continue
-        if token.startswith("v") and token[1:].isdigit():
-            out["protocol"] = int(token[1:])
+        # Compact form: `v2.2:actions,navigate` or `v2:actions,navigate`
+        if ":" in token and "=" not in token:
+            head, _, tail = token.partition(":")
+            m = re.fullmatch(r"v(\d+)(?:\.\d+)*", head.strip(), re.I)
+            if m:
+                out["protocol"] = int(m.group(1))
+                feats = {x.strip().lower() for x in tail.split(",") if x.strip()}
+                if feats:
+                    out["features"] = feats
+                continue
+        m = re.fullmatch(r"v(\d+)(?:\.\d+)*", token, re.I)
+        if m:
+            out["protocol"] = int(m.group(1))
         elif "=" in token:
             k, _, v = token.partition("=")
             k, v = k.strip().lower(), v.strip()
@@ -595,6 +607,8 @@ def parse_cap_header(header: str | None) -> dict[str, Any]:
                 out["rev"] = v.lower()
             elif k == "actions" and v:
                 out["actions"] = {x.strip() for x in v.split(",") if x.strip()}
+            elif k == "features" and v:
+                out["features"] = {x.strip().lower() for x in v.split(",") if x.strip()}
     return out
 
 
@@ -630,8 +644,8 @@ def client_capabilities(client: client_policy.Client | None,
     """Pure negotiation: filter CAPABILITIES for `client`, `enabled_flags`, and optional `X-App-Capabilities`."""
     flags_set = set(enabled_flags) if enabled_flags is not None else set()
     actions_flag_on = FLAG in flags_set
-    can_ext = supports_extended_pages(client)
     can_act = actions_flag_on and supports_actions(client, cap_header)
+    can_ext = supports_extended_pages(client) or can_act
     parsed = parse_cap_header(cap_header)
     explicit_actions = parsed["actions"]
 
