@@ -252,12 +252,15 @@
  ],
  "ALWAYS_CONFIRM": [
   "apply_memory_changes",
+  "comment_circle_post",
+  "create_circle_invite",
   "delete_custom_exercise",
   "delete_journal_entry",
   "delete_lab_results",
   "delete_observation",
   "delete_supplement",
   "delete_workout",
+  "like_circle_post",
   "remove_product",
   "remove_shopping_items",
   "remove_staple",
@@ -650,6 +653,13 @@
   {
    "name": "undo_day_changes",
    "group": "training",
+   "scope": "training",
+   "writes": true,
+   "strict": true
+  },
+  {
+   "name": "start_workout_session",
+   "group": "app",
    "scope": "training",
    "writes": true,
    "strict": true
@@ -1110,10 +1120,52 @@
    "strict": true
   },
   {
+   "name": "get_circle_feed",
+   "group": "circles",
+   "scope": "scores",
+   "writes": false,
+   "strict": true
+  },
+  {
+   "name": "get_circle_leaderboard",
+   "group": "circles",
+   "scope": "scores",
+   "writes": false,
+   "strict": true
+  },
+  {
+   "name": "like_circle_post",
+   "group": "circles",
+   "scope": "scores",
+   "writes": true,
+   "strict": true
+  },
+  {
+   "name": "comment_circle_post",
+   "group": "circles",
+   "scope": "scores",
+   "writes": true,
+   "strict": true
+  },
+  {
+   "name": "create_circle_invite",
+   "group": "circles",
+   "scope": "scores",
+   "writes": true,
+   "strict": true
+  },
+  {
    "name": "log_water",
    "group": "nutrition",
    "scope": "nutrition",
    "writes": true,
+   "strict": true
+  },
+  {
+   "name": "get_water",
+   "group": "app",
+   "scope": "nutrition",
+   "writes": false,
    "strict": true
   },
   {
@@ -1156,6 +1208,34 @@
    "group": "help",
    "scope": "profile",
    "writes": false,
+   "strict": true
+  },
+  {
+   "name": "get_sync_status",
+   "group": "app",
+   "scope": "profile",
+   "writes": false,
+   "strict": true
+  },
+  {
+   "name": "get_inbox_summary",
+   "group": "app",
+   "scope": "profile",
+   "writes": false,
+   "strict": true
+  },
+  {
+   "name": "get_sharing_summary",
+   "group": "app",
+   "scope": "profile",
+   "writes": false,
+   "strict": true
+  },
+  {
+   "name": "update_profile_basics",
+   "group": "app",
+   "scope": "profile",
+   "writes": true,
    "strict": true
   }
  ],
@@ -1210,6 +1290,7 @@
   "swap_days",
   "replan_week",
   "undo_day_changes",
+  "start_workout_session",
   "get_healthspan",
   "get_stress",
   "get_strain_coach",
@@ -1273,16 +1354,26 @@
   "set_diet_constraint",
   "end_diet_constraint",
   "log_water",
+  "get_water",
   "set_home",
   "report_feedback",
   "list_feedback",
   "get_training_context",
   "get_week_review_context",
-  "get_playbook"
+  "get_playbook",
+  "get_sync_status",
+  "get_inbox_summary",
+  "get_sharing_summary",
+  "update_profile_basics"
  ],
  "CONSENT_EXCLUDED": [
+  "comment_circle_post",
+  "create_circle_invite",
   "get_cardio",
+  "get_circle_feed",
+  "get_circle_leaderboard",
   "get_ecg_list",
-  "get_friends_overview"
+  "get_friends_overview",
+  "like_circle_post"
  ]
 }

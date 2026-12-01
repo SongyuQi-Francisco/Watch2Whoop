@@ -29,10 +29,13 @@ from .goals.tools import TOOL_SPECS as GOAL_TOOL_SPECS
 from .grocery import pantry_auto
 from .grocery.tools import TOOL_SPECS as GROCERY_TOOL_SPECS
 from .i18n import use_lang
+from .inbox.tools import TOOL_SPECS as INBOX_TOOL_SPECS
 from .insights.tools import TOOL_SPECS as INSIGHT_TOOL_SPECS
+from .profile.tools import TOOL_SPECS as PROFILE_TOOL_SPECS
 from .records import lab_catalog
 from .records.tools import TOOL_SPECS as RECORD_TOOL_SPECS
 from .rules.tools import TOOL_SPECS as RULE_TOOL_SPECS
+from .sync.tools import TOOL_SPECS as SYNC_TOOL_SPECS
 from .toolspec import OPTIONAL_DEFAULTS
 from .training import manual as manual_workouts, overrides
 from .training.tools import TOOL_SPECS as TRAINING_TOOL_SPECS
@@ -59,6 +62,9 @@ reg.tools(WATER_TOOL_SPECS, legacy=True)  # daily water intake (issue #125)
 reg.tools(UI_TOOL_SPECS, legacy=True)  # the AI-first page: my Today and the focus (ui/, flag ui_ai_first, #279)
 reg.tools(FEEDBACK_TOOL_SPECS, legacy=True)  # root rules: bugs and feature requests to the developers
 reg.tools(SCENE_TOOL_SPECS, legacy=True)  # scene context tools + playbooks (issue #100)
+reg.tools(SYNC_TOOL_SPECS)  # personal sync status and missing days summary
+reg.tools(INBOX_TOOL_SPECS)  # personal message inbox summary
+reg.tools(PROFILE_TOOL_SPECS)  # read-only sharing summary and safe basic profile updates
 
 for module in (sparky_write, food_combine, overrides, manual_workouts, lab_catalog, water_store, pantry_auto, memory, memory_review):
     module.register_rollbacks(reg)

@@ -175,6 +175,9 @@ FLAGS: dict[str, str] = {
     "circle_rules": "圈子社区规则（App Store 1.2，friends/rules.py，迁移 1100）：建圈子、加入圈子、写评论之前要先同意一次 docs/legal/community-rules.md"
                     "（版本 friends/params.py RULES_VERSION，换版本要重新同意）；没同意时这些接口回 428，原生 app 先弹规则页；"
                     "旧的网页 / Flutter app 没有规则页，所以 2.0.0 强制升级之后再开；关着时和以前一样不用同意",
+    "jarvis_actions": "Jarvis 方案 B 阶段 2a（docs/jarvis-actions-design.md）：单一来源能力清单（ai/capabilities.py）、按客户端版本协商、"
+                      "页内对话 navigate_app 工具（SSE event: navigate，每轮最多 1 次）与卡片 do 动作（含旧版客户端自动降级）；"
+                      "关着时沿用现有 open / send 按钮，不注入 navigate_app",
 }
 
 
@@ -260,4 +263,5 @@ FLAG_META: dict[str, tuple[str, str]] = {
     "slim_mode": ("experiment", "2026-10-27"),
     "ui_ai_first": ("experiment", "2026-10-27"),
     "circle_rules": ("kill_switch", "2026-10-31"),
+    "jarvis_actions": ("experiment", "2026-12-02"),
 }

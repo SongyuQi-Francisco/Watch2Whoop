@@ -66,6 +66,8 @@ EXACT: dict[str, str] = {
     "登录已过期或已退出，请重新输入 token": "Your session expired or you signed out; enter the token again",
     "用户写 me 或数字 ID": "User must be me or a numeric ID",
     "写操作只能写给自己": "You can only write your own data",
+    "只能看自己的": "You can only view your own data",
+    "只能查自己的消息中心": "You can only view your own messages",
     "这个 token 没有 write 权限": "This token has no write permission",
     "这个登录没有 write 权限": "This sign-in has no write permission",
     "登录失败次数太多，请稍后再试": "Too many failed sign-ins; try again later",
