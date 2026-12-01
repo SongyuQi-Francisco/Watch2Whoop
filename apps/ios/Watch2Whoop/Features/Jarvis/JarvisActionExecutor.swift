@@ -14,6 +14,10 @@ enum JarvisActionKind: String, CaseIterable, Equatable, Hashable {
   case trainingHistoryOpen = "training_history.open"
   case exerciseLibraryOpen = "exercise_library.open"
   case bodySleepOpen = "body_sleep.open"
+  case foodScanPhoto = "food.scan_photo"
+  case groceryScanReceipt = "grocery.scan_receipt"
+  case circleLike = "circle.like"
+  case circleComment = "circle.comment"
 
   var defaultLabel: String {
     switch self {
@@ -27,6 +31,10 @@ enum JarvisActionKind: String, CaseIterable, Equatable, Hashable {
     case .trainingHistoryOpen: return tr("训练历史", "Training history")
     case .exerciseLibraryOpen: return tr("动作库", "Exercise library")
     case .bodySleepOpen: return tr("查看睡眠", "Open sleep")
+    case .foodScanPhoto: return tr("拍照记餐", "Photo meal log")
+    case .groceryScanReceipt: return tr("拍照记价", "Scan receipt")
+    case .circleLike: return tr("点赞动态", "Like post")
+    case .circleComment: return tr("评论动态", "Comment on post")
     }
   }
 }
@@ -307,6 +315,24 @@ final class JarvisActionExecutor: ObservableObject {
     case .bodySleepOpen:
       let end = JarvisRouter.trendEnd(for: params) ?? JarvisRouter.trendEnd(for: card)
       router?.openTab(.trends, request: .trends(.sleep, end: end, metric: nil))
+      JarvisHaptics.light.impactOccurred()
+      return .succeeded(toast: nil)
+
+    case .foodScanPhoto:
+      router?.detail = nil
+      router?.sheet = .mealPhoto
+      JarvisHaptics.light.impactOccurred()
+      return .succeeded(toast: nil)
+
+    case .groceryScanReceipt:
+      router?.open(page: "food.shopping", card: card)
+      JarvisHaptics.light.impactOccurred()
+      return .succeeded(toast: nil)
+
+    case .circleLike, .circleComment:
+      let circleId = params["circle_id"]?.int
+      let postId = params["post_id"]?.int
+      router?.openCircle(circleId: circleId, postId: postId, openFeed: true)
       JarvisHaptics.light.impactOccurred()
       return .succeeded(toast: nil)
     }

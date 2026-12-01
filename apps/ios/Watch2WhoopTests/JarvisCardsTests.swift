@@ -446,8 +446,8 @@ final class JarvisCardsTests: XCTestCase {
 
   // MARK: - Phase 2b: do actions, SSE navigate & full route coverage
 
-  func testActionExecutorCoversAllTenActionsAndFallback() async throws {
-    XCTAssertEqual(JarvisActionKind.allCases.count, 10)
+  func testActionExecutorCoversAllActionsAndFallback() async throws {
+    XCTAssertEqual(JarvisActionKind.allCases.count, 14)
     for kind in JarvisActionKind.allCases {
       Lang.override = "zh"
       XCTAssertFalse(kind.defaultLabel.isEmpty, kind.rawValue)
@@ -458,8 +458,7 @@ final class JarvisCardsTests: XCTestCase {
 
     let db = try AppDatabase.inMemory()
     let cfg = AccountConfig(server: "https://body.example.com", userId: 7, displayName: "示例用户")
-    let api = APIClient(baseURL: URL(string: "https://body.example.com")!, token: { "example-token" },
-                        session: StubProtocol.session(), sleep: { _ in })
+    let api = PathStub.client()
     let session = AccountSession(config: cfg, api: api, db: db, flags: ["friends"])
 
     let router = JarvisRouter()
