@@ -471,6 +471,7 @@ def test_new_tool_handlers_enforce_self_only_and_permissions(monkeypatch):
 
 
 def test_compact_capability_header_from_ios_2b():
+    from body_engine.client.policy import Client
     parsed = caps_mod.parse_cap_header("v2.2:actions,navigate")
     assert parsed["protocol"] == 2
     assert parsed["features"] == {"actions", "navigate"}
