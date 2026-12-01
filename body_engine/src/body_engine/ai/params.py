@@ -36,6 +36,8 @@ GROUPS = {
     "feedback": "给开发者报 bug / 提需求，查看已报的",
     "help": "操作说明（playbook）：规划采购、排一周训练、复盘一周、照片记餐",
     "home": "今天页首页：放上 / 移走卡片、关注点（新版首页 ui_ai_first）",
+    "circles": "圈子：近期训练动态、排行榜、点赞、评论、生成邀请码",
+    "app": "App 与个人概况：饮水查询、同步状态、消息中心、共享摘要、基础资料、开始今日训练",
 }
 
 # Today page id -> extra groups for the in-page chat. Ids are the tab ids in web/static/app.js (TABS) and its sub-pages
@@ -44,15 +46,15 @@ GROUPS = {
 PAGE_GROUPS = {
     "today": ("body", "training", "home"),
     "trends": ("body",),
-    "circles": ("body",),
+    "circles": ("body", "circles"),
     "food": ("nutrition", "recipes"),
     "food.diet": ("nutrition", "recipes"),
     "food.recipes": ("recipes", "nutrition"),
     "food.shopping": ("grocery", "nutrition"),
     "record": ("records", "training"),
     "record.journal": ("records",),
-    "record.training": ("training",),
-    "me": ("memory", "records", "feedback", "home"),
+    "record.training": ("training", "app"),
+    "me": ("memory", "records", "feedback", "home", "app"),
 }
 PAGE_MAX_LEN = 40
 
@@ -73,7 +75,8 @@ CORE_BUDGET_CHARS = 30000
 META_BUDGET_CHARS = 2500
 MCP_LIST_BUDGET_CHARS = 35000     # core + ALWAYS_CONFIRM + meta
 GROUP_BUDGET_CHARS = {"body": 12000, "training": 13500, "nutrition": 14000, "recipes": 7000, "grocery": 10700,
-                      "records": 10000, "memory": 4000, "feedback": 1500, "help": 1500, "home": 1000}
+                      "records": 10000, "memory": 4000, "feedback": 1500, "help": 1500, "home": 1000,
+                      "circles": 3500, "app": 4000}
 # training 13000 -> 13500: log_cardio_workout (training/manual.py, about 650 chars)
 # grocery 9000 -> 9200: with the rollout flag mcp_web, MCP's find_tools(group="grocery") also returns web_search / web_fetch
 # (ai/web/mcp.py, about 400 chars; tests/test_mcp_web.py checks the group with them)

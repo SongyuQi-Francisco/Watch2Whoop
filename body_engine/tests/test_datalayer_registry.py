@@ -240,7 +240,8 @@ def test_a_forced_view_answers_for_the_caller_and_a_hidden_owner_does_not():
 # The list before it moved to the tool definitions (ai/params.py on main before phase 3): the safety boundary of AI writes.
 ALWAYS_CONFIRM = {"undo_sparky_entry", "undo_meal_log", "undo_day_changes", "delete_journal_entry", "delete_lab_results",
                   "delete_observation", "delete_supplement", "remove_product", "remove_shopping_items", "remove_staple",
-                  "delete_workout", "rollback_write", "delete_custom_exercise", "apply_memory_changes"}
+                  "delete_workout", "rollback_write", "delete_custom_exercise", "apply_memory_changes",
+                  "like_circle_post", "comment_circle_post", "create_circle_invite"}
 # ai/chat.CONFIRM_EN before it moved to confirm_label; apply_memory_changes never had one (the card shows the tool name).
 CONFIRM_LABELS = {"undo_sparky_entry": "Delete a food entry / strength workout / set / weigh-in",
                   "undo_meal_log": "Undo a quick meal log", "undo_day_changes": "Undo day changes to the training plan",
@@ -251,7 +252,10 @@ CONFIRM_LABELS = {"undo_sparky_entry": "Delete a food entry / strength workout /
                   "remove_shopping_items": "Remove shopping list items",
                   "remove_staple": "Stop treating a product as a usual item",
                   "delete_workout": "Hide a duplicate / wrong workout",
-                  "rollback_write": "Roll back an AI change", "delete_custom_exercise": "Delete one of your own exercises"}
+                  "rollback_write": "Roll back an AI change", "delete_custom_exercise": "Delete one of your own exercises",
+                  "like_circle_post": "Like a circle workout post",
+                  "comment_circle_post": "Comment on a circle workout post",
+                  "create_circle_invite": "Create a circle invite code"}
 
 
 def test_the_derived_confirm_list_is_exactly_the_old_one_everywhere():
@@ -337,6 +341,6 @@ def test_any_module_can_be_imported_first(first):
     code = (f"import importlib; importlib.import_module({first!r})\n"
             "from body_engine.ai import params\n"
             "from body_engine.assistant import writelog\n"
-            "assert len(params.ALWAYS_CONFIRM) == 14 and 'food' in writelog.ROLLBACK_KINDS\n")
+            "assert len(params.ALWAYS_CONFIRM) == 17 and 'food' in writelog.ROLLBACK_KINDS\n")
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
     assert done.returncode == 0, done.stderr[-2000:]

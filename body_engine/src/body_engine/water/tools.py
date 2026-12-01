@@ -1,9 +1,23 @@
-"""AI tool for water (registered by dl_app.py). One short write tool to stay inside the tool-definition budget
-(tests/test_briefing.py); the AI reads today's total from get_briefing (section water). Undo: rollback_write (kind water)."""
+"""AI tools for water (registered by dl_app.py). Undo: rollback_write (kind water)."""
+from datetime import date
+
 from ..assistant import writelog
 from ..rollout import flags
-from ..toolspec import nullable, schema
+from ..toolspec import OPT_DAY, USER, nullable, schema
 from . import params as P, store
+
+
+def _get(conn, uid, a):
+    flags.guard(conn, a.get("_viewer_id", uid), P.FEATURE)
+    day = date.fromisoformat(a["date"]) if a.get("date") else None
+    d = store.day_view(conn, uid, day)
+    return {
+        "date": d["date"],
+        "total_ml": d["total_ml"],
+        "goal_ml": d["goal"]["ml"],
+        "percent": d["percent"],
+        "entries": [{"at": e["at"], "ml": e["ml"], "source": e["source"]} for e in d["entries"][:12]],
+    }
 
 
 def _log(conn, uid, a):
@@ -21,5 +35,11 @@ TOOL_SPECS: list[dict] = [
         description="记喝水（ml；一杯≈250）。at=HH:MM，null=现在。",
         input_schema=schema({"ml": {"type": "number"}, "at": nullable("string")}),
         handler=_log, group="nutrition", scope="nutrition", writes=True,
+    ),
+    dict(
+        name="get_water",
+        description="查指定日期饮水总量、目标进度与明细（ml）。",
+        input_schema=schema({"user": USER, "date": OPT_DAY}),
+        handler=_get, group="app", scope="nutrition",
     ),
 ]

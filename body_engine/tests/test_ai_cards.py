@@ -162,9 +162,9 @@ def test_circles_tab_is_in_page_groups_and_gets_body_tools():
     for tab in ("today", "trends", "circles", "food", "record", "me"):
         assert tab in P.PAGE_GROUPS, tab
         assert toolsets.known_page(tab), tab
-    assert toolsets.page_groups("circles") == ("body",)
+    assert toolsets.page_groups("circles") == ("body", "circles")
     circle_tools = {t.name for t in toolsets.for_page(TOOLS, "circles")}
-    assert "get_friends_overview" in circle_tools
+    assert {"get_friends_overview", "get_circle_feed", "get_circle_leaderboard"} <= circle_tools
     assert "get_friends_overview" not in {t.name for t in toolsets.for_page(TOOLS, None)}
 
 

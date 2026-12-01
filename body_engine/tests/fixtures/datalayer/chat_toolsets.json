@@ -224,6 +224,11 @@
    "get_shopping_context",
    "record_store_prices",
    "get_friends_overview",
+   "get_circle_feed",
+   "get_circle_leaderboard",
+   "like_circle_post",
+   "comment_circle_post",
+   "create_circle_invite",
    "report_feedback",
    "get_training_context",
    "get_week_review_context",
@@ -628,6 +633,7 @@
    "swap_days",
    "replan_week",
    "undo_day_changes",
+   "start_workout_session",
    "search_exercises",
    "log_food",
    "log_workout",
@@ -644,10 +650,15 @@
    "log_meal_template",
    "get_shopping_context",
    "record_store_prices",
+   "get_water",
    "report_feedback",
    "get_training_context",
    "get_week_review_context",
    "get_playbook",
+   "get_sync_status",
+   "get_inbox_summary",
+   "get_sharing_summary",
+   "update_profile_basics",
    "find_tools",
    "run_read_tool",
    "run_write_tool"
@@ -681,6 +692,7 @@
    "get_reminders",
    "get_training_calendar",
    "get_week_plan",
+   "start_workout_session",
    "search_exercises",
    "log_food",
    "log_workout",
@@ -700,21 +712,23 @@
    "delete_observation",
    "get_shopping_context",
    "record_store_prices",
+   "get_water",
    "set_home",
    "report_feedback",
    "list_feedback",
    "get_training_context",
    "get_week_review_context",
    "get_playbook",
+   "get_sync_status",
+   "get_inbox_summary",
+   "get_sharing_summary",
+   "update_profile_basics",
    "find_tools",
    "run_read_tool",
    "run_write_tool"
   ],
   "(all pages visited)": {
    "pages": [
-    "record",
-    "record.journal",
-    "record.training",
     "me"
    ],
    "tools": [
@@ -743,32 +757,16 @@
     "analyze_journal",
     "update_event",
     "get_exercise_rules",
-    "set_exercise_rule",
     "get_reminders",
     "get_training_calendar",
-    "get_training_day",
-    "get_muscle_load",
-    "add_custom_exercise",
-    "delete_custom_exercise",
-    "get_exercise",
-    "propose_plan",
-    "save_plan",
     "get_week_plan",
-    "swap_exercise",
-    "update_workout",
-    "log_cardio_workout",
-    "delete_workout",
-    "reschedule_day",
-    "swap_days",
-    "replan_week",
-    "undo_day_changes",
+    "start_workout_session",
     "search_exercises",
     "log_food",
     "log_workout",
     "log_weight",
     "undo_sparky_entry",
     "update_food_entry",
-    "update_training_set",
     "get_write_log",
     "rollback_write",
     "get_memory",
@@ -782,12 +780,17 @@
     "delete_observation",
     "get_shopping_context",
     "record_store_prices",
+    "get_water",
     "set_home",
     "report_feedback",
     "list_feedback",
     "get_training_context",
     "get_week_review_context",
     "get_playbook",
+    "get_sync_status",
+    "get_inbox_summary",
+    "get_sharing_summary",
+    "update_profile_basics",
     "find_tools",
     "run_read_tool",
     "run_write_tool"
@@ -4263,6 +4266,27 @@
     "required": [
      "start",
      "end"
+    ],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
+  "start_workout_session": {
+   "name": "start_workout_session",
+   "description": "准备今日（或指定日期）训练会话并返回动作清单，附带开始训练卡片。",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "date": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "YYYY-MM-DD，null=今天"
+     }
+    },
+    "required": [
+     "date"
     ],
     "additionalProperties": false
    },
@@ -8330,6 +8354,132 @@
    },
    "strict": true
   },
+  "get_circle_feed": {
+   "name": "get_circle_feed",
+   "description": "查圈子近期训练动态摘要（含 post_id、作者、日期、动作/时长、点赞和评论数）。",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "circle": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "圈子 id 或名字，null=全部"
+     },
+     "limit": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "1–20，默认 10"
+     }
+    },
+    "required": [
+     "circle",
+     "limit"
+    ],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
+  "get_circle_leaderboard": {
+   "name": "get_circle_leaderboard",
+   "description": "查圈子排行榜摘要（body/activity/lifestyle/recomp/longevity）。",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "board": {
+      "type": "string",
+      "enum": [
+       "body",
+       "activity",
+       "lifestyle",
+       "recomp",
+       "longevity"
+      ]
+     },
+     "circle": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "圈子 id 或名字，null=全部"
+     }
+    },
+    "required": [
+     "board",
+     "circle"
+    ],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
+  "like_circle_post": {
+   "name": "like_circle_post",
+   "description": "给圈子训练动态点 ❤️（他人可见，需确认）。",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "post_id": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "post_id"
+    ],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
+  "comment_circle_post": {
+   "name": "comment_circle_post",
+   "description": "在圈子训练动态下发表评论（他人可见，需确认）。",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "post_id": {
+      "type": "integer"
+     },
+     "text": {
+      "type": "string",
+      "description": "≤ 300 字"
+     }
+    },
+    "required": [
+     "post_id",
+     "text"
+    ],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
+  "create_circle_invite": {
+   "name": "create_circle_invite",
+   "description": "为本人担任圈主的圈子生成邀请码（他人可用其入圈，需确认）。",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "circle": {
+      "type": "string",
+      "description": "圈子 id 或名字"
+     },
+     "days": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "1/3/7/30，null=3 天"
+     }
+    },
+    "required": [
+     "circle",
+     "days"
+    ],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
   "log_water": {
    "name": "log_water",
    "description": "记喝水（ml；一杯≈250）。at=HH:MM，null=现在。",
@@ -8349,6 +8499,32 @@
     "required": [
      "ml",
      "at"
+    ],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
+  "get_water": {
+   "name": "get_water",
+   "description": "查指定日期饮水总量、目标进度与明细（ml）。",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "user": {
+      "type": "string",
+      "description": "me 或授权给你的家人 ID"
+     },
+     "date": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "YYYY-MM-DD，null=今天"
+     }
+    },
+    "required": [
+     "user",
+     "date"
     ],
     "additionalProperties": false
    },
@@ -8563,6 +8739,118 @@
    },
    "strict": true
   },
+  "get_sync_status": {
+   "name": "get_sync_status",
+   "description": "查本人同步状态、设备同步概况与近 30 天缺失天数摘要（只读）。",
+   "input_schema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
+  "get_inbox_summary": {
+   "name": "get_inbox_summary",
+   "description": "查本人消息中心未读数和最近条目摘要（只读）。",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "limit": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "1–20，默认 10"
+     }
+    },
+    "required": [
+     "limit"
+    ],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
+  "get_sharing_summary": {
+   "name": "get_sharing_summary",
+   "description": "查本人共享摘要：谁能看我的数据及范围、谁共享给了我（只读，不修改授权）。",
+   "input_schema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
+  "update_profile_basics": {
+   "name": "update_profile_basics",
+   "description": "改本人基础资料（称呼/生日/性别/身高/时区/目标体重/入睡目标，null=不改；不碰账号/邮箱/密码/同意书）。",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "display_name": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "birth_date": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "YYYY-MM-DD"
+     },
+     "sex": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "male",
+       "female",
+       null
+      ]
+     },
+     "height_cm": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "timezone": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "goal_weight_kg": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "target_bedtime": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "HH:MM"
+     }
+    },
+    "required": [
+     "display_name",
+     "birth_date",
+     "sex",
+     "height_cm",
+     "timezone",
+     "goal_weight_kg",
+     "target_bedtime"
+    ],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
   "find_tools": {
    "name": "find_tools",
    "description": "找这次没加载的工具，返回完整参数说明；再用 run_read_tool / run_write_tool 调用（看 run 字段）。group、query 都不填 = 列出所有组和工具名。",
@@ -8574,7 +8862,7 @@
        "string",
        "null"
       ],
-      "description": "body / training / nutrition / recipes / grocery / records / memory / feedback / help / home"
+      "description": "body / training / nutrition / recipes / grocery / records / memory / feedback / help / home / circles / app"
      },
      "query": {
       "type": [
@@ -13988,6 +14276,27 @@
    },
    "strict": true
   },
+  "start_workout_session": {
+   "name": "start_workout_session",
+   "description": "准备今日（或指定日期）训练会话并返回动作清单，附带开始训练卡片。",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "date": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "YYYY-MM-DD，null=今天"
+     }
+    },
+    "required": [
+     "date"
+    ],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
   "update_food_entry": {
    "name": "update_food_entry",
    "description": "改一条饮食（任何来源，null = 不改）。改名称 / 营养会换成新 id；没给的营养按份量 / 热量的同一比例缩放。",
@@ -15596,6 +15905,27 @@
    },
    "strict": true
   },
+  "get_water": {
+   "name": "get_water",
+   "description": "查指定日期饮水总量、目标进度与明细（ml）。",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "date": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "YYYY-MM-DD，null=今天"
+     }
+    },
+    "required": [
+     "date"
+    ],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
   "set_home": {
    "name": "set_home",
    "description": "今天页「我的首页」：module 放上(pinned) / 移走(hidden) / 交回规则(auto)；focus 设关注点。null = 不改。",
@@ -15655,6 +15985,118 @@
     "additionalProperties": false
    },
    "strict": true
+  },
+  "get_sync_status": {
+   "name": "get_sync_status",
+   "description": "查本人同步状态、设备同步概况与近 30 天缺失天数摘要（只读）。",
+   "input_schema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
+  "get_inbox_summary": {
+   "name": "get_inbox_summary",
+   "description": "查本人消息中心未读数和最近条目摘要（只读）。",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "limit": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "1–20，默认 10"
+     }
+    },
+    "required": [
+     "limit"
+    ],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
+  "get_sharing_summary": {
+   "name": "get_sharing_summary",
+   "description": "查本人共享摘要：谁能看我的数据及范围、谁共享给了我（只读，不修改授权）。",
+   "input_schema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
+  "update_profile_basics": {
+   "name": "update_profile_basics",
+   "description": "改本人基础资料（称呼/生日/性别/身高/时区/目标体重/入睡目标，null=不改；不碰账号/邮箱/密码/同意书）。",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "display_name": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "birth_date": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "YYYY-MM-DD"
+     },
+     "sex": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "male",
+       "female",
+       null
+      ]
+     },
+     "height_cm": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "timezone": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "goal_weight_kg": {
+      "type": [
+       "number",
+       "null"
+      ]
+     },
+     "target_bedtime": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "HH:MM"
+     }
+    },
+    "required": [
+     "display_name",
+     "birth_date",
+     "sex",
+     "height_cm",
+     "timezone",
+     "goal_weight_kg",
+     "target_bedtime"
+    ],
+    "additionalProperties": false
+   },
+   "strict": true
   }
  },
  "cards_v2_definition": {
@@ -15692,7 +16134,9 @@
       "hr_zones",
       "vo2max",
       "monitor",
-      "data_status"
+      "data_status",
+      "sleep_goal",
+      "memory"
      ]
     },
     "date": {

@@ -39,7 +39,10 @@
       "mcp__body-engine__delete_workout",
       "mcp__body-engine__rollback_write",
       "mcp__body-engine__delete_custom_exercise",
-      "mcp__body-engine__apply_memory_changes"
+      "mcp__body-engine__apply_memory_changes",
+      "mcp__body-engine__like_circle_post",
+      "mcp__body-engine__comment_circle_post",
+      "mcp__body-engine__create_circle_invite"
     ],
     "deny": [
       "Bash",

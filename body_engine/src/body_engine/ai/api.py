@@ -413,26 +413,32 @@ def _sse_response(body) -> StreamingResponse:
 @router.post("/v1/assistant/chat")
 def post_chat(body: ChatIn, request: Request, viewer=Depends(stream_voice_user)):
     """In-Today-page chat: uses the current user's own default API provider. Returns text/event-stream:
-    conversation -> text (many) -> tool / usage -> confirm (a write awaits confirmation, the stream ends here) or done; error on failure.
+    conversation -> text (many) -> tool / card / navigate / usage -> confirm (a write awaits confirmation, the stream ends here) or done; error on failure.
     Not set up / subscription type / budget used up: 409 / 402, detail = {code, message, assistant_url?}.
     page "watch" (and every request with the Apple Watch's token): short answers for the watch screen (watch.py)."""
     # A read-only login can chat too (read tools work as usual), write tools are rejected (chat.py decides by token_scopes)
-    extended_pages = cards.supports_extended_pages(client_policy.client_of(request, viewer))
+    client = client_policy.client_of(request, viewer)
+    cap_header = request.headers.get("x-app-capabilities")
+    extended_pages = cards.supports_extended_pages(client)
     return _start_run(viewer, lambda conn: chat.start_chat(conn, viewer, body.message,
                                                            [i.model_dump() for i in body.images], body.conversation_id,
                                                            page=body.page, purpose=body.purpose,
-                                                           extended_pages=extended_pages))
+                                                           extended_pages=extended_pages,
+                                                           client=client, cap_header=cap_header))
 
 
 @router.post("/v1/assistant/chat/confirm")
 def post_confirm(body: ConfirmIn, request: Request, viewer=Depends(stream_voice_user)):
     """Confirm / reject a pending write, then continue the conversation (also SSE)."""
-    extended_pages = cards.supports_extended_pages(client_policy.client_of(request, viewer))
+    client = client_policy.client_of(request, viewer)
+    cap_header = request.headers.get("x-app-capabilities")
+    extended_pages = cards.supports_extended_pages(client)
 
     def start(conn):
         row, conv, provider, adapter = chat.prepare_confirm(conn, viewer, body.call_id, body.approve)
         return conv["id"], chat.confirm_events(conn, viewer, row, conv, provider, adapter, body.approve,
-                                               extended_pages=extended_pages)
+                                               extended_pages=extended_pages,
+                                               client=client, cap_header=cap_header)
     return _start_run(viewer, start)
 
 
@@ -500,9 +506,11 @@ def conversations(conn=Depends(get_conn), viewer=Depends(current_user)):
 
 
 @router.get("/v1/assistant/conversations/{conv_id}")
-def conversation(conv_id: int, conn=Depends(get_conn), viewer=Depends(current_user)):
+def conversation(conv_id: int, request: Request, conn=Depends(get_conn), viewer=Depends(current_user)):
     try:
-        return chat.conversation_view(conn, viewer["id"], conv_id)
+        return chat.conversation_view(conn, viewer["id"], conv_id,
+                                      client=client_policy.client_of(request, viewer),
+                                      cap_header=request.headers.get("x-app-capabilities"))
     except chat.ChatError as e:
         raise HTTPException(e.status, e.message)
 
