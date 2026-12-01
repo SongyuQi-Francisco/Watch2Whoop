@@ -471,13 +471,13 @@ def test_new_tool_handlers_enforce_self_only_and_permissions(monkeypatch):
 
 
 def test_compact_capability_header_from_ios_2b():
-    parsed = cap.parse_cap_header("v2.2:actions,navigate")
+    parsed = caps_mod.parse_cap_header("v2.2:actions,navigate")
     assert parsed["protocol"] == 2
     assert parsed["features"] == {"actions", "navigate"}
     c_dev = Client("ios-native", "2.1.0", "12")
-    assert cap.supports_actions(c_dev, "v2.2:actions,navigate") is True
-    assert cap.supports_actions(c_dev, None) is False
-    negotiated = cap.client_capabilities(c_dev, enabled_flags={cap.FLAG}, cap_header="v2.2:actions,navigate")
+    assert caps_mod.supports_actions(c_dev, "v2.2:actions,navigate") is True
+    assert caps_mod.supports_actions(c_dev, None) is False
+    negotiated = caps_mod.client_capabilities(c_dev, enabled_flags={caps_mod.FLAG}, cap_header="v2.2:actions,navigate")
     ids = {x.id for x in negotiated}
     assert "action.workout.start" in ids
     assert "page.journal" in ids
