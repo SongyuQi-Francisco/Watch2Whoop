@@ -99,14 +99,20 @@ enum JarvisCards {
     }
   }
 
-  /// The `open` pages (cards.OPEN_PAGES) → button label. The app decides where each goes (JarvisRouter.open(page:)).
+  /// The `open` pages (cards.OPEN_PAGES + Phase 2b routes & `page.*` capability ids) → button label.
   static func openLabel(_ page: String) -> String? {
-    switch page {
+    switch JarvisRouter.canonicalPage(page) {
     case "record.training": return tr("去记录", "Log it")
-    case "food": return tr("打开饮食", "Open food")
+    case "food", "food.templates": return tr("打开饮食", "Open food")
     case "trends": return tr("打开身体", "Open body")
     case "today": return tr("回到今天", "Back to today")
+    case "today.details": return tr("今日详情", "Today's details")
+    case "body.metric": return tr("查看指标", "Open metric")
+    case "weight.trend": return tr("体重趋势", "Weight trend")
+    case "body.sleep": return tr("睡眠趋势", "Sleep trends")
     case "sleep": return tr("睡眠详情", "Sleep detail")
+    case "sleep.coach": return tr("今晚睡眠", "Tonight's sleep")
+    case "weight.log": return tr("记体重", "Log weight")
     case "profile": return tr("个人资料", "Profile")
     case "food.recipes": return tr("全部食谱", "All recipes")
     case "food.shopping": return tr("打开采购", "Open shopping")
@@ -118,10 +124,30 @@ enum JarvisCards {
     case "data_status": return tr("数据状态", "Data status")
     case "journal": return tr("打开日记", "Open journal")
     case "circles": return tr("打开圈子", "Open circles")
+    case "circle_invite": return tr("邀请好友", "Invite friends")
     case "me": return tr("打开「我」", "Open Me")
     case "sync_center": return tr("同步中心", "Sync center")
+    case "backfill": return tr("补全历史", "Backfill history")
     case "inbox": return tr("消息中心", "Messages")
     case "whats_new": return tr("更新记录", "What's new")
+    case "training.session": return tr("今日训练", "Today's workout")
+    case "training.week": return tr("本周计划", "Weekly plan")
+    case "training.muscles": return tr("肌肉负荷", "Muscle load")
+    case "training.history": return tr("训练历史", "Training history")
+    case "training.library": return tr("动作库", "Exercise library")
+    case "training.settings": return tr("训练设置", "Training settings")
+    case "bedtime_goal": return tr("入睡目标", "Bedtime goal")
+    case "notifications": return tr("通知设置", "Notifications")
+    case "sharing.audience": return tr("共享授权", "Sharing")
+    case "sharing.shared": return tr("共享给我的", "Shared with me")
+    case "ai_settings": return tr("AI 设置", "AI settings")
+    case "account": return tr("账号设置", "Account")
+    case "sign_in_methods": return tr("登录方式", "Sign-in methods")
+    case "memory": return tr("长期记忆", "Long-term memory")
+    case "appearance": return tr("外观设置", "Appearance")
+    case "language": return tr("语言设置", "Language")
+    case "events": return tr("身体事件", "Body events")
+    case "hevy": return tr("从 Hevy 导入", "Import from Hevy")
     default: return nil
     }
   }
@@ -184,6 +210,8 @@ struct JarvisCardView: View {
   let send: (String) -> Void
   /// A page of the app (JarvisRouter.open(page:card:)) and the card or row it is about.
   let open: (String, JSONValue) -> Void
+  /// A client-side `do` action (JarvisActionExecutor.run); nil falls back to `fallback_page` if present.
+  var perform: ((JarvisDoAction, JSONValue) -> Void)? = nil
 
   private var type: String { card["type"]?.string ?? "" }
 
@@ -213,9 +241,10 @@ struct JarvisCardView: View {
       FlowRow(spacing: 8) {
         ForEach(Array(acts.enumerated()), id: \.offset) { _, a in
           Button(a.label) { a.run() }
-            .font(.system(size: 13, weight: .medium))
+            .font(.system(size: 13, weight: a.primary ? .semibold : .medium))
             .foregroundColor(Palette.text)
             .padding(.vertical, 7).padding(.horizontal, 12)
+            .background(Capsule().fill(a.primary ? Palette.text.opacity(0.08) : Color.clear))
             .overlay(Capsule().strokeBorder(Palette.text.opacity(a.send ? 0.35 : 0.8), lineWidth: 1))
             .buttonStyle(PressScale())
             .disabled(a.send && busy)
@@ -226,11 +255,23 @@ struct JarvisCardView: View {
 
   private static let log = Logger(subsystem: "org.watch2whoop.native", category: "JarvisCards")
 
-  private struct Act { let label: String; let send: Bool; let run: () -> Void }
+  private struct Act { let label: String; let send: Bool; let primary: Bool; let run: () -> Void }
 
   private var buttons: [Act] {
     (card["actions"]?.array ?? []).compactMap { a in
       switch a["kind"]?.string {
+      case "do":
+        guard let doAction = JarvisDoAction(json: a) else {
+          Self.log.debug("Skipping Jarvis card do action with missing action key")
+          return nil
+        }
+        return Act(label: doAction.label, send: false, primary: true) {
+          if let perform {
+            perform(doAction, card)
+          } else if let fb = doAction.fallbackPage, JarvisRouter.isKnownPage(fb) {
+            open(fb, card)
+          }
+        }
       case "open":
         guard let p = a["page"]?.string else {
           Self.log.debug("Skipping Jarvis card open action with missing page key")
@@ -240,7 +281,7 @@ struct JarvisCardView: View {
           Self.log.debug("Skipping Jarvis card open action with unknown page: \(p, privacy: .public)")
           return nil
         }
-        return Act(label: l, send: false) { open(p, card) }
+        return Act(label: l, send: false, primary: false) { open(p, card) }
       case "send":
         if let k = a["key"]?.string {
           guard let (l, t) = JarvisCards.send(k, card) else {
@@ -249,13 +290,13 @@ struct JarvisCardView: View {
             }
             return nil
           }
-          return Act(label: l, send: true) { send(t) }
+          return Act(label: l, send: true, primary: false) { send(t) }
         }
         guard let l = a["label"]?.string, let t = a["text"]?.string, !l.isEmpty, !t.isEmpty else {
           Self.log.debug("Skipping Jarvis card send action with empty label or text")
           return nil
         }
-        return Act(label: l, send: true) { send(t) }
+        return Act(label: l, send: true, primary: false) { send(t) }
       default:
         let kind = a["kind"]?.string ?? "<missing>"
         Self.log.debug("Skipping Jarvis card action with unknown kind: \(kind, privacy: .public)")

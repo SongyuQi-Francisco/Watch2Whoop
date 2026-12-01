@@ -34,6 +34,7 @@ final class JarvisChat: ObservableObject {
       case user(String, images: Int, voiceSeconds: Double?)
       case assistant(String)
       case card(JSONValue)
+      case navigate(JarvisNavigateEvent)
       /// approved: nil = waiting for the user.
       case confirm(PendingCall, approved: Bool?)
       case note(String, warn: Bool, retry: Bool)
@@ -56,6 +57,8 @@ final class JarvisChat: ObservableObject {
   @Published private(set) var conversations: [ConversationSummary] = []
   /// Set when the fallback AI's terms must be agreed to first; the chat view shows them.
   @Published var consent: FallbackTerms?
+  /// A deferred `event: navigate` ready after `done` (never set on `resync` / history replay or pending confirm).
+  @Published private(set) var pendingNavigate: JarvisNavigateEvent?
 
   /// The page Jarvis was opened from (ai/params.PAGE_GROUPS: extra tool groups for that page).
   var page: String?
@@ -70,6 +73,9 @@ final class JarvisChat: ObservableObject {
   private var pendingText = ""
   private var flushScheduled = false
   private var streaming: Int?
+  /// At most one navigate event per turn; flushed into `pendingNavigate` only on clean `done`.
+  private var turnNavigate: JarvisNavigateEvent?
+  private var didResyncThisTurn = false
   /// A turn whose stream dropped before its last event: picked up with GET …/events?after=seq while it is still the
   /// conversation's latest turn (`turn`).
   private var lost: Lost?
@@ -96,6 +102,11 @@ final class JarvisChat: ObservableObject {
 
   var started: Bool { items.contains { if case .user = $0.kind { return true } else { return false } } }
   var imageCount: Int { attachments.reduce(0) { $0 + $1.images.count } }
+  var hasPendingConfirm: Bool { items.contains { if case .confirm(_, nil) = $0.kind { return true } else { return false } } }
+
+  func clearPendingNavigate() {
+    pendingNavigate = nil
+  }
 
   // MARK: - sending
 
@@ -145,6 +156,9 @@ final class JarvisChat: ObservableObject {
   /// (the conversation is read back after this turn instead).
   private func beginTurn() {
     turn += 1
+    turnNavigate = nil
+    pendingNavigate = nil
+    didResyncThisTurn = false
     if lost != nil || resuming {
       lost = nil
       readBack = true
@@ -176,6 +190,9 @@ final class JarvisChat: ObservableObject {
     items = []
     lost = nil
     readBack = false
+    turnNavigate = nil
+    pendingNavigate = nil
+    didResyncThisTurn = false
   }
 
   /// Back in the foreground: a turn whose connection dropped is picked up from its last event.
@@ -330,10 +347,18 @@ final class JarvisChat: ObservableObject {
       streaming = nil
       status = nil
       if c["type"]?.string != nil { append(.card(c)) }
+    case .navigate(let nav):
+      flush()
+      streaming = nil
+      status = nil
+      append(.navigate(nav))
+      if turnNavigate == nil { turnNavigate = nav }
     case .confirm(let calls):
       flush()
       streaming = nil
       status = nil
+      turnNavigate = nil
+      pendingNavigate = nil
       for c in calls where !items.contains(where: { if case .confirm(let x, _) = $0.kind { return x == c } else { return false } }) {
         append(.confirm(c, approved: nil))
       }
@@ -344,13 +369,21 @@ final class JarvisChat: ObservableObject {
     case .error(_, let m):
       flush()
       status = nil
+      turnNavigate = nil
       note(m, warn: true)
     case .done:
       flush()
       status = nil
+      if !didResyncThisTurn, !hasPendingConfirm, let nav = turnNavigate, nav.auto {
+        pendingNavigate = nav
+      }
+      turnNavigate = nil
     case .resync(let id):
       flush()
       status = nil
+      didResyncThisTurn = true
+      turnNavigate = nil
+      pendingNavigate = nil
       await reloadTail(id)
     case .unknown:
       break
@@ -418,6 +451,9 @@ final class JarvisChat: ObservableObject {
     guard !busy, let d = try? await api.data(.get(Endpoint.conversation(id))), let v = JSONValue.parse(d) else { return }
     items = []
     lost = nil
+    turnNavigate = nil
+    pendingNavigate = nil
+    didResyncThisTurn = false
     conversationId = id
     for m in v["messages"]?.array ?? [] {
       let text = m["text"]?.string ?? ""

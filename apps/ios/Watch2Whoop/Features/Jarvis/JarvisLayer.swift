@@ -37,6 +37,18 @@ struct JarvisLayer: View {
                          set: { if $0 == nil && router.sheet == nil { router.detail = nil } })) { d in
       JarvisDetailSheet(detail: d) { router.detail = nil }.environmentObject(session)
     }
+    .alert(
+      router.executor.pendingConfirm?.title ?? "",
+      isPresented: Binding(
+        get: { router.sheet != .chat && router.executor.pendingConfirm != nil },
+        set: { if !$0 { router.executor.pendingConfirm?.cancel() } }
+      )
+    ) {
+      Button(tr("确认", "Confirm")) { router.executor.pendingConfirm?.approve() }
+      Button(tr("取消", "Cancel"), role: .cancel) { router.executor.pendingConfirm?.cancel() }
+    } message: {
+      Text(router.executor.pendingConfirm?.message ?? "")
+    }
     .onAppear {
       router.attach(session)
       cockpit.attach(router: router, session: session)

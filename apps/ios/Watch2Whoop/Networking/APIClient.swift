@@ -123,6 +123,14 @@ final class APIClient {
     Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
   }
 
+  static var appBuild: String {
+    Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
+  }
+
+  /// Client capability protocol header (docs/jarvis-actions-design.md §2.2): tells the server this build supports
+  /// `do` card actions and SSE `navigate` events; older servers ignore it.
+  static let appCapabilities = "v2.2:actions,navigate"
+
   func urlRequest(_ r: APIRequest) throws -> URLRequest {
     guard var c = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else { throw APIError.notConfigured }
     c.path = (c.path.hasSuffix("/") ? String(c.path.dropLast()) : c.path) + r.path
@@ -133,7 +141,9 @@ final class APIClient {
     u.setValue("application/json", forHTTPHeaderField: "Accept")
     u.setValue(Lang.code, forHTTPHeaderField: "X-Body-Lang")
     u.setValue(Self.appVersion, forHTTPHeaderField: "X-App-Version")
+    u.setValue(Self.appBuild, forHTTPHeaderField: "X-App-Build")
     u.setValue("ios-native", forHTTPHeaderField: "X-App-Client")
+    u.setValue(Self.appCapabilities, forHTTPHeaderField: "X-App-Capabilities")
     if let t = token(), !t.isEmpty { u.setValue("Bearer \(t)", forHTTPHeaderField: "Authorization") }
     if let b = r.body {
       u.httpBody = b

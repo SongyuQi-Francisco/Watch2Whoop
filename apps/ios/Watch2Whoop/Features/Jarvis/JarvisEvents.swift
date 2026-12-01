@@ -73,13 +73,95 @@ struct PendingCall: Equatable, Identifiable {
   }
 }
 
-/// The chat stream's events (ai/chat.py docstring): conversation, text, tool, card, confirm, usage, notice, error, done,
-/// plus resync from the resume endpoint.
+/// A page navigation directive streamed by the server (`event: navigate`, docs/jarvis-actions-design.md §3.2).
+struct JarvisNavigateEvent: Equatable, Identifiable {
+  let id: String
+  let target: String
+  let params: JSONValue
+  let labelZh: String?
+  let labelEn: String?
+  let auto: Bool
+  let fallbackPage: String?
+  let callId: Int?
+
+  init(
+    id: String = UUID().uuidString,
+    target: String,
+    params: JSONValue = .object([:]),
+    labelZh: String? = nil,
+    labelEn: String? = nil,
+    auto: Bool = true,
+    fallbackPage: String? = nil,
+    callId: Int? = nil
+  ) {
+    self.id = id
+    self.target = target
+    self.params = params
+    self.labelZh = labelZh
+    self.labelEn = labelEn
+    self.auto = auto
+    self.fallbackPage = fallbackPage
+    self.callId = callId
+  }
+
+  init?(json d: JSONValue) {
+    guard let target = d["target"]?.string, !target.isEmpty else { return nil }
+    let callId = d["call_id"]?.int
+    self.id = callId.map { "nav-\($0)" } ?? "nav-\(target)-\(UUID().uuidString)"
+    self.target = target
+    self.params = d["params"] ?? .object([:])
+    self.labelZh = d["label_zh"]?.string
+    self.labelEn = d["label_en"]?.string
+    self.auto = d["auto"]?.bool ?? true
+    self.fallbackPage = d["fallback_page"]?.string
+    self.callId = callId
+  }
+
+  var label: String {
+    if Lang.isZh {
+      if let z = labelZh, !z.isEmpty { return z }
+      if let e = labelEn, !e.isEmpty { return e }
+    } else {
+      if let e = labelEn, !e.isEmpty { return e }
+      if let z = labelZh, !z.isEmpty { return z }
+    }
+    if let l = JarvisCards.openLabel(target) { return l }
+    if let fb = fallbackPage, let l = JarvisCards.openLabel(fb) { return l }
+    return tr("打开页面", "Open page")
+  }
+}
+
+/// Anti-misjump guard for SSE `event: navigate` (docs/jarvis-actions-design.md §3.2).
+enum JarvisNavigationGuard {
+  static let transitionDelay: TimeInterval = 2.5
+
+  /// Returns true only when auto-navigation is safe (not typing, not recording, no pending confirmation, not replaying).
+  static func shouldAutoNavigate(
+    event: JarvisNavigateEvent,
+    composerFocused: Bool,
+    draftText: String,
+    isRecording: Bool,
+    hasPendingConfirm: Bool,
+    isResyncOrReplay: Bool
+  ) -> Bool {
+    guard event.auto else { return false }
+    guard !composerFocused else { return false }
+    guard draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+    guard !isRecording else { return false }
+    guard !hasPendingConfirm else { return false }
+    guard !isResyncOrReplay else { return false }
+    return true
+  }
+}
+
+/// The chat stream's events (ai/chat.py docstring): conversation, text, tool, card, navigate, confirm, usage, notice,
+/// error, done, plus resync from the resume endpoint.
 enum ChatEvent: Equatable {
   case conversation(id: Int, name: String?, quotaPct: Int?)
   case text(String)
   case tool(name: String, status: String, message: String?)
   case card(JSONValue)
+  case navigate(JarvisNavigateEvent)
   case confirm([PendingCall])
   case usage(remainingPct: Int?)
   case notice(String)
@@ -96,6 +178,8 @@ enum ChatEvent: Equatable {
     case "text": self = .text(d["delta"]?.string ?? "")
     case "tool": self = .tool(name: d["name"]?.string ?? "", status: d["status"]?.string ?? "", message: d["message"]?.string)
     case "card": self = .card(d["card"] ?? .null)
+    case "navigate":
+      if let nav = JarvisNavigateEvent(json: d) { self = .navigate(nav) } else { self = .unknown(f.event) }
     case "confirm": self = .confirm((d["calls"]?.array ?? []).compactMap(PendingCall.init))
     case "usage": self = .usage(remainingPct: Self.pct(d))
     case "notice": self = .notice(d["message"]?.string ?? "")

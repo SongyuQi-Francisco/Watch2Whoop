@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UIKit
 
@@ -74,6 +75,8 @@ final class JarvisRouter: ObservableObject {
 
   private(set) var chat: JarvisChat?
   private(set) var session: AccountSession?
+  /// Client-side `do` action and SSE `navigate` executor (docs/jarvis-actions-design.md §3.3).
+  let executor = JarvisActionExecutor()
   /// Switches the tab bar (a card's 「打开身体」…); set by the layer.
   var selectTab: ((AppTab) -> Void)?
   /// Opens an app-level route (journal, circles, sync center, inbox, what's new); set by the layer.
@@ -81,6 +84,12 @@ final class JarvisRouter: ObservableObject {
   private var toastTask: Task<Void, Never>?
   /// The question a camera photo goes into the chat with, for the user to send (一键小票); nil = the 拍照 key's way.
   private var photoPrompt: String?
+  private var executorSub: AnyCancellable?
+
+  init() {
+    executor.attach(router: self)
+    executorSub = executor.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+  }
 
   /// The AI in use (from the chat model, which keeps it fresh).
   var ai: JarvisAI { chat?.ai ?? JarvisAI() }
@@ -312,6 +321,19 @@ final class JarvisRouter: ObservableObject {
     "training_load", "azm", "vol", "hr_zones", "sleep_regularity", "recovery_vs_strain",
   ]
 
+  /// Normalizes server/card metric aliases (`rhr`, `sleep`, `ctl`/`atl`) into a valid `MetricCatalog` metric id.
+  static func normalizeMetric(_ raw: String) -> String? {
+    guard !raw.isEmpty else { return nil }
+    let normalized: String
+    switch raw {
+    case "rhr": normalized = "resting_hr"
+    case "sleep": normalized = "sleep_hours"
+    case "ctl", "atl": normalized = "training_load"
+    default: normalized = raw
+    }
+    return (TrendDay.conf(normalized) != nil || compositeMetrics.contains(normalized)) ? normalized : nil
+  }
+
   /// Extracts a valid `MetricCatalog` metric id from a card payload for opening the Body tab directly on that metric.
   static func trendMetric(for card: JSONValue?) -> String? {
     guard let card else { return nil }
@@ -327,15 +349,7 @@ final class JarvisRouter: ObservableObject {
       default: raw = nil
       }
     }
-    guard let raw else { return nil }
-    let normalized: String
-    switch raw {
-    case "rhr": normalized = "resting_hr"
-    case "sleep": normalized = "sleep_hours"
-    case "ctl", "atl": normalized = "training_load"
-    default: normalized = raw
-    }
-    return (TrendDay.conf(normalized) != nil || compositeMetrics.contains(normalized)) ? normalized : nil
+    return raw.flatMap(normalizeMetric)
   }
 
   /// Extracts an ISO date (`YYYY-MM-DD`) end date from a card payload (`trend.end`, `end`, `date`, or `dates.last`).
@@ -350,14 +364,88 @@ final class JarvisRouter: ObservableObject {
     return day.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil ? day : nil
   }
 
+  /// Extracts a `TrendRange` from a card or params payload (`days`).
+  static func trendRange(for card: JSONValue?) -> TrendRange? {
+    guard let days = card?["days"]?.int else { return nil }
+    return TrendRange(rawValue: days)
+  }
+
+  /// Maps capability IDs (`page.*`) and aliases to canonical page route keys.
+  nonisolated static func canonicalPage(_ p: String) -> String {
+    switch p {
+    case "page.today": return "today"
+    case "page.today_detail": return "today.details"
+    case "page.metric_detail": return "body.metric"
+    case "page.body_all": return "trends"
+    case "page.body_report": return "trends.report"
+    case "page.body_age": return "healthspan"
+    case "page.body_sleep", "trends.sleep": return "body.sleep"
+    case "page.sleep_night": return "sleep"
+    case "page.sleep_coach": return "sleep.coach"
+    case "page.training_today": return "record.training"
+    case "page.training_session": return "training.session"
+    case "page.training_week": return "training.week"
+    case "page.training_muscles": return "training.muscles"
+    case "page.training_history": return "training.history"
+    case "page.exercise_library": return "training.library"
+    case "page.training_settings": return "training.settings"
+    case "page.food": return "food"
+    case "page.food_templates": return "food.templates"
+    case "page.food_recipes": return "food.recipes"
+    case "page.recipe_detail": return "recipe"
+    case "page.food_shopping": return "food.shopping"
+    case "page.weight_trend": return "weight.trend"
+    case "page.supplements": return "supplements"
+    case "page.lab_detail": return "lab"
+    case "page.journal": return "journal"
+    case "page.events": return "events"
+    case "page.bedtime_goal": return "bedtime_goal"
+    case "page.circles": return "circles"
+    case "page.circle_invite": return "circle_invite"
+    case "page.profile": return "profile"
+    case "page.appearance": return "appearance"
+    case "page.language": return "language"
+    case "page.inbox": return "inbox"
+    case "page.notifications_settings": return "notifications"
+    case "page.whats_new": return "whats_new"
+    case "page.sharing_audience", "sharing": return "sharing.audience"
+    case "page.shared_with_me": return "sharing.shared"
+    case "page.ai_settings": return "ai_settings"
+    case "page.sync_center": return "sync_center"
+    case "page.data_status": return "data_status"
+    case "page.backfill": return "backfill"
+    case "page.hevy_import": return "hevy"
+    case "page.account": return "account"
+    case "page.sign_in_methods": return "sign_in_methods"
+    case "page.memory": return "memory"
+    default: return p
+    }
+  }
+
+  /// Known page keys that `route(page:card:circles:)` maps to a real destination (not the generic default).
+  private nonisolated static let knownPages: Set<String> = [
+    "lab", "supplements", "data_status", "profile", "sleep", "healthspan", "today", "today.details",
+    "trends", "trends.report", "body.metric", "body.sleep", "weight.trend", "sleep.coach", "weight.log",
+    "record.training", "training.session", "training.week", "training.muscles", "training.history", "training.library",
+    "training.settings", "food", "food.shopping", "food.recipes", "food.templates", "recipe",
+    "me", "journal", "circles", "sync_center", "inbox", "whats_new", "backfill",
+    "bedtime_goal", "notifications", "sharing.audience", "sharing.shared", "ai_settings",
+    "account", "sign_in_methods", "memory", "appearance", "language", "events", "hevy", "circle_invite",
+  ]
+
+  nonisolated static func isKnownPage(_ p: String) -> Bool {
+    if p.hasPrefix("explain.") { return true }
+    return knownPages.contains(canonicalPage(p))
+  }
+
   /// `card`: the card or the row the button is on (a lab's key, a night's date, a recipe's id, a trend's metric/end).
-  /// The page keys are cards.OPEN_PAGES plus `explain.<metric>` from a card's own title.
+  /// The page keys are cards.OPEN_PAGES, capability `page.*` targets, plus `explain.<metric>` from a card's own title.
   static func route(page p: String, card: JSONValue?, circles: Bool) -> Route {
     let foodTab: AppTab = .record   // 2.0.1: 饮食 is a segment of 记录 (AppTab.landing)
     if p.hasPrefix("explain.") {
       return .detail(.explain(key: String(p.dropFirst(8)), title: card?["title"]?.string ?? ""))
     }
-    switch p {
+    switch canonicalPage(p) {
     case "lab": return .detail(.lab(key: card?["test_key"]?.string, name: card?["test_name"]?.string))
     case "supplements": return .detail(.supplements)
     case "data_status": return .detail(.dataStatus)
@@ -365,18 +453,44 @@ final class JarvisRouter: ObservableObject {
     case "sleep": return .detail(.sleep(date: card?["date"]?.string))
     case "healthspan": return .detail(.bodyAge)
     case "today": return .tab(.today, nil)
-    case "trends": return .tab(.trends, .trends(.metrics, end: trendEnd(for: card), metric: trendMetric(for: card)))
-    case "trends.report": return .tab(.trends, .trends(.report, end: trendEnd(for: card), metric: nil))
+    case "today.details": return .tab(.today, .today(.day(anchor: card?["anchor"]?.string, date: trendEnd(for: card))))
+    case "sleep.coach": return .tab(.today, .today(.sheet(.detail(.sleepCoach))))
+    case "weight.log": return .tab(.today, .today(.sheet(.weight)))
+    case "trends": return .tab(.trends, .trends(.metrics, end: trendEnd(for: card), metric: trendMetric(for: card), range: trendRange(for: card)))
+    case "body.metric": return .tab(.trends, .trends(.metrics, end: trendEnd(for: card), metric: trendMetric(for: card), range: trendRange(for: card)))
+    case "weight.trend": return .tab(.trends, .trends(.metrics, end: trendEnd(for: card), metric: "weight", range: trendRange(for: card)))
+    case "body.sleep": return .tab(.trends, .trends(.sleep, end: trendEnd(for: card), metric: nil, range: nil))
+    case "trends.report": return .tab(.trends, .trends(.report, end: trendEnd(for: card), metric: nil, range: nil))
     case "record.training": return .tab(.record, .training)
-    case "food": return .tab(foodTab, .food(.diet))
+    case "training.session": return .tab(.record, .trainingRoute(.session, startTimer: false))
+    case "training.week": return .tab(.record, .trainingRoute(.week, startTimer: false))
+    case "training.muscles": return .tab(.record, .trainingRoute(.muscles, startTimer: false))
+    case "training.history": return .tab(.record, .trainingRoute(.history, startTimer: false))
+    case "training.library": return .tab(.record, .trainingRoute(.library, startTimer: false))
+    case "food", "food.templates": return .tab(foodTab, .food(.diet))
     case "food.shopping": return .tab(foodTab, .food(.shopping))
     case "food.recipes": return .tab(foodTab, .food(.recipes))
     case "recipe": return .tab(foodTab, .food(.recipe(id: card?["id"]?.string ?? "")))
     case "me": return .tab(.me, nil)
+    case "bedtime_goal": return .tab(.me, .me(.sheet(.bedtimeGoal)))
+    case "notifications": return .tab(.me, .me(.sheet(.notifications)))
+    case "sharing.audience": return .tab(.me, .me(.audience))
+    case "sharing.shared": return .tab(.me, .me(.page(.shared)))
+    case "ai_settings": return .tab(.me, .me(.sheet(.ai)))
+    case "training.settings": return .tab(.me, .me(.sheet(.trainingGoals)))
+    case "account": return .tab(.me, .me(.page(.account)))
+    case "sign_in_methods": return .tab(.me, .me(.sheet(.signIn)))
+    case "memory": return .tab(.me, .me(.sheet(.memory)))
+    case "appearance": return .tab(.me, .me(.sheet(.appearance)))
+    case "language": return .tab(.me, .me(.page(.preferences)))
+    case "events": return .tab(.me, .me(.sheet(.records(.events))))
+    case "hevy": return .tab(.me, .me(.sheet(.hevy)))
+    case "circle_invite": return .tab(.me, .me(.sheet(.invite)))
     case "journal": return .app(.journal)
-    case "circles": return .app(.circles(post: nil))
+    case "circles": return .app(.circles(post: card?["post_id"]?.int))
     case "sync_center": return .app(.syncCenter)
-    case "inbox": return .app(.inbox(item: nil))
+    case "backfill": return .app(.history(days: card?["days"]?.int ?? SyncSettings.backfillDays))
+    case "inbox": return .app(.inbox(item: card?["item"]?.string))
     case "whats_new": return .app(.whatsNew)
     default: return .tab(.record, nil)
     }
@@ -389,20 +503,49 @@ final class JarvisRouter: ObservableObject {
       if sheet != .chat { sheet = nil }
       detail = d
     case .tab(let tab, let request):
-      detail = nil
-      sheet = nil
-      if let request { JarvisPageLink.shared.ask(request, circles: session?.circlesTab ?? false) }
-      selectTab?(tab)
+      openTab(tab, request: request)
     case .app(let r):
-      let hadSheet = sheet != nil || detail != nil
-      detail = nil
-      sheet = nil
-      if hadSheet {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.openAppRoute?(r) }
-      } else {
-        openAppRoute?(r)
-      }
+      openApp(r)
     }
+  }
+
+  /// Opens a tab and dispatches an optional deep-link request inside it.
+  func openTab(_ tab: AppTab, request: JarvisPageLink.Request?) {
+    detail = nil
+    sheet = nil
+    if let request { JarvisPageLink.shared.ask(request, circles: session?.circlesTab ?? false) }
+    selectTab?(tab)
+  }
+
+  /// Opens a pushed training destination under 记录 → 训练.
+  func openTrainingRoute(_ route: RecordRoute, startTimer: Bool = false) {
+    openTab(.record, request: .trainingRoute(route, startTimer: startTimer))
+  }
+
+  /// Opens Circles with optional circle filter, feed switch, and post focus.
+  func openCircle(circleId: Int?, postId: Int?, openFeed: Bool) {
+    if circleId != nil || openFeed {
+      JarvisPageLink.shared.ask(.circle(.init(circleId: circleId, postId: postId, openFeed: openFeed)),
+                                circles: session?.circlesTab ?? false)
+    }
+    openApp(.circles(post: postId))
+  }
+
+  private func openApp(_ r: AppModel.Route) {
+    let hadSheet = sheet != nil || detail != nil
+    detail = nil
+    sheet = nil
+    if hadSheet {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.openAppRoute?(r) }
+    } else {
+      openAppRoute?(r)
+    }
+  }
+
+  /// Runs a card or cockpit `do` action through `executor`.
+  @discardableResult
+  func perform(_ action: JarvisDoAction, card: JSONValue? = nil, source: JarvisActionExecutor.ActionSource = .chatCard) async -> JarvisActionExecutor.Outcome {
+    await executor.run(action, card: card, source: source)
   }
 
   func show(_ text: String) {

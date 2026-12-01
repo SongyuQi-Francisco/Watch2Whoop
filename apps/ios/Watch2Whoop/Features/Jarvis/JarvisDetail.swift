@@ -122,25 +122,72 @@ final class JarvisPageLink: ObservableObject {
     case recipe(id: String)
   }
 
+  enum TodayDestination: Equatable {
+    case day(anchor: String?, date: String?)
+    case sheet(TodaySheet)
+  }
+
+  enum MeDestination: Equatable {
+    case sheet(MeSheet)
+    case page(MePage)
+    case audience
+  }
+
+  struct CircleDestination: Equatable {
+    var circleId: Int? = nil
+    var postId: Int? = nil
+    var openFeed: Bool = false
+  }
+
   enum Request: Equatable {
-    case trends(TrendsView.Mode, end: String? = nil, metric: String? = nil)
+    case trends(TrendsView.Mode, end: String? = nil, metric: String? = nil, range: TrendRange? = nil)
     case training
+    case trainingRoute(RecordRoute, startTimer: Bool = false)
     case food(FoodPage)
+    case today(TodayDestination)
+    case me(MeDestination)
+    case circle(CircleDestination)
   }
 
   /// The 记录 segment to show.
   @Published var segment: RecordTab.Segment?
+  /// A pushed page inside 记录 → 训练 (`session`, `history`, `library`, `week`, `muscles`).
+  @Published var recordRoute: RecordRoute?
+  /// When set alongside `.session`, starts today's workout timer on arrival (`workout.start`).
+  @Published var startTrainingTimer = false
   /// The food page to show.
   @Published var food: FoodPage?
+  /// A deep destination inside 今天 (今日详情 or a Today sheet).
+  @Published var today: TodayDestination?
+  /// A deep destination inside 我 (sheet, subpage, or Audience).
+  @Published var me: MeDestination?
+  /// A deep destination inside 圈子 (circle filter / feed tab / post).
+  @Published var circle: CircleDestination?
 
   /// With the `friends` flag food is a segment of 记录; without it, it has its own tab.
   func ask(_ r: Request, circles: Bool) {
     switch r {
-    case .trends(let mode, let end, let metric): TrendsLink.shared.open(mode: mode, end: end, metric: metric)
-    case .training: segment = .training
+    case .trends(let mode, let end, let metric, let range):
+      TrendsLink.shared.open(mode: mode, end: end, range: range, metric: metric)
+    case .training:
+      recordRoute = nil
+      startTrainingTimer = false
+      segment = .training
+    case .trainingRoute(let route, let startTimer):
+      segment = .training
+      startTrainingTimer = startTimer
+      recordRoute = route
     case .food(let page):
+      recordRoute = nil
+      startTrainingTimer = false
       segment = .food   // 2.0.1: 饮食 is always a segment of 记录
       food = page
+    case .today(let dest):
+      today = dest
+    case .me(let dest):
+      me = dest
+    case .circle(let dest):
+      circle = dest
     }
   }
 }

@@ -248,6 +248,14 @@ final class TrainingStore: LocalPageStore {
   /// has no timer at all).
   var timerLocalStart: Date? { session?.acceptsStart == true || serverKnowsStart ? firstTick : nil }
 
+  /// Starts today's local workout timer when triggered by Jarvis `workout.start`.
+  func startSessionTimer(now: Date = Date()) {
+    if firstTick == nil, session?.startedFrom != "first_set" {
+      firstTick = now
+      objectWillChange.send()
+    }
+  }
+
   private var serverKnowsStart: Bool {
     let days = (view.json(RecordDocs.calendar(month))?["days"] as? [[String: Any]]) ?? []
     return days.contains { $0.keys.contains("muscles") }

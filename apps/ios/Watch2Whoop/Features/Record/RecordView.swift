@@ -37,8 +37,25 @@ struct RecordTab: View {
     .onReceive(JarvisPageLink.shared.$segment) { s in   // a Jarvis card's button (also when this tab is created by that tap)
       guard let s else { return }
       JarvisPageLink.shared.segment = nil
-      path.removeAll()
       segment = s
+      if let route = JarvisPageLink.shared.recordRoute {
+        let start = JarvisPageLink.shared.startTrainingTimer
+        JarvisPageLink.shared.recordRoute = nil
+        JarvisPageLink.shared.startTrainingTimer = false
+        path = [route]
+        if start && route == .session { training.startSessionTimer() }
+      } else {
+        path.removeAll()
+      }
+    }
+    .onReceive(JarvisPageLink.shared.$recordRoute) { r in
+      guard let r else { return }
+      let start = JarvisPageLink.shared.startTrainingTimer
+      JarvisPageLink.shared.recordRoute = nil
+      JarvisPageLink.shared.startTrainingTimer = false
+      segment = .training
+      path = [r]
+      if start && r == .session { training.startSessionTimer() }
     }
     .onChange(of: segment) { s in if s == .journal { openJournal() } }
     .onAppear { if segment == .journal { openJournal() } }

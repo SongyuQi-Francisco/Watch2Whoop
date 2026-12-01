@@ -18,6 +18,8 @@ struct JarvisChatView: View {
   @State private var recording = false
   @State private var preparing = false
   @State private var posture = false
+  @State private var navBanner: JarvisNavigateEvent?
+  @State private var navTask: Task<Void, Never>?
   @FocusState private var focused: Bool
 
   private var quick: [JarvisRouter.Quick] { JarvisRouter.quick(for: router.page, vision: chat.ai.vision) }
@@ -28,6 +30,10 @@ struct JarvisChatView: View {
       if let p = chat.quotaPct, chat.ai.mode == .fallback {
         Text(tr("剩 \(p)%", "\(p)% left")).font(Typo.label.monospacedDigit()).foregroundColor(Palette.text2)
           .frame(maxWidth: .infinity).padding(.bottom, 4)
+      }
+      if let nav = navBanner {
+        navigateBanner(nav)
+          .transition(.move(edge: .top).combined(with: .opacity))
       }
       log
       if chat.started && !quick.isEmpty { quickRow }
@@ -77,6 +83,109 @@ struct JarvisChatView: View {
       if JarvisDemo.mode == "posture" || JarvisDemo.mode == "posture-filled" { posture = true }
       #endif
     }
+    .onChange(of: chat.pendingNavigate) { nav in
+      guard let nav else { return }
+      scheduleNavigate(nav)
+    }
+    .onChange(of: focused) { isFocused in if isFocused { cancelNavigateBanner() } }
+    .onChange(of: chat.draft) { text in if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { cancelNavigateBanner() } }
+    .onChange(of: recording) { isRec in if isRec { cancelNavigateBanner() } }
+    .onDisappear { cancelNavigateBanner() }
+    .alert(
+      router.executor.pendingConfirm?.title ?? "",
+      isPresented: Binding(
+        get: { router.sheet == .chat && router.executor.pendingConfirm != nil },
+        set: { if !$0 { router.executor.pendingConfirm?.cancel() } }
+      )
+    ) {
+      Button(tr("确认", "Confirm")) { router.executor.pendingConfirm?.approve() }
+      Button(tr("取消", "Cancel"), role: .cancel) { router.executor.pendingConfirm?.cancel() }
+    } message: {
+      Text(router.executor.pendingConfirm?.message ?? "")
+    }
+  }
+
+  /// Schedules a 2.5 s cancellable transition banner when auto-navigation passes all anti-misjump checks.
+  private func scheduleNavigate(_ nav: JarvisNavigateEvent) {
+    chat.clearPendingNavigate()
+    guard JarvisNavigationGuard.shouldAutoNavigate(
+      event: nav,
+      composerFocused: focused,
+      draftText: chat.draft,
+      isRecording: recording,
+      hasPendingConfirm: chat.hasPendingConfirm || router.executor.pendingConfirm != nil,
+      isResyncOrReplay: false
+    ) else { return }
+    cancelNavigateBanner()
+    withAnimation(.easeOut(duration: 0.2)) { navBanner = nav }
+    navTask = Task {
+      try? await Task.sleep(nanoseconds: UInt64(JarvisNavigationGuard.transitionDelay * 1_000_000_000))
+      guard !Task.isCancelled else { return }
+      let ok = JarvisNavigationGuard.shouldAutoNavigate(
+        event: nav,
+        composerFocused: focused,
+        draftText: chat.draft,
+        isRecording: recording,
+        hasPendingConfirm: chat.hasPendingConfirm || router.executor.pendingConfirm != nil,
+        isResyncOrReplay: false
+      )
+      guard ok else { cancelNavigateBanner(); return }
+      cancelNavigateBanner()
+      router.executor.navigate(nav, allowAuto: true)
+    }
+  }
+
+  private func cancelNavigateBanner() {
+    navTask?.cancel()
+    navTask = nil
+    if navBanner != nil {
+      withAnimation(.easeIn(duration: 0.15)) { navBanner = nil }
+    }
+  }
+
+  private func navigateBanner(_ nav: JarvisNavigateEvent) -> some View {
+    HStack(spacing: 8) {
+      Icon(.chevronRight, size: 15).foregroundColor(Palette.text2)
+      Text(tr("即将前往 \(nav.label)", "Opening \(nav.label)"))
+        .font(Typo.caption)
+        .foregroundColor(Palette.text)
+        .lineLimit(1)
+      Spacer(minLength: 6)
+      Button(tr("取消", "Cancel")) { cancelNavigateBanner() }
+        .font(.system(size: 12, weight: .medium))
+        .foregroundColor(Palette.text2)
+        .padding(.vertical, 5).padding(.horizontal, 10)
+        .overlay(Capsule().strokeBorder(Palette.text.opacity(0.25), lineWidth: 1))
+      Button(tr("立即前往", "Go now")) {
+        cancelNavigateBanner()
+        router.executor.navigate(nav, allowAuto: true)
+      }
+      .font(.system(size: 12, weight: .semibold))
+      .foregroundColor(Palette.onAccent)
+      .padding(.vertical, 5).padding(.horizontal, 10)
+      .background(Capsule().fill(Palette.accent))
+    }
+    .padding(.vertical, 8).padding(.horizontal, 12)
+    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Palette.inSheet))
+    .padding(.horizontal, 12).padding(.bottom, 6)
+  }
+
+  private func navigateRow(_ nav: JarvisNavigateEvent) -> some View {
+    HStack(spacing: 10) {
+      Icon(.chevronRight, size: 15).foregroundColor(Palette.text2)
+      Text(nav.label).font(Typo.caption).foregroundColor(Palette.text).lineLimit(1)
+      Spacer(minLength: 6)
+      Button(tr("立即前往", "Go now")) {
+        cancelNavigateBanner()
+        router.executor.navigate(nav, allowAuto: false)
+      }
+      .font(.system(size: 13, weight: .semibold)).foregroundColor(Palette.text)
+      .padding(.vertical, 6).padding(.horizontal, 12)
+      .overlay(Capsule().strokeBorder(Palette.text.opacity(0.75), lineWidth: 1))
+      .buttonStyle(PressScale())
+    }
+    .padding(.vertical, 10).padding(.horizontal, 12)
+    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Palette.surface))
   }
 
   /// The posture entry when no photo is sent: the message is started in the box.
@@ -156,6 +265,9 @@ struct JarvisChatView: View {
         .padding(.horizontal, Metrics.gutter).padding(.vertical, 10)
       }
       .scrollDismissesKeyboard(.interactively)
+      .simultaneousGesture(DragGesture(minimumDistance: 6).onChanged { _ in
+        if navBanner != nil { cancelNavigateBanner() }
+      })
       .onChange(of: chat.items) { _ in withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(-2, anchor: .bottom) } }
       .onChange(of: chat.status) { _ in proxy.scrollTo(-2, anchor: .bottom) }
     }
@@ -293,7 +405,10 @@ struct JarvisChatView: View {
         if !text.isEmpty { DisclaimerTag(kind: .ai) }
       }
     case .card(let c):
-      JarvisCardView(card: c, busy: chat.busy, send: { chat.send($0) }, open: { router.open(page: $0, card: $1) })
+      JarvisCardView(card: c, busy: chat.busy, send: { chat.send($0) }, open: { router.open(page: $0, card: $1) },
+                     perform: { action, card in Task { _ = await router.perform(action, card: card, source: .chatCard) } })
+    case .navigate(let nav):
+      navigateRow(nav)
     case .confirm(let call, let approved):
       ConfirmCard(call: call, approved: approved, busy: chat.busy) { chat.confirm(call, approve: $0) }
     case .note(let text, let warn, let retry):
