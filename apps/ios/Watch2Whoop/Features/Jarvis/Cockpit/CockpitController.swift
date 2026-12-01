@@ -23,6 +23,8 @@ final class CockpitController: ObservableObject {
   @Published private(set) var reply: CockpitReply?
   /// The card's undo is running.
   @Published private(set) var undoing = false
+  /// Proactive & MCP card inbox backing UI Option 1 (badge on core + floating HUD deck above the 5 satellites).
+  let inboxStore = JarvisInboxStore()
 
   let voice: JarvisVoice
   private weak var router: JarvisRouter?
@@ -45,11 +47,46 @@ final class CockpitController: ObservableObject {
       self.machine.heard(t)
     }
     .store(in: &cancellables)
+    inboxStore.objectWillChange.sink { [weak self] _ in
+      self?.objectWillChange.send()
+    }
+    .store(in: &cancellables)
   }
 
   func attach(router: JarvisRouter, session: AccountSession) {
     self.router = router
     self.session = session
+    if router.executor.onInboxAct == nil {
+      router.executor.onInboxAct = { [weak self] id, action, outcome in
+        self?.inboxStore.markActed(id: id, action: action, outcome: outcome)
+      }
+    }
+  }
+
+  // MARK: - card inbox (Option 1)
+
+  var inboxCards: [CockpitInboxCard] { inboxStore.activeCards }
+  var unreadInboxCount: Int { inboxStore.unreadCount }
+  var activeInboxIndex: Int { inboxStore.activeIndex }
+
+  func setInboxCards(_ cards: [CockpitInboxCard]) {
+    inboxStore.replace(with: cards)
+  }
+
+  func nextInboxCard() {
+    inboxStore.next()
+  }
+
+  func previousInboxCard() {
+    inboxStore.previous()
+  }
+
+  func selectInboxCard(_ index: Int) {
+    inboxStore.select(index)
+  }
+
+  func dismissInboxCard(_ id: Int, reason: String = "button") {
+    inboxStore.dismiss(id: id, reason: reason)
   }
 
   /// The cockpit opens only where the chat runs in the app (own API key, or the fallback AI); for any other AI the key does
@@ -78,7 +115,7 @@ final class CockpitController: ObservableObject {
 
   /// A touch on the cockpit (the core's centre `c`).
   func tap(at p: CGPoint, center c: CGPoint) {
-    if machine.mode == .idle, hypot(p.x - c.x, p.y - c.y) < CockpitGeometry.coreHit, !inApp {
+    if machine.mode == .idle, hypot(p.x - c.x, p.y - c.y) < CockpitGeometry.coreHit, !inApp, inboxCards.isEmpty {
       router?.tapKey()
       return
     }
@@ -97,7 +134,7 @@ final class CockpitController: ObservableObject {
   func activate(_ key: CockpitKey) { machine.activate(key); wake() }
   func back() { machine.back(); wake() }
   func tapCore() {
-    if machine.mode == .idle && !inApp { router?.tapKey(); return }
+    if machine.mode == .idle && !inApp && inboxCards.isEmpty { router?.tapKey(); return }
     apply(machine.tapCore())
   }
 
@@ -392,6 +429,20 @@ final class CockpitController: ObservableObject {
       case .failed(let m):
         self.failed(m)
       case .answer(let a):
+        if let nav = a.navigate,
+           JarvisNavigationGuard.shouldAutoNavigate(
+             event: nav,
+             composerFocused: false,
+             draftText: "",
+             isRecording: self.voice.running || self.machine.mode == .listen,
+             hasPendingConfirm: chat.hasPendingConfirm,
+             isResyncOrReplay: false
+           ) {
+          chat.clearPendingNavigate()
+          self.close()
+          router.executor.navigate(nav, allowAuto: true)
+          return
+        }
         if a.undoText != nil { JarvisHaptics.notice.notificationOccurred(.success) }
         self.show(.answer(a))
       }
@@ -466,6 +517,42 @@ final class CockpitController: ObservableObject {
     router?.open(page: page, card: card)
   }
 
+  /// Runs a cockpit answer button (`do`, `open`, or `send`).
+  func runPrimary(_ primary: CockpitReply.Primary) {
+    if let act = primary.doAction {
+      runCardAction(.doAction(act, card: primary.card), source: .cockpitCard)
+    } else if let text = primary.sendText {
+      runCardAction(.send(title: primary.title, text: text), source: .cockpitCard)
+    } else {
+      openPrimary(primary.page, card: primary.card)
+    }
+  }
+
+  /// Executes a `do` / `open` / `send` button from a cockpit reply card or an Option 1 inbox card.
+  func runCardAction(_ action: CockpitCardAction, source: JarvisActionExecutor.ActionSource) {
+    close()
+    guard let router else { return }
+    switch action {
+    case .doAction(let act, let card):
+      Task { _ = await router.perform(act, card: card, source: source) }
+    case .open(_, let page, let card):
+      router.open(page: page, card: card)
+      if case .inboxCard(let id) = source {
+        inboxStore.markActed(id: id, action: "open:\(page)", outcome: .succeeded(toast: nil))
+      }
+    case .send(_, let text):
+      if let chat = router.chat {
+        router.present(.chat)
+        chat.send(text)
+      } else {
+        router.ask(prompt: text)
+      }
+      if case .inboxCard(let id) = source {
+        inboxStore.markActed(id: id, action: "send", outcome: .succeeded(toast: nil))
+      }
+    }
+  }
+
   private func failed(_ message: String?) {
     let fx = machine.close()
     sync()
@@ -499,24 +586,29 @@ enum TurnReading: Equatable {
   case answer(CockpitReply.Answer)
 
   static func read(_ items: [JarvisChat.Item], question: String, flow: CockpitFlow, today: TodayModel?) -> TurnReading {
-    var text = "", cards: [JSONValue] = [], notes: [String] = []
+    var text = "", cards: [JSONValue] = [], notes: [String] = [], navigate: JarvisNavigateEvent?
     for it in items {
       switch it.kind {
       case .assistant(let t): text = t
       case .card(let c): cards.append(c)
+      case .navigate(let nav): if navigate == nil { navigate = nav }
       case .confirm(_, approved: nil): return .needsConfirm
       case .note(let t, _, _): notes.append(t)
       default: break
       }
     }
-    if text.isEmpty && cards.isEmpty {
+    if text.isEmpty && cards.isEmpty && navigate == nil {
       return .failed(notes.last ?? tr("Jarvis 没有回应，稍后再试", "Jarvis didn't answer; try again later"))
     }
-    let (verdict, sub) = CockpitText.verdict(from: text)
+    let fallbackVerdict = navigate?.label ?? "…"
+    let (verdict, sub) = text.isEmpty ? (fallbackVerdict, nil) : CockpitText.verdict(from: text)
     var a = CockpitReply.Answer(question: question, verdict: verdict, sub: sub)
+    a.navigate = navigate
     let meal = cards.last { $0["type"]?.string == "meal" }
     if let meal, let day = Self.day(meal) {
       a.readings = [day]   // the day's food as the server counted it after this turn
+    } else if let lastCard = cards.last, !Self.readings(from: lastCard).isEmpty {
+      a.readings = Self.readings(from: lastCard)
     } else if flow == .qa, let m = today {
       if let r = m.rings.first(where: { $0.key == "recovery" }), let v = r.value {
         a.gauge = CockpitReply.Gauge(value: v, fraction: r.fraction, tone: r.tone)
@@ -525,7 +617,9 @@ enum TurnReading: Equatable {
       if let s = m.rings.first(where: { $0.key == "strain" })?.value { a.readings.append(.init(value: s, label: tr("负荷", "Strain"))) }
       if let h = m.detail.hrv { a.readings.append(.init(value: "\(Int(h.rounded())) ms", label: "HRV")) }
     }
-    a.primary = primary(cards)
+    let acts = actions(cards)
+    a.primary = acts.first
+    a.secondary = acts.count > 1 ? acts[1] : nil
     // the AI logged a meal (its card offers undo_meal): 撤销 goes back to the AI, who knows what it wrote
     if cards.contains(where: { c in (c["actions"]?.array ?? []).contains { $0["key"]?.string == "undo_meal" } }) {
       a.undoText = JarvisCards.send("undo_meal", .object([:]))?.1
@@ -541,16 +635,68 @@ enum TurnReading: Equatable {
     return CockpitReply.Reading(value: v + " kcal", label: tr("今天", "Today"))
   }
 
-  /// The first 「open」 action among the turn's cards.
-  static func primary(_ cards: [JSONValue]) -> CockpitReply.Primary? {
+  /// Structured reading row extracted from any rich card payload (up to 3 readings for cockpit/inbox cards).
+  static func readings(from card: JSONValue) -> [CockpitReply.Reading] {
+    switch card["type"]?.string {
+    case "meal":
+      return day(card).map { [$0] } ?? []
+    case "recovery":
+      var out: [CockpitReply.Reading] = []
+      if let hrv = card["hrv_ms"]?.double { out.append(.init(value: "\(Int(hrv.rounded())) ms", label: "HRV")) }
+      if let rhr = card["rhr"]?.double { out.append(.init(value: "\(Int(rhr.rounded()))", label: tr("静息心率", "RHR"))) }
+      if let sp = JarvisCards.percent(card["sleep_performance"]?.double) { out.append(.init(value: "\(Int(sp.rounded()))%", label: tr("睡眠", "Sleep"))) }
+      return out
+    case "sleep":
+      var out: [CockpitReply.Reading] = []
+      if let m = card["main"]?["asleep_min"]?.double { out.append(.init(value: JarvisCards.hm(m), label: tr("睡眠", "Asleep"))) }
+      if let s = card["score"]?.double { out.append(.init(value: "\(Int(s.rounded()))", label: tr("睡眠分", "Score"))) }
+      if let eff = card["main"]?["efficiency_pct"]?.double { out.append(.init(value: "\(Int(eff.rounded()))%", label: tr("效率", "Eff."))) }
+      return out
+    case "water":
+      guard let total = card["total_ml"]?.double else { return [] }
+      let goal = card["goal_ml"]?.double
+      let val = goal.map { "\(Int(total.rounded()))/\(Int($0.rounded())) ml" } ?? "\(Int(total.rounded())) ml"
+      return [.init(value: val, label: tr("饮水", "Water"))]
+    case "metric":
+      var out: [CockpitReply.Reading] = []
+      let d = card["digits"]?.int ?? 0
+      let unit = card["unit"]?.string.map { $0.isEmpty ? "" : " \($0)" } ?? ""
+      if let v = card["latest"]?.double { out.append(.init(value: JarvisCards.num(v, d) + unit, label: tr("最新", "Latest"))) }
+      if let a = card["avg"]?.double { out.append(.init(value: JarvisCards.num(a, d) + unit, label: tr("均值", "Avg"))) }
+      return out
+    case "training":
+      var out: [CockpitReply.Reading] = []
+      if let sets = card["log"]?["done_sets"]?.int, sets > 0 { out.append(.init(value: "\(sets)", label: tr("已记组", "Sets"))) }
+      if let ex = card["exercises"]?.array, !ex.isEmpty { out.append(.init(value: "\(ex.count)", label: tr("动作", "Exercises"))) }
+      return out
+    case "healthspan":
+      guard let age = card["body_age"]?.double else { return [] }
+      return [.init(value: JarvisCards.num(age, 1), label: tr("身体年龄", "Body age"))]
+    default:
+      return []
+    }
+  }
+
+  /// Prioritised cockpit buttons from the turn's cards (`do` > `open` > `send`, deduplicated, at most 2).
+  static func actions(_ cards: [JSONValue]) -> [CockpitReply.Primary] {
+    var doActs: [CockpitCardAction] = []
+    var openActs: [CockpitCardAction] = []
+    var sendActs: [CockpitCardAction] = []
     for c in cards {
-      for act in c["actions"]?.array ?? [] where act["kind"]?.string == "open" {
-        guard let page = act["page"]?.string else { continue }
-        let title = page == "record.training" ? tr("开始训练", "Start workout") : JarvisCards.openLabel(page)
-        if let title { return CockpitReply.Primary(title: title, page: page, card: c) }
+      for a in CockpitCardAction.parse(from: c) {
+        switch a {
+        case .doAction: doActs.append(a)
+        case .open: openActs.append(a)
+        case .send: sendActs.append(a)
+        }
       }
     }
-    return nil
+    return (doActs + openActs + sendActs).prefix(2).map(CockpitReply.Primary.init(action:))
+  }
+
+  /// The highest-priority action (`do` > `open` > `send`) among the turn's cards.
+  static func primary(_ cards: [JSONValue]) -> CockpitReply.Primary? {
+    actions(cards).first
   }
 }
 

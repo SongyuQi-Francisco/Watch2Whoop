@@ -91,6 +91,21 @@ private struct MeScreen: View {
     .onAppear { devLaunch() }   // simulator screenshots
     #endif
     .onChange(of: app.route) { take($0) }
+    .onReceive(JarvisPageLink.shared.$me) { dest in
+      guard dest != nil else { return }
+      DispatchQueue.main.async {
+        guard let d = JarvisPageLink.shared.me else { return }
+        JarvisPageLink.shared.me = nil
+        switch d {
+        case .sheet(let s):
+          sheet = s
+        case .page(let p):
+          devPage = p
+        case .audience:
+          openAudience = true
+        }
+      }
+    }
     .task {
       await countUnsent()
       await session.refreshViewable()

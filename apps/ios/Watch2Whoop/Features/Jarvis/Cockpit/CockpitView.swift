@@ -46,6 +46,20 @@ struct CockpitView: View {
           .contentShape(CockpitHitShape(center: center, full: full))
           .gesture(touch)
           .accessibilityHidden(true)
+        // Option 1: lightweight unread badge overlaid outside the unchanged original core (only when unreadCount > 0)
+        if controller.mode == .idle && controller.unreadInboxCount > 0 {
+          CockpitCoreUnreadBadge(count: controller.unreadInboxCount)
+            .position(x: center.x + 21, y: center.y - 21)
+            .allowsHitTesting(false)
+        }
+        // Option 1: proactive inbox card deck floating above the 5 satellite keys in menu mode
+        if controller.mode == .menu && controller.level == 1 && !controller.inboxCards.isEmpty && m.on.unit > 0.05 {
+          let deckBottom = max(180, center.y - CockpitGeometry.tickMajor - 18)
+          CockpitInboxDeck(controller: controller, width: min(size.width - 28, CockpitGeometry.cardWidth),
+                           reduceMotion: m.reduceMotion)
+            .frame(width: size.width, height: deckBottom, alignment: .bottom)
+            .opacity(m.on.unit)
+        }
         transcript(m)
         if let r = controller.reply, m.cardWidth.x > 0.02 {
           CockpitCardFrame(reply: r, controller: controller, widthShare: m.cardWidth.unit, heightShare: m.cardHeight.x,
@@ -152,8 +166,11 @@ struct CockpitView: View {
     let m = controller.machine
     let g = CockpitGeometry.self
     return ZStack(alignment: .topLeading) {
+      let idleLabel = controller.unreadInboxCount > 0
+        ? tr("Jarvis，\(controller.unreadInboxCount) 张未读卡片", "Jarvis, \(controller.unreadInboxCount) unread cards")
+        : "Jarvis"
       element(at: center, size: 58,
-              label: controller.mode == .idle ? "Jarvis" : (controller.mode == .confirm ? tr("立即发送", "Send now") : tr("收起", "Close")),
+              label: controller.mode == .idle ? idleLabel : (controller.mode == .confirm ? tr("立即发送", "Send now") : tr("收起", "Close")),
               hint: controller.mode == .idle && controller.inApp ? tr("点按展开功能键；按住直接说话", "Tap for the keys; hold to talk") : nil) {
         controller.tapCore()
       }

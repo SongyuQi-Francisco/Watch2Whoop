@@ -443,4 +443,262 @@ final class JarvisCardsTests: XCTestCase {
       }
     }
   }
+
+  // MARK: - Phase 2b: do actions, SSE navigate & full route coverage
+
+  func testActionExecutorCoversAllTenActionsAndFallback() async throws {
+    XCTAssertEqual(JarvisActionKind.allCases.count, 10)
+    for kind in JarvisActionKind.allCases {
+      Lang.override = "zh"
+      XCTAssertFalse(kind.defaultLabel.isEmpty, kind.rawValue)
+      Lang.override = "en"
+      XCTAssertFalse(kind.defaultLabel.isEmpty, kind.rawValue)
+    }
+    Lang.override = "zh"
+
+    let db = try AppDatabase.inMemory()
+    let cfg = AccountConfig(server: "https://body.example.com", userId: 7, displayName: "示例用户")
+    let api = APIClient(baseURL: URL(string: "https://body.example.com")!, token: { "example-token" },
+                        session: StubProtocol.session(), sleep: { _ in })
+    let session = AccountSession(config: cfg, api: api, db: db, flags: ["friends"])
+
+    let router = JarvisRouter()
+    router.attach(session)
+    var selectedTabs: [AppTab] = []
+    var appRoutes: [AppModel.Route] = []
+    router.selectTab = { selectedTabs.append($0) }
+    router.openAppRoute = { appRoutes.append($0) }
+    var syncCalls = 0
+    router.executor.syncRunner = { syncCalls += 1; return true }
+
+    // 1. workout.start
+    let workoutOut = await router.perform(JarvisDoAction(action: "workout.start"))
+    guard case .succeeded = workoutOut else { return XCTFail("\(workoutOut)") }
+    XCTAssertEqual(selectedTabs.last, .record)
+    XCTAssertEqual(JarvisPageLink.shared.recordRoute, .session)
+    XCTAssertTrue(JarvisPageLink.shared.startTrainingTimer)
+    JarvisPageLink.shared.recordRoute = nil
+    JarvisPageLink.shared.startTrainingTimer = false
+
+    // 2. sync.start
+    let syncOut = await router.perform(JarvisDoAction(action: "sync.start"))
+    guard case .succeeded = syncOut else { return XCTFail("\(syncOut)") }
+    XCTAssertEqual(syncCalls, 1)
+
+    // 3. metric.open
+    let metricOut = await router.perform(JarvisDoAction(action: "metric.open", params: json(#"{"metric":"rhr","end":"2026-04-12","days":30}"#)))
+    guard case .succeeded = metricOut else { return XCTFail("\(metricOut)") }
+    XCTAssertEqual(selectedTabs.last, .trends)
+    XCTAssertEqual(TrendsLink.shared.take(), TrendsLink.Request(end: "2026-04-12", range: .month, mode: .metrics, metric: "resting_hr"))
+
+    // 4. circle.open
+    let circleOut = await router.perform(JarvisDoAction(action: "circle.open", params: json(#"{"circle_id":3,"post_id":19}"#)))
+    guard case .succeeded = circleOut else { return XCTFail("\(circleOut)") }
+    XCTAssertEqual(appRoutes.last, .circles(post: 19))
+    XCTAssertEqual(JarvisPageLink.shared.circle, .init(circleId: 3, postId: 19, openFeed: false))
+    JarvisPageLink.shared.circle = nil
+
+    // 5. circle.feed.open
+    let feedOut = await router.perform(JarvisDoAction(action: "circle.feed.open", params: json(#"{"post_id":22}"#)))
+    guard case .succeeded = feedOut else { return XCTFail("\(feedOut)") }
+    XCTAssertEqual(appRoutes.last, .circles(post: 22))
+    XCTAssertEqual(JarvisPageLink.shared.circle, .init(circleId: nil, postId: 22, openFeed: true))
+    JarvisPageLink.shared.circle = nil
+
+    // 6. bedtime_goal.set (with valid HH:MM writes locally & queues PUT)
+    let bedOut = await router.perform(JarvisDoAction(action: "bedtime_goal.set", params: json(#"{"target_bedtime":"23:00","target_wake":"07:00"}"#)))
+    guard case .succeeded = bedOut else { return XCTFail("\(bedOut)") }
+    let queuedGoal = try session.sync.queue.all().first { $0.kind == BedtimeGoal.kind }
+    XCTAssertNotNil(queuedGoal)
+    // Without target_bedtime opens bedtime_goal page
+    _ = await router.perform(JarvisDoAction(action: "bedtime_goal.set"))
+    XCTAssertEqual(selectedTabs.last, .me)
+    XCTAssertEqual(JarvisPageLink.shared.me, .sheet(.bedtimeGoal))
+    JarvisPageLink.shared.me = nil
+
+    // 7. reminder.dismiss (with reminder_id queues PATCH; without id opens today.details)
+    let remOut = await router.perform(JarvisDoAction(action: "reminder.dismiss", params: json(#"{"reminder_id":42}"#)))
+    guard case .succeeded = remOut else { return XCTFail("\(remOut)") }
+    XCTAssertTrue(try session.sync.queue.all().contains { $0.path == Endpoint.reminder(42) })
+    _ = await router.perform(JarvisDoAction(action: "reminder.dismiss"))
+    XCTAssertEqual(selectedTabs.last, .today)
+    XCTAssertEqual(JarvisPageLink.shared.today, .day(anchor: nil, date: nil))
+    JarvisPageLink.shared.today = nil
+
+    // 8. training_history.open
+    _ = await router.perform(JarvisDoAction(action: "training_history.open"))
+    XCTAssertEqual(selectedTabs.last, .record)
+    XCTAssertEqual(JarvisPageLink.shared.recordRoute, .history)
+    JarvisPageLink.shared.recordRoute = nil
+
+    // 9. exercise_library.open
+    _ = await router.perform(JarvisDoAction(action: "exercise_library.open"))
+    XCTAssertEqual(selectedTabs.last, .record)
+    XCTAssertEqual(JarvisPageLink.shared.recordRoute, .library)
+    JarvisPageLink.shared.recordRoute = nil
+
+    // 10. body_sleep.open
+    _ = await router.perform(JarvisDoAction(action: "body_sleep.open", params: json(#"{"end":"2026-04-12"}"#)))
+    XCTAssertEqual(selectedTabs.last, .trends)
+    XCTAssertEqual(TrendsLink.shared.take(), TrendsLink.Request(end: "2026-04-12", range: nil, mode: .sleep, metric: nil))
+
+    // Unknown action with valid fallback_page degrades cleanly
+    let fbOut = await router.perform(JarvisDoAction(action: "future.unknown", fallbackPage: "sync_center"))
+    XCTAssertEqual(fbOut, .unsupported(fallbackOpened: true))
+    XCTAssertEqual(appRoutes.last, .syncCenter)
+
+    // Unknown action with no valid fallback_page reports unsupported(fallbackOpened: false)
+    let noFbOut = await router.perform(JarvisDoAction(action: "future.unknown", fallbackPage: "not_a_page"))
+    XCTAssertEqual(noFbOut, .unsupported(fallbackOpened: false))
+  }
+
+  func testActionExecutorConfirmGateCancelsAndExecutes() async {
+    let router = JarvisRouter()
+    var syncCalls = 0
+    router.executor.syncRunner = { syncCalls += 1; return true }
+    let gated = JarvisDoAction(action: "sync.start", confirm: true, confirmTextZh: "现在同步？", confirmTextEn: "Sync now?",
+                               labelZh: "立即同步", labelEn: "Sync now")
+
+    router.executor.confirmHandler = { _ in false }
+    let cancelled = await router.perform(gated)
+    XCTAssertEqual(cancelled, .cancelled)
+    XCTAssertEqual(syncCalls, 0)
+
+    router.executor.confirmHandler = { _ in true }
+    let approved = await router.perform(gated)
+    guard case .succeeded = approved else { return XCTFail("\(approved)") }
+    XCTAssertEqual(syncCalls, 1)
+  }
+
+  func testDoCardButtonParsingAndRendering() {
+    let doCard = json(#"""
+      {"type":"training","date":"2026-04-12","plan":"示例下肢","exercises":[],
+       "actions":[
+         {"kind":"do","action":"workout.start","params":{"date":"2026-04-12"},"confirm":false,
+          "label_zh":"开始今日训练","label_en":"Start today's workout","fallback_page":"record.training"},
+         {"kind":"open","page":"training.history"}
+       ]}
+      """#)
+    let parsed = JarvisDoAction(json: doCard["actions"]![0]!)
+    XCTAssertEqual(parsed?.action, "workout.start")
+    XCTAssertEqual(parsed?.fallbackPage, "record.training")
+    Lang.override = "zh"
+    XCTAssertEqual(parsed?.label, "开始今日训练")
+    Lang.override = "en"
+    XCTAssertEqual(parsed?.label, "Start today's workout")
+
+    for lang in ["zh", "en"] {
+      Lang.override = lang
+      let renderer = ImageRenderer(content: JarvisCardView(card: doCard, send: { _ in }, open: { _, _ in }, perform: { _, _ in }).frame(width: 358))
+      XCTAssertNotNil(renderer.uiImage, lang)
+    }
+  }
+
+  func testExpandedRoutesAndCapabilityPageIds() {
+    typealias R = JarvisRouter
+    XCTAssertEqual(R.route(page: "today.details", card: json(#"{"anchor":"vitals","date":"2026-04-12"}"#), circles: true),
+                   .tab(.today, .today(.day(anchor: "vitals", date: "2026-04-12"))))
+    XCTAssertEqual(R.route(page: "page.today_detail", card: nil, circles: true),
+                   .tab(.today, .today(.day(anchor: nil, date: nil))))
+    XCTAssertEqual(R.route(page: "body.metric", card: json(#"{"metric":"hrv","days":90,"end":"2026-04-12"}"#), circles: true),
+                   .tab(.trends, .trends(.metrics, end: "2026-04-12", metric: "hrv", range: .quarter)))
+    XCTAssertEqual(R.route(page: "page.metric_detail", card: json(#"{"metric":"rhr"}"#), circles: true),
+                   .tab(.trends, .trends(.metrics, end: nil, metric: "resting_hr", range: nil)))
+    XCTAssertEqual(R.route(page: "body.sleep", card: json(#"{"end":"2026-04-12"}"#), circles: true),
+                   .tab(.trends, .trends(.sleep, end: "2026-04-12", metric: nil, range: nil)))
+    XCTAssertEqual(R.route(page: "page.body_sleep", card: nil, circles: true),
+                   .tab(.trends, .trends(.sleep, end: nil, metric: nil, range: nil)))
+    XCTAssertEqual(R.route(page: "training.history", card: nil, circles: true), .tab(.record, .trainingRoute(.history)))
+    XCTAssertEqual(R.route(page: "page.training_history", card: nil, circles: true), .tab(.record, .trainingRoute(.history)))
+    XCTAssertEqual(R.route(page: "training.library", card: nil, circles: true), .tab(.record, .trainingRoute(.library)))
+    XCTAssertEqual(R.route(page: "page.exercise_library", card: nil, circles: true), .tab(.record, .trainingRoute(.library)))
+    XCTAssertEqual(R.route(page: "bedtime_goal", card: nil, circles: true), .tab(.me, .me(.sheet(.bedtimeGoal))))
+    XCTAssertEqual(R.route(page: "notifications", card: nil, circles: true), .tab(.me, .me(.sheet(.notifications))))
+    XCTAssertEqual(R.route(page: "sharing", card: nil, circles: true), .tab(.me, .me(.audience)))
+    XCTAssertEqual(R.route(page: "page.shared_with_me", card: nil, circles: true), .tab(.me, .me(.page(.shared))))
+    XCTAssertEqual(R.route(page: "ai_settings", card: nil, circles: true), .tab(.me, .me(.sheet(.ai))))
+    XCTAssertEqual(R.route(page: "page.account", card: nil, circles: true), .tab(.me, .me(.page(.account))))
+    XCTAssertEqual(R.route(page: "page.memory", card: nil, circles: true), .tab(.me, .me(.sheet(.memory))))
+    XCTAssertEqual(R.route(page: "page.backfill", card: json(#"{"days":90}"#), circles: true), .app(.history(days: 90)))
+
+    for p in ["today.details", "body.metric", "body.sleep", "training.history", "training.library",
+              "bedtime_goal", "notifications", "sharing", "ai_settings", "page.metric_detail", "page.ai_settings"] {
+      XCTAssertTrue(R.isKnownPage(p), p)
+      XCTAssertNotNil(JarvisCards.openLabel(p), p)
+    }
+  }
+
+  func testNavigateEventParsingAndAntiMisjumpGuard() {
+    let frame = SSEFrame(id: 14, event: "navigate", data: #"""
+      {"target":"page.metric_detail","params":{"metric":"hrv","days":30},"label_zh":"打开 HRV 趋势","label_en":"Open HRV trend","auto":true,"fallback_page":"trends","call_id":981}
+      """#)
+    let ev = ChatEvent(frame)
+    guard case .navigate(let nav) = ev else { return XCTFail("\(ev)") }
+    XCTAssertFalse(ev.isTerminal)
+    XCTAssertEqual(nav.target, "page.metric_detail")
+    XCTAssertEqual(nav.params["metric"]?.string, "hrv")
+    XCTAssertEqual(nav.params["days"]?.int, 30)
+    XCTAssertEqual(nav.fallbackPage, "trends")
+    XCTAssertEqual(nav.callId, 981)
+    Lang.override = "zh"
+    XCTAssertEqual(nav.label, "打开 HRV 趋势")
+    Lang.override = "en"
+    XCTAssertEqual(nav.label, "Open HRV trend")
+
+    // Anti-misjump guard: every blocking condition prevents auto-navigation
+    XCTAssertTrue(JarvisNavigationGuard.shouldAutoNavigate(event: nav, composerFocused: false, draftText: "", isRecording: false, hasPendingConfirm: false, isResyncOrReplay: false))
+    XCTAssertFalse(JarvisNavigationGuard.shouldAutoNavigate(event: nav, composerFocused: true, draftText: "", isRecording: false, hasPendingConfirm: false, isResyncOrReplay: false))
+    XCTAssertFalse(JarvisNavigationGuard.shouldAutoNavigate(event: nav, composerFocused: false, draftText: "typing", isRecording: false, hasPendingConfirm: false, isResyncOrReplay: false))
+    XCTAssertFalse(JarvisNavigationGuard.shouldAutoNavigate(event: nav, composerFocused: false, draftText: "", isRecording: true, hasPendingConfirm: false, isResyncOrReplay: false))
+    XCTAssertFalse(JarvisNavigationGuard.shouldAutoNavigate(event: nav, composerFocused: false, draftText: "", isRecording: false, hasPendingConfirm: true, isResyncOrReplay: false))
+    XCTAssertFalse(JarvisNavigationGuard.shouldAutoNavigate(event: nav, composerFocused: false, draftText: "", isRecording: false, hasPendingConfirm: false, isResyncOrReplay: true))
+    let manualNav = JarvisNavigateEvent(target: "sync_center", auto: false)
+    XCTAssertFalse(JarvisNavigationGuard.shouldAutoNavigate(event: manualNav, composerFocused: false, draftText: "", isRecording: false, hasPendingConfirm: false, isResyncOrReplay: false))
+
+    // Executor navigate target & fallback
+    let router = JarvisRouter()
+    var tabs: [AppTab] = []
+    router.selectTab = { tabs.append($0) }
+    XCTAssertEqual(router.executor.navigate(nav, allowAuto: true), .succeeded(toast: nil))
+    XCTAssertEqual(tabs.last, .trends)
+    XCTAssertEqual(TrendsLink.shared.take(), TrendsLink.Request(end: nil, range: .month, mode: .metrics, metric: "hrv"))
+
+    let unknownNav = JarvisNavigateEvent(target: "page.future_screen", fallbackPage: "trends")
+    XCTAssertEqual(router.executor.navigate(unknownNav, allowAuto: false), .unsupported(fallbackOpened: true))
+  }
+
+  func testChatStreamNavigateSetsPendingOnDoneAndSuppressesOnResync() async {
+    let api = APIClient(baseURL: URL(string: "https://body.example.com")!, token: { "example-token" },
+                        session: StubProtocol.session(), sleep: { _ in })
+    let navData = #"{"target":"sync_center","label_zh":"同步中心","label_en":"Sync center","auto":true,"call_id":7}"#
+    StubProtocol.reset([.init(status: 200, body:
+      "id: 1\nevent: conversation\ndata: {\"id\":10}\n\n" +
+      "id: 2\nevent: navigate\ndata: \(navData)\n\n" +
+      "id: 3\nevent: text\ndata: {\"delta\":\"好的\"}\n\n" +
+      "id: 4\nevent: done\ndata: {}\n\n"
+    )])
+    let c = JarvisChat(api: api)
+    c.sleep = { _ in }
+    c.isActive = { true }
+    c.send("带我去同步中心")
+    let deadline = Date().addingTimeInterval(5)
+    while (c.busy || c.pendingNavigate == nil) && Date() < deadline { try? await Task.sleep(nanoseconds: 10_000_000) }
+    XCTAssertEqual(c.pendingNavigate?.target, "sync_center")
+    XCTAssertTrue(c.items.contains { if case .navigate(let n) = $0.kind { return n.target == "sync_center" } else { return false } })
+
+    // Resync must suppress pendingNavigate
+    StubProtocol.reset([
+      .init(status: 200, body: "id: 1\nevent: conversation\ndata: {\"id\":11}\n\nid: 2\nevent: navigate\ndata: \(navData)\n\n"),
+      .init(status: 200, body: "event: resync\ndata: {\"conversation_id\":11}\n\n"),
+      .init(status: 200, body: #"{"id":11,"messages":[{"id":1,"role":"user","text":"去同步"},{"id":2,"role":"assistant","text":"已就绪","cards":[]}],"pending":[]}"#),
+    ])
+    let c2 = JarvisChat(api: api)
+    c2.sleep = { _ in }
+    c2.isActive = { true }
+    c2.send("去同步")
+    let d2 = Date().addingTimeInterval(5)
+    while (c2.busy || StubProtocol.requests.count < 3) && Date() < d2 { try? await Task.sleep(nanoseconds: 10_000_000) }
+    try? await Task.sleep(nanoseconds: 100_000_000)
+    XCTAssertNil(c2.pendingNavigate)
+  }
 }

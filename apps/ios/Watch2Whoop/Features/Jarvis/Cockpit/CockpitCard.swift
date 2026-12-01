@@ -114,11 +114,21 @@ struct CockpitCardFrame: View {
           .accessibilityHint(tr("在对话里确认后撤销", "Confirm in the chat to undo"))
         }
         if let p = a.primary {
-          Button { controller.openPrimary(p.page, card: p.card) } label: {
+          Button { controller.runPrimary(p) } label: {
             Text(p.title).font(.system(size: 13 * k, weight: .semibold)).foregroundColor(CockpitPalette.accent)
-              .frame(minWidth: 112, minHeight: 32).padding(.horizontal, 6)
+              .lineLimit(1)
+              .frame(minWidth: 96, minHeight: 32).padding(.horizontal, 10)
               .background(Capsule().fill(CockpitPalette.accent.opacity(0.1)))
               .overlay(Capsule().stroke(CockpitPalette.accent.opacity(0.8 * rv(196)), lineWidth: 1))
+          }
+          .buttonStyle(PressScale())
+        }
+        if a.undoText == nil, let s = a.secondary {
+          Button { controller.runPrimary(s) } label: {
+            Text(s.title).font(.system(size: 12.5 * k, weight: .medium)).foregroundColor(CockpitPalette.ink)
+              .lineLimit(1)
+              .padding(.horizontal, 10).frame(minHeight: 32)
+              .overlay(Capsule().stroke(Color.white.opacity(0.25 * rv(196)), lineWidth: 1))
           }
           .buttonStyle(PressScale())
         }

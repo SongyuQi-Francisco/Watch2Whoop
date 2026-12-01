@@ -66,6 +66,20 @@ struct TodayView: View {
     }
     .task(id: showsQuote) { if showsQuote { await quotes.refresh(session.api) } }
     .sheet(item: $quoteLink) { SafariView(url: $0.url) { quoteLink = nil }.ignoresSafeArea() }
+    .onReceive(JarvisPageLink.shared.$today) { dest in
+      guard let dest else { return }
+      DispatchQueue.main.async {
+        guard let d = JarvisPageLink.shared.today else { return }
+        JarvisPageLink.shared.today = nil
+        switch d {
+        case .day(let anchor, let date):
+          if let date { store.select(date) }
+          path = [.day(anchor: anchor)]
+        case .sheet(let s):
+          sheet = s
+        }
+      }
+    }
   }
 
   /// Level 1: the first glance and nothing below it (no false floor: drilldown README section 9).

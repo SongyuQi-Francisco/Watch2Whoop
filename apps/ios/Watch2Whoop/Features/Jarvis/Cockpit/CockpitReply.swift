@@ -22,8 +22,12 @@ enum CockpitReply: Equatable {
     var sub: String?
     var gauge: Gauge?
     var readings: [Reading] = []
-    /// One page the answer points to (from a card's 「open」 action).
+    /// Primary action on the answer card (`do`, `open`, or `send`).
     var primary: Primary?
+    /// Optional secondary action (`open` or `send`) shown alongside the primary button.
+    var secondary: Primary? = nil
+    /// Optional SSE `event: navigate` emitted during this turn (for direct cockpit navigation).
+    var navigate: JarvisNavigateEvent? = nil
     /// The answer logged something the app has no id of (the AI's own write): 撤销 asks the AI, who undoes it after a yes
     /// in the conversation. The sentence sent.
     var undoText: String?
@@ -44,6 +48,27 @@ enum CockpitReply: Equatable {
     var title: String
     var page: String
     var card: JSONValue? = nil
+    var doAction: JarvisDoAction? = nil
+    var sendText: String? = nil
+
+    init(title: String, page: String, card: JSONValue? = nil, doAction: JarvisDoAction? = nil, sendText: String? = nil) {
+      self.title = title
+      self.page = page
+      self.card = card
+      self.doAction = doAction
+      self.sendText = sendText
+    }
+
+    init(action: CockpitCardAction) {
+      switch action {
+      case .doAction(let act, let card):
+        self.init(title: act.label, page: act.fallbackPage ?? "", card: card, doAction: act, sendText: nil)
+      case .open(let title, let page, let card):
+        self.init(title: title, page: page, card: card, doAction: nil, sendText: nil)
+      case .send(let title, let text):
+        self.init(title: title, page: "", card: nil, doAction: nil, sendText: text)
+      }
+    }
   }
 
   /// 「已记到午餐」: what was logged, its kcal and macros, and the day's kcal before and after.

@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 @testable import Watch2Whoop
 
@@ -498,5 +499,94 @@ final class JarvisCockpitTests: XCTestCase {
   func testVoiceDirectUnknownMeansConfirmFirst() {
     XCTAssertFalse(JarvisRouter().voiceDirect)
     XCTAssertFalse(CockpitMachine().autoSend, "the machine waits for 发送 until the flag says otherwise")
+  }
+
+  // MARK: - Phase 2b: cockpit do actions, readings & Option 1 inbox state machine
+
+  func testTurnReadingPrioritizesDoActionAndExtractsCardReadingsAndNavigate() {
+    let card = JSONValue.parse(Data(#"""
+      {"type":"recovery","date":"2026-04-12","recovery":78,"hrv_ms":62,"rhr":54,"sleep_performance":0.85,
+       "actions":[
+         {"kind":"open","page":"sleep"},
+         {"kind":"do","action":"workout.start","params":{"date":"2026-04-12"},"confirm":false,
+          "label_zh":"开始今日训练","label_en":"Start today's workout","fallback_page":"record.training"}
+       ]}
+      """#.utf8))!
+    let nav = JarvisNavigateEvent(target: "sync_center", labelZh: "同步中心", labelEn: "Sync center", auto: true)
+    let r = TurnReading.read([item(1, .card(card)), item(2, .navigate(nav)), item(3, .assistant("**状态良好**，可按计划训练。"))],
+                             question: "今天状态怎么样", flow: .qa, today: nil)
+    guard case .answer(let a) = r else { return XCTFail("\(r)") }
+    XCTAssertEqual(a.primary?.doAction?.action, "workout.start")
+    XCTAssertEqual(a.secondary?.page, "sleep")
+    XCTAssertEqual(a.readings.count, 3)
+    XCTAssertEqual(a.readings.first?.value, "62 ms")
+    XCTAssertEqual(a.navigate?.target, "sync_center")
+  }
+
+  func testOption1InboxCardDecodePaginationDismissAndAct() {
+    let payload1 = JSONValue.parse(Data(#"""
+      {"id":401,"source":"sync","source_label_zh":"规则 · 同步完成","source_label_en":"Rule · Sync complete",
+       "priority":80,"status":"unread",
+       "card":{"v":1,"type":"recovery","date":"2026-04-12","recovery":78,"hrv_ms":62,"rhr":54,
+               "headline_zh":"状态良好，可按计划训练（示例）","headline_en":"Good to train (example)",
+               "sub_zh":"昨晚睡了 7h 42m（示例）","sub_en":"Slept 7h 42m (example)",
+               "actions":[
+                 {"kind":"do","action":"workout.start","confirm":false,"label_zh":"开始今日训练","label_en":"Start today's workout","fallback_page":"record.training"},
+                 {"kind":"open","page":"sleep"}
+               ]}}
+      """#.utf8))!
+    let payload2 = JSONValue.parse(Data(#"""
+      {"id":402,"source":"mcp","source_label_zh":"外部 AI · 示例","source_label_en":"External AI · Example",
+       "priority":70,"status":"unread",
+       "card":{"v":1,"type":"shopping","headline_zh":"本周采购清单已更新（示例）","headline_en":"Shopping list updated (example)",
+               "actions":[{"kind":"open","page":"food.shopping"}]}}
+      """#.utf8))!
+    let c1 = CockpitInboxCard(json: payload1)!
+    let c2 = CockpitInboxCard(json: payload2)!
+    XCTAssertEqual(c1.id, 401)
+    XCTAssertEqual(c1.gauge?.value, "78")
+    XCTAssertEqual(c1.actions.count, 2)
+
+    let ctl = CockpitController(voice: JarvisVoice())
+    XCTAssertEqual(ctl.unreadInboxCount, 0)
+    ctl.setInboxCards([c1, c2])
+    XCTAssertEqual(ctl.inboxCards.count, 2)
+    XCTAssertEqual(ctl.unreadInboxCount, 2)
+    XCTAssertEqual(ctl.activeInboxIndex, 0)
+
+    // Pagination wraps cleanly
+    ctl.nextInboxCard()
+    XCTAssertEqual(ctl.activeInboxIndex, 1)
+    ctl.nextInboxCard()
+    XCTAssertEqual(ctl.activeInboxIndex, 0)
+    ctl.previousInboxCard()
+    XCTAssertEqual(ctl.activeInboxIndex, 1)
+
+    // Dismissing the last card clamps index back to 0 and decrements unread count
+    var dismissedIds: [Int] = []
+    ctl.inboxStore.onDismiss = { id, _ in dismissedIds.append(id) }
+    ctl.dismissInboxCard(402, reason: "button")
+    XCTAssertEqual(ctl.inboxCards.map(\.id), [401])
+    XCTAssertEqual(ctl.activeInboxIndex, 0)
+    XCTAssertEqual(ctl.unreadInboxCount, 1)
+
+    // Marking seen drops unread count while keeping card active in deck
+    ctl.inboxStore.markSeen(id: 401)
+    XCTAssertEqual(ctl.unreadInboxCount, 0)
+    XCTAssertEqual(ctl.inboxCards.count, 1)
+
+    // Acting with succeeded outcome removes card from active deck
+    ctl.inboxStore.markActed(id: 401, action: "workout.start", outcome: .succeeded(toast: nil))
+    XCTAssertTrue(ctl.inboxCards.isEmpty)
+    XCTAssertEqual(ctl.activeInboxIndex, 0)
+
+    // Option 1 badge and deck render cleanly in both languages
+    ctl.setInboxCards([c1, c2])
+    for lang in ["zh", "en"] {
+      Lang.override = lang
+      XCTAssertNotNil(ImageRenderer(content: CockpitCoreUnreadBadge(count: 2)).uiImage, lang)
+      XCTAssertNotNil(ImageRenderer(content: CockpitInboxDeck(controller: ctl, width: 354, reduceMotion: true)).uiImage, lang)
+    }
+    Lang.override = nil
   }
 }
