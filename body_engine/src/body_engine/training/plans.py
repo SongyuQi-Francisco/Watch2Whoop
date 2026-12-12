@@ -149,6 +149,25 @@ def readiness_advice(conn: psycopg.Connection, user_id: int, day: date | None = 
     }
 
 
+def is_warmup(ex: dict) -> bool:
+    """A plan item that is a warm-up, not working volume: a mobility add-on (`addon`, plan_start.apply_addons) or the warm-up
+    phase of a training card (`phase`, training/cards.py)."""
+    return bool(ex.get("addon")) or ex.get("phase") == "warmup"
+
+
+def card_marks(raw) -> dict:
+    """`phase` / `card_id` of a plan item that came from a training card (training/cards.py); nothing for any other item."""
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    if raw.get("phase") in ("warmup", "main"):
+        out["phase"] = raw["phase"]
+    cid = raw.get("card_id")
+    if isinstance(cid, int) and not isinstance(cid, bool) or isinstance(cid, str) and cid.isdigit():
+        out["card_id"] = int(cid)
+    return out
+
+
 def volume_summary(days: list[dict]) -> dict[str, dict]:
     """Calculate weekly working sets per major muscle group (direct primary sets + 0.5x secondary sets)."""
     direct: dict[str, int] = {g: 0 for g in P.WEEKLY_SET_TARGETS}
@@ -158,7 +177,7 @@ def volume_summary(days: list[dict]) -> dict[str, dict]:
     for d in days:
         dow = d.get("day_of_week") or 0
         for ex in d.get("exercises") or []:
-            if (ex.get("category") or "strength") != "strength" or ex.get("addon"):   # mobility add-ons are warm-ups
+            if (ex.get("category") or "strength") != "strength" or is_warmup(ex):
                 continue
             n_sets = int(ex.get("sets") or 0)
             if n_sets <= 0:
@@ -223,8 +242,10 @@ def _normalize_item(conn: psycopg.Connection, user_id: int, raw: dict | tuple,
                     with_meta: bool = True, hints: bool = False) -> dict:
     """Resolve one exercise prescription from template tuple or dict against exercise_catalog.
     A name the library does not know comes back with `unresolved: True` (never dropped); hints=True adds `candidates`, the
-    library exercises it could be swapped for. `group` (a superset id shared by the parts of an "A + B" item, combo.py) is kept."""
+    library exercises it could be swapped for. `group` (a superset id shared by the parts of an "A + B" item, combo.py) and the
+    marks of a training card item (`phase`, `card_id`, card_marks) are kept."""
     group = None
+    marks = card_marks(raw)
     if isinstance(raw, (tuple, list)):
         slug, sets, rep_low, rep_high, rest_sec, duration_sec, note = raw
         weight_kg = None
@@ -273,6 +294,7 @@ def _normalize_item(conn: psycopg.Connection, user_id: int, raw: dict | tuple,
             "in_catalog": False,
             "unresolved": True,
             **({"group": group} if group else {}),
+            **marks,
             **({"candidates": _candidates(conn, lookup_user, cand_names)} if hints else {}),
         }
     return {
@@ -305,6 +327,7 @@ def _normalize_item(conn: psycopg.Connection, user_id: int, raw: dict | tuple,
         "app_exercise_id": resolved.get("app_exercise_id"),
         "in_catalog": True,
         **({"group": group} if group else {}),
+        **marks,
     }
 
 
@@ -384,6 +407,7 @@ def propose_plan(
                         "weight_kg": item["weight_kg"],
                         "note": item["note"],
                         "group": item.get("group"),
+                        **card_marks(item),
                     }, with_meta=True)
                     auto_swapped.append({
                         "day_of_week": dow,
@@ -847,10 +871,13 @@ def _get_week_plan(conn: psycopg.Connection, viewer_id: int, owner_id: int, day:
                         "cues": item["cues"] if item["status"] != "active" else None,
                         "group": item.get("group"),   # exercises of one superset share it
                         "unresolved": item.get("unresolved"),   # the library does not know this name
+                        **card_marks(item),   # a training card's item: phase warmup / main
                     })
                 else:
                     exs.append(item)
-            raw_days_by_dow.setdefault(dow, []).append({"name": d_obj["name"], **template_en(d_obj["name"]), "day_of_week": dow, "exercises": exs})
+            card_id = next((e["card_id"] for e in d_obj.get("exercises") or [] if isinstance(e, dict) and e.get("card_id")), None)
+            raw_days_by_dow.setdefault(dow, []).append({"name": d_obj["name"], **template_en(d_obj["name"]), "day_of_week": dow, "exercises": exs,
+                                                        **({"card_id": card_id} if card_id else {})})
             normalized_days_for_vol.append({"day_of_week": dow, "name": d_obj["name"], "exercises": vol_items})
 
         # Day changes (training/day_overrides.py): a date may hold other weekdays' sessions, a free activity or rest
@@ -875,7 +902,8 @@ def _get_week_plan(conn: psycopg.Connection, viewer_id: int, owner_id: int, day:
                 elif ref.get("label"):
                     planned.append({"name": ref["label"], "exercises": []})
             if extras.get(d) and not before_start:
-                extra_exs = []
+                # one extra session for the exercises added one by one, and one per training card put on this date (training/cards.py)
+                by_session: dict[int | None, dict] = {}
                 for raw_ex in extras[d]:
                     item = _normalize_item(conn, owner_id, raw_ex, with_meta=with_meta)
                     vol_items.append(item)
@@ -888,10 +916,15 @@ def _get_week_plan(conn: psycopg.Connection, viewer_id: int, owner_id: int, day:
                         seen_caution.add(item["slug"])
                         cautions.append({"exercise_id": item["exercise_id"], "slug": item["slug"], "name": _shown_name(item),
                                          "status": item["status"], "reason": item["reason"], "cues": item["cues"]})
-                    extra_exs.append(item if detail else {
+                    cid = item.get("card_id")
+                    sess = by_session.setdefault(cid, {
+                        "name": (raw_ex.get("card_title") or plan_add.extra_session_name()) if cid else plan_add.extra_session_name(),
+                        "exercises": [], "added_for_day": True, **({"card_id": cid} if cid else {})})
+                    sess["exercises"].append(item if detail else {
                         "slug": item["slug"], "name": _shown_name(item), "sets_text": item["sets_text"], "load": item["load_text"],
-                        "status": item["status"], "cues": item["cues"] if item["status"] != "active" else None})
-                planned.append({"name": plan_add.extra_session_name(), "exercises": extra_exs, "added_for_day": True})
+                        "status": item["status"], "cues": item["cues"] if item["status"] != "active" else None,
+                        **({"group": item["group"]} if item.get("group") else {}), **card_marks(item)})
+                planned += [by_session[k] for k in sorted(by_session, key=lambda k: (k is not None, k or 0))]
             gone = {r["slug"] for r in removals.get(d, [])}
             if gone and not before_start:   # the user removed these for this date only; sessions are shared between days: copy
                 planned = [{**p, "exercises": [e for e in p["exercises"] if e.get("slug") not in gone]} for p in planned]

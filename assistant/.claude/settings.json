@@ -39,6 +39,8 @@
       "mcp__body-engine__delete_workout",
       "mcp__body-engine__rollback_write",
       "mcp__body-engine__delete_custom_exercise",
+      "mcp__body-engine__delete_training_card",
+      "mcp__body-engine__remove_card_from_plan",
       "mcp__body-engine__apply_memory_changes"
     ],
     "deny": [

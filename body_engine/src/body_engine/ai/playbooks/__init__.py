@@ -14,12 +14,13 @@ from importlib import resources
 from ...datalayer.playbooks import PlaybookSource
 from ..datalayer_texts import MESSAGES
 
-NAMES = ("plan_shopping", "plan_training_week", "weekly_review", "log_meal_from_photo", "memory_review")
+NAMES = ("plan_shopping", "plan_training_week", "weekly_review", "log_meal_from_photo", "memory_review", "card_from_post")
 # Playbooks the fallback AI can carry out: every tool they name is in ai/fallback.TOOL_NAMES (tests/test_playbooks.py).
 # The whitelist is not widened for them (owner's decision); the others answer the fallback with FALLBACK_NO.
-# plan_shopping / log_meal_from_photo need several grocery / meal tools the fallback does not have.
+# plan_shopping / log_meal_from_photo need several grocery / meal tools the fallback does not have; card_from_post needs the
+# training card tools (training/card_tools.py).
 FALLBACK = {"plan_shopping": False, "plan_training_week": True, "weekly_review": True, "log_meal_from_photo": False,
-            "memory_review": True}
+            "memory_review": True, "card_from_post": False}
 # Playbooks the fallback AI can carry out once the rollout flag ai_web gives it the web tools and ai/web.FALLBACK_GROCERY
 # (issue #150; tests/test_playbooks.py checks the tools against that list too).
 FALLBACK_WEB = {"plan_shopping"}

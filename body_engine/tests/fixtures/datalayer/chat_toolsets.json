@@ -8541,7 +8541,7 @@
   },
   "get_playbook": {
    "name": "get_playbook",
-   "description": "做这几件事之前先读操作说明（调哪些工具、顺序、什么时候先问用户、护栏）：plan_shopping 规划采购、plan_training_week 排一周训练、weekly_review 复盘一周、log_meal_from_photo 照片记餐、memory_review 整理记忆。",
+   "description": "做这几件事之前先读操作说明（调哪些工具、顺序、什么时候先问用户、护栏）：plan_shopping 规划采购、plan_training_week 排一周训练、weekly_review 复盘一周、log_meal_from_photo 照片记餐、memory_review 整理记忆、card_from_post 博主训练做成卡片。",
    "input_schema": {
     "type": "object",
     "properties": {
@@ -8552,12 +8552,580 @@
        "plan_training_week",
        "weekly_review",
        "log_meal_from_photo",
-       "memory_review"
+       "memory_review",
+       "card_from_post"
       ]
      }
     },
     "required": [
      "name"
+    ],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
+  "get_training_cards": {
+   "name": "get_training_cards",
+   "description": "用户的训练卡片（动作库里存的一次训练：热身 + 训练两段，多半来自跟练的博主）。不给 card_id=列表（可按博主 / 关键词筛），给 card_id=整张卡片：每个动作的处方、禁用 / 小心、库里认不出的动作和候选、各肌群组数、排在周几。",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "card_id": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "creator": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "q": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "卡片名 / 部位 / 动作名"
+     }
+    },
+    "required": [
+     "card_id",
+     "creator",
+     "q"
+    ],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
+  "propose_training_card": {
+   "name": "propose_training_card",
+   "description": "训练卡片草案（不写库）：把从博主视频帧 / 图文 / 文字里认出的热身和训练动作对到动作库，返回 unresolved（库里没有，带候选）、banned（禁用，带替代）、cautions、各肌群组数和 ask_user_first。先给用户看，确认后再 save_training_card。",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "title": {
+      "type": "string",
+      "description": "卡片名，如「胸 + 肱三（跟练）」"
+     },
+     "focus": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "训练部位"
+     },
+     "creator": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "博主名"
+     },
+     "platform": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "来源平台",
+      "enum": [
+       "douyin",
+       "xiaohongshu",
+       "bilibili",
+       "youtube",
+       "other",
+       null
+      ]
+     },
+     "source_url": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "用户给的帖子链接（https），只作出处，服务器不会打开"
+     },
+     "source_kind": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "从什么认出来的",
+      "enum": [
+       "video",
+       "image_text",
+       "text",
+       "manual",
+       null
+      ]
+     },
+     "notes": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "整张卡片的备注（自己的话，不抄原文）"
+     },
+     "warmup": {
+      "type": [
+       "array",
+       "null"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "exercise": {
+         "type": "string",
+         "description": "slug 或动作名；「A + B」=超级组"
+        },
+        "sets": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "rep_low": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "rep_high": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "rest_sec": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "duration_sec": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "计时动作的秒数"
+        },
+        "note": {
+         "type": [
+          "string",
+          "null"
+         ],
+         "description": "每侧、节奏、器械档位…"
+        }
+       },
+       "required": [
+        "exercise",
+        "sets",
+        "rep_low",
+        "rep_high",
+        "rest_sec",
+        "duration_sec",
+        "note"
+       ],
+       "additionalProperties": false
+      },
+      "description": "热身动作组合"
+     },
+     "main": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "exercise": {
+         "type": "string",
+         "description": "slug 或动作名；「A + B」=超级组"
+        },
+        "sets": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "rep_low": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "rep_high": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "rest_sec": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "duration_sec": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "计时动作的秒数"
+        },
+        "note": {
+         "type": [
+          "string",
+          "null"
+         ],
+         "description": "每侧、节奏、器械档位…"
+        }
+       },
+       "required": [
+        "exercise",
+        "sets",
+        "rep_low",
+        "rep_high",
+        "rest_sec",
+        "duration_sec",
+        "note"
+       ],
+       "additionalProperties": false
+      },
+      "description": "训练动作组合，至少一个"
+     },
+     "card_id": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "改已有卡片时给"
+     }
+    },
+    "required": [
+     "title",
+     "focus",
+     "creator",
+     "platform",
+     "source_url",
+     "source_kind",
+     "notes",
+     "warmup",
+     "main",
+     "card_id"
+    ],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
+  "save_training_card": {
+   "name": "save_training_card",
+   "description": "用户确认草案后才调：保存训练卡片（参数同草案）；带 card_id=整张替换已有的。同名同博主的卡片不会存两张。",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "title": {
+      "type": "string",
+      "description": "卡片名，如「胸 + 肱三（跟练）」"
+     },
+     "focus": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "训练部位"
+     },
+     "creator": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "博主名"
+     },
+     "platform": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "来源平台",
+      "enum": [
+       "douyin",
+       "xiaohongshu",
+       "bilibili",
+       "youtube",
+       "other",
+       null
+      ]
+     },
+     "source_url": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "用户给的帖子链接（https），只作出处，服务器不会打开"
+     },
+     "source_kind": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "从什么认出来的",
+      "enum": [
+       "video",
+       "image_text",
+       "text",
+       "manual",
+       null
+      ]
+     },
+     "notes": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "整张卡片的备注（自己的话，不抄原文）"
+     },
+     "warmup": {
+      "type": [
+       "array",
+       "null"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "exercise": {
+         "type": "string",
+         "description": "slug 或动作名；「A + B」=超级组"
+        },
+        "sets": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "rep_low": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "rep_high": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "rest_sec": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "duration_sec": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "计时动作的秒数"
+        },
+        "note": {
+         "type": [
+          "string",
+          "null"
+         ],
+         "description": "每侧、节奏、器械档位…"
+        }
+       },
+       "required": [
+        "exercise",
+        "sets",
+        "rep_low",
+        "rep_high",
+        "rest_sec",
+        "duration_sec",
+        "note"
+       ],
+       "additionalProperties": false
+      },
+      "description": "热身动作组合"
+     },
+     "main": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "exercise": {
+         "type": "string",
+         "description": "slug 或动作名；「A + B」=超级组"
+        },
+        "sets": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "rep_low": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "rep_high": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "rest_sec": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "duration_sec": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "计时动作的秒数"
+        },
+        "note": {
+         "type": [
+          "string",
+          "null"
+         ],
+         "description": "每侧、节奏、器械档位…"
+        }
+       },
+       "required": [
+        "exercise",
+        "sets",
+        "rep_low",
+        "rep_high",
+        "rest_sec",
+        "duration_sec",
+        "note"
+       ],
+       "additionalProperties": false
+      },
+      "description": "训练动作组合，至少一个"
+     },
+     "card_id": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "title",
+     "focus",
+     "creator",
+     "platform",
+     "source_url",
+     "source_kind",
+     "notes",
+     "warmup",
+     "main",
+     "card_id"
+    ],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
+  "add_card_to_plan": {
+   "name": "add_card_to_plan",
+   "description": "把训练卡片排进训练计划。day_of_week=每周固定这天（mode replace 换掉这天原来的训练 / add 并排；没有周计划时用它新建一个），date=只排这一天（和当天原计划并排，返回 also_planned）。二选一。有禁用动作会拒绝，auto_swap_banned=true 自动换成安全动作。",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "card_id": {
+      "type": "integer"
+     },
+     "day_of_week": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "1=周一…7=周日"
+     },
+     "date": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "YYYY-MM-DD"
+     },
+     "mode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "replace",
+       "add",
+       null
+      ]
+     },
+     "auto_swap_banned": {
+      "type": [
+       "boolean",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "card_id",
+     "day_of_week",
+     "date",
+     "mode",
+     "auto_swap_banned"
+    ],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
+  "remove_card_from_plan": {
+   "name": "remove_card_from_plan",
+   "description": "把一张训练卡片从训练计划里拿掉，卡片本身还在。date=那一天，day_of_week=周计划的那天，都不给=周计划里所有排了它的日子。",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "card_id": {
+      "type": "integer"
+     },
+     "day_of_week": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "date": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "YYYY-MM-DD"
+     }
+    },
+    "required": [
+     "card_id",
+     "day_of_week",
+     "date"
+    ],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
+  "delete_training_card": {
+   "name": "delete_training_card",
+   "description": "删除用户的一张训练卡片。已经排进周计划的那次训练不受影响。",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "card_id": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "card_id"
     ],
     "additionalProperties": false
    },
@@ -8574,7 +9142,7 @@
        "string",
        "null"
       ],
-      "description": "body / training / nutrition / recipes / grocery / records / memory / feedback / help / home"
+      "description": "body / training / nutrition / recipes / grocery / records / memory / feedback / help / home / training_cards"
      },
      "query": {
       "type": [
@@ -11489,7 +12057,7 @@
   },
   "get_playbook": {
    "name": "get_playbook",
-   "description": "做这几件事之前先读操作说明（调哪些工具、顺序、什么时候先问用户、护栏）：plan_shopping 规划采购、plan_training_week 排一周训练、weekly_review 复盘一周、log_meal_from_photo 照片记餐、memory_review 整理记忆。",
+   "description": "做这几件事之前先读操作说明（调哪些工具、顺序、什么时候先问用户、护栏）：plan_shopping 规划采购、plan_training_week 排一周训练、weekly_review 复盘一周、log_meal_from_photo 照片记餐、memory_review 整理记忆、card_from_post 博主训练做成卡片。",
    "input_schema": {
     "type": "object",
     "properties": {
@@ -11500,7 +12068,8 @@
        "plan_training_week",
        "weekly_review",
        "log_meal_from_photo",
-       "memory_review"
+       "memory_review",
+       "card_from_post"
       ]
      }
     },
@@ -15651,6 +16220,573 @@
      "module",
      "state",
      "focus"
+    ],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
+  "get_training_cards": {
+   "name": "get_training_cards",
+   "description": "用户的训练卡片（动作库里存的一次训练：热身 + 训练两段，多半来自跟练的博主）。不给 card_id=列表（可按博主 / 关键词筛），给 card_id=整张卡片：每个动作的处方、禁用 / 小心、库里认不出的动作和候选、各肌群组数、排在周几。",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "card_id": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "creator": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "q": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "卡片名 / 部位 / 动作名"
+     }
+    },
+    "required": [
+     "card_id",
+     "creator",
+     "q"
+    ],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
+  "propose_training_card": {
+   "name": "propose_training_card",
+   "description": "训练卡片草案（不写库）：把从博主视频帧 / 图文 / 文字里认出的热身和训练动作对到动作库，返回 unresolved（库里没有，带候选）、banned（禁用，带替代）、cautions、各肌群组数和 ask_user_first。先给用户看，确认后再 save_training_card。",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "title": {
+      "type": "string",
+      "description": "卡片名，如「胸 + 肱三（跟练）」"
+     },
+     "focus": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "训练部位"
+     },
+     "creator": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "博主名"
+     },
+     "platform": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "来源平台",
+      "enum": [
+       "douyin",
+       "xiaohongshu",
+       "bilibili",
+       "youtube",
+       "other",
+       null
+      ]
+     },
+     "source_url": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "用户给的帖子链接（https），只作出处，服务器不会打开"
+     },
+     "source_kind": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "从什么认出来的",
+      "enum": [
+       "video",
+       "image_text",
+       "text",
+       "manual",
+       null
+      ]
+     },
+     "notes": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "整张卡片的备注（自己的话，不抄原文）"
+     },
+     "warmup": {
+      "type": [
+       "array",
+       "null"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "exercise": {
+         "type": "string",
+         "description": "slug 或动作名；「A + B」=超级组"
+        },
+        "sets": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "rep_low": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "rep_high": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "rest_sec": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "duration_sec": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "计时动作的秒数"
+        },
+        "note": {
+         "type": [
+          "string",
+          "null"
+         ],
+         "description": "每侧、节奏、器械档位…"
+        }
+       },
+       "required": [
+        "exercise",
+        "sets",
+        "rep_low",
+        "rep_high",
+        "rest_sec",
+        "duration_sec",
+        "note"
+       ],
+       "additionalProperties": false
+      },
+      "description": "热身动作组合"
+     },
+     "main": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "exercise": {
+         "type": "string",
+         "description": "slug 或动作名；「A + B」=超级组"
+        },
+        "sets": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "rep_low": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "rep_high": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "rest_sec": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "duration_sec": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "计时动作的秒数"
+        },
+        "note": {
+         "type": [
+          "string",
+          "null"
+         ],
+         "description": "每侧、节奏、器械档位…"
+        }
+       },
+       "required": [
+        "exercise",
+        "sets",
+        "rep_low",
+        "rep_high",
+        "rest_sec",
+        "duration_sec",
+        "note"
+       ],
+       "additionalProperties": false
+      },
+      "description": "训练动作组合，至少一个"
+     },
+     "card_id": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "改已有卡片时给"
+     }
+    },
+    "required": [
+     "title",
+     "focus",
+     "creator",
+     "platform",
+     "source_url",
+     "source_kind",
+     "notes",
+     "warmup",
+     "main",
+     "card_id"
+    ],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
+  "save_training_card": {
+   "name": "save_training_card",
+   "description": "用户确认草案后才调：保存训练卡片（参数同草案）；带 card_id=整张替换已有的。同名同博主的卡片不会存两张。",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "title": {
+      "type": "string",
+      "description": "卡片名，如「胸 + 肱三（跟练）」"
+     },
+     "focus": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "训练部位"
+     },
+     "creator": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "博主名"
+     },
+     "platform": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "来源平台",
+      "enum": [
+       "douyin",
+       "xiaohongshu",
+       "bilibili",
+       "youtube",
+       "other",
+       null
+      ]
+     },
+     "source_url": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "用户给的帖子链接（https），只作出处，服务器不会打开"
+     },
+     "source_kind": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "从什么认出来的",
+      "enum": [
+       "video",
+       "image_text",
+       "text",
+       "manual",
+       null
+      ]
+     },
+     "notes": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "整张卡片的备注（自己的话，不抄原文）"
+     },
+     "warmup": {
+      "type": [
+       "array",
+       "null"
+      ],
+      "items": {
+       "type": "object",
+       "properties": {
+        "exercise": {
+         "type": "string",
+         "description": "slug 或动作名；「A + B」=超级组"
+        },
+        "sets": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "rep_low": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "rep_high": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "rest_sec": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "duration_sec": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "计时动作的秒数"
+        },
+        "note": {
+         "type": [
+          "string",
+          "null"
+         ],
+         "description": "每侧、节奏、器械档位…"
+        }
+       },
+       "required": [
+        "exercise",
+        "sets",
+        "rep_low",
+        "rep_high",
+        "rest_sec",
+        "duration_sec",
+        "note"
+       ],
+       "additionalProperties": false
+      },
+      "description": "热身动作组合"
+     },
+     "main": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "exercise": {
+         "type": "string",
+         "description": "slug 或动作名；「A + B」=超级组"
+        },
+        "sets": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "rep_low": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "rep_high": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "rest_sec": {
+         "type": [
+          "integer",
+          "null"
+         ]
+        },
+        "duration_sec": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "计时动作的秒数"
+        },
+        "note": {
+         "type": [
+          "string",
+          "null"
+         ],
+         "description": "每侧、节奏、器械档位…"
+        }
+       },
+       "required": [
+        "exercise",
+        "sets",
+        "rep_low",
+        "rep_high",
+        "rest_sec",
+        "duration_sec",
+        "note"
+       ],
+       "additionalProperties": false
+      },
+      "description": "训练动作组合，至少一个"
+     },
+     "card_id": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "title",
+     "focus",
+     "creator",
+     "platform",
+     "source_url",
+     "source_kind",
+     "notes",
+     "warmup",
+     "main",
+     "card_id"
+    ],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
+  "add_card_to_plan": {
+   "name": "add_card_to_plan",
+   "description": "把训练卡片排进训练计划。day_of_week=每周固定这天（mode replace 换掉这天原来的训练 / add 并排；没有周计划时用它新建一个），date=只排这一天（和当天原计划并排，返回 also_planned）。二选一。有禁用动作会拒绝，auto_swap_banned=true 自动换成安全动作。",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "card_id": {
+      "type": "integer"
+     },
+     "day_of_week": {
+      "type": [
+       "integer",
+       "null"
+      ],
+      "description": "1=周一…7=周日"
+     },
+     "date": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "YYYY-MM-DD"
+     },
+     "mode": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "replace",
+       "add",
+       null
+      ]
+     },
+     "auto_swap_banned": {
+      "type": [
+       "boolean",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "card_id",
+     "day_of_week",
+     "date",
+     "mode",
+     "auto_swap_banned"
+    ],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
+  "remove_card_from_plan": {
+   "name": "remove_card_from_plan",
+   "description": "把一张训练卡片从训练计划里拿掉，卡片本身还在。date=那一天，day_of_week=周计划的那天，都不给=周计划里所有排了它的日子。",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "card_id": {
+      "type": "integer"
+     },
+     "day_of_week": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "date": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "YYYY-MM-DD"
+     }
+    },
+    "required": [
+     "card_id",
+     "day_of_week",
+     "date"
+    ],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
+  "delete_training_card": {
+   "name": "delete_training_card",
+   "description": "删除用户的一张训练卡片。已经排进周计划的那次训练不受影响。",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "card_id": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "card_id"
     ],
     "additionalProperties": false
    },

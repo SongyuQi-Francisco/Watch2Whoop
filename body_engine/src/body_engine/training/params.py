@@ -594,6 +594,32 @@ COMBO_MAX_PARTS = 4          # a giant set; a name with more parts than this is 
 UNRESOLVED_CANDIDATES = 5    # replacement candidates offered for a plan exercise the library does not know
 
 
+# ---- Training cards (rollout flag training_cards, training/cards.py, docs/training-cards.md) --------------------------
+# A card is one reusable session in two phases: a warm-up combination and a training combination. Product settings (sizes of a
+# screen and of a session), not physiological thresholds.
+CARD_PHASES = ("warmup", "main")
+CARD_MAX_PER_USER = 200
+CARD_MAX_ITEMS = {"warmup": 12, "main": 20}      # exercises per phase, counted before an "A + B" item is split
+CARD_MAX_TITLE, CARD_MAX_TEXT, CARD_MAX_NOTES, CARD_MAX_URL, CARD_MAX_ITEM_NOTE = 80, 80, 1000, 500, 120
+# What a new item gets when the post does not say: a warm-up is one easy set with a short rest (the same shape as the
+# MOBILITY_ADDONS rows above), a training item the library's usual 3 x 8-12 (ADD_DEFAULT_*).
+CARD_DEFAULTS = {"warmup": {"sets": 1, "rest_sec": 30}, "main": {"sets": ADD_DEFAULT_SETS, "rest_sec": ADD_DEFAULT_REST_SEC}}
+# Where the creator published it: key -> (中文, English). The server never opens these platforms; the key is attribution only.
+CARD_PLATFORMS = {"douyin": ("抖音", "Douyin"), "xiaohongshu": ("小红书", "Xiaohongshu"), "bilibili": ("哔哩哔哩", "Bilibili"),
+                  "youtube": ("YouTube", "YouTube"), "other": ("其他", "Other")}
+# What the card was read from: a video (frames / screen recording), an image + text post, plain text, or typed in by hand.
+CARD_SOURCE_KINDS = ("video", "image_text", "text", "manual")
+CARD_LIST_NAMES = 6          # exercise names a list row shows per card
+# What the AI settles with the user before save_training_card (returned by propose_training_card as ask_user_first).
+CARD_QUESTIONS = [
+    "认出的动作、组数、次数对不对（看不清、没说的不要猜，问用户）",
+    "unresolved 里库里没有的动作换成哪个候选，还是照原名保留",
+    "banned 里的禁用动作换成哪个替代",
+    "哪些算热身、哪些算正式训练",
+    "卡片叫什么、要不要现在排进周计划（每周固定某天，还是只排某一天）",
+]
+
+
 # ---------- muscle load map (rollout flag muscle_load, training/muscle_load.py) ----------
 MUSCLE_LOAD_VERSION = "v1.3-2026-11-15"   # v1.3: 4-week range (last28) with the weekly range x 4; v1.2: every workout credits muscles, equivalent sets count for the colours; v1.1: sports layer, custom exercises (#189)
 PRIMARY_FACTOR, SECONDARY_FACTOR = 1.0, 0.5   # a set counts fully for the primary muscles of the exercise, half for the secondary ones

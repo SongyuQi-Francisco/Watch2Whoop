@@ -1937,7 +1937,7 @@
   },
   {
    "name": "get_playbook",
-   "description": "做这几件事之前先读操作说明（调哪些工具、顺序、什么时候先问用户、护栏）：plan_shopping 规划采购、plan_training_week 排一周训练、weekly_review 复盘一周、log_meal_from_photo 照片记餐、memory_review 整理记忆。",
+   "description": "做这几件事之前先读操作说明（调哪些工具、顺序、什么时候先问用户、护栏）：plan_shopping 规划采购、plan_training_week 排一周训练、weekly_review 复盘一周、log_meal_from_photo 照片记餐、memory_review 整理记忆、card_from_post 博主训练做成卡片。",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -1948,7 +1948,8 @@
        "plan_training_week",
        "weekly_review",
        "log_meal_from_photo",
-       "memory_review"
+       "memory_review",
+       "card_from_post"
       ]
      }
     },
@@ -1963,6 +1964,59 @@
    }
   },
   {
+   "name": "remove_card_from_plan",
+   "description": "把一张训练卡片从训练计划里拿掉，卡片本身还在。date=那一天，day_of_week=周计划的那天，都不给=周计划里所有排了它的日子。",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "card_id": {
+      "type": "integer"
+     },
+     "day_of_week": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "date": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "YYYY-MM-DD"
+     }
+    },
+    "required": [
+     "card_id"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "delete_training_card",
+   "description": "删除用户的一张训练卡片。已经排进周计划的那次训练不受影响。",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "card_id": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "card_id"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
    "name": "find_tools",
    "description": "找这次没加载的工具，返回完整参数说明；再用 run_read_tool / run_write_tool 调用（看 run 字段）。group、query 都不填 = 列出所有组和工具名。",
    "inputSchema": {
@@ -1973,7 +2027,7 @@
        "string",
        "null"
       ],
-      "description": "body / training / nutrition / recipes / grocery / records / memory / feedback / help / home"
+      "description": "body / training / nutrition / recipes / grocery / records / memory / feedback / help / home / training_cards"
      },
      "query": {
       "type": [
@@ -2689,7 +2743,7 @@
   },
   {
    "name": "get_playbook",
-   "description": "做这几件事之前先读操作说明（调哪些工具、顺序、什么时候先问用户、护栏）：plan_shopping 规划采购、plan_training_week 排一周训练、weekly_review 复盘一周、log_meal_from_photo 照片记餐、memory_review 整理记忆。",
+   "description": "做这几件事之前先读操作说明（调哪些工具、顺序、什么时候先问用户、护栏）：plan_shopping 规划采购、plan_training_week 排一周训练、weekly_review 复盘一周、log_meal_from_photo 照片记餐、memory_review 整理记忆、card_from_post 博主训练做成卡片。",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -2700,7 +2754,8 @@
        "plan_training_week",
        "weekly_review",
        "log_meal_from_photo",
-       "memory_review"
+       "memory_review",
+       "card_from_post"
       ]
      }
     },
@@ -2725,7 +2780,7 @@
        "string",
        "null"
       ],
-      "description": "body / training / nutrition / recipes / grocery / records / memory / feedback / help / home"
+      "description": "body / training / nutrition / recipes / grocery / records / memory / feedback / help / home / training_cards"
      },
      "query": {
       "type": [
@@ -4708,7 +4763,7 @@
   },
   {
    "name": "get_playbook",
-   "description": "做这几件事之前先读操作说明（调哪些工具、顺序、什么时候先问用户、护栏）：plan_shopping 规划采购、plan_training_week 排一周训练、weekly_review 复盘一周、log_meal_from_photo 照片记餐、memory_review 整理记忆。",
+   "description": "做这几件事之前先读操作说明（调哪些工具、顺序、什么时候先问用户、护栏）：plan_shopping 规划采购、plan_training_week 排一周训练、weekly_review 复盘一周、log_meal_from_photo 照片记餐、memory_review 整理记忆、card_from_post 博主训练做成卡片。",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -4719,7 +4774,8 @@
        "plan_training_week",
        "weekly_review",
        "log_meal_from_photo",
-       "memory_review"
+       "memory_review",
+       "card_from_post"
       ]
      }
     },
@@ -4734,6 +4790,59 @@
    }
   },
   {
+   "name": "remove_card_from_plan",
+   "description": "把一张训练卡片从训练计划里拿掉，卡片本身还在。date=那一天，day_of_week=周计划的那天，都不给=周计划里所有排了它的日子。",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "card_id": {
+      "type": "integer"
+     },
+     "day_of_week": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "date": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "YYYY-MM-DD"
+     }
+    },
+    "required": [
+     "card_id"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "delete_training_card",
+   "description": "删除用户的一张训练卡片。已经排进周计划的那次训练不受影响。",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "card_id": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "card_id"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
    "name": "find_tools",
    "description": "找这次没加载的工具，返回完整参数说明；再用 run_read_tool / run_write_tool 调用（看 run 字段）。group、query 都不填 = 列出所有组和工具名。",
    "inputSchema": {
@@ -4744,7 +4853,7 @@
        "string",
        "null"
       ],
-      "description": "body / training / nutrition / recipes / grocery / records / memory / feedback / help / home"
+      "description": "body / training / nutrition / recipes / grocery / records / memory / feedback / help / home / training_cards"
      },
      "query": {
       "type": [
@@ -5460,7 +5569,7 @@
   },
   {
    "name": "get_playbook",
-   "description": "做这几件事之前先读操作说明（调哪些工具、顺序、什么时候先问用户、护栏）：plan_shopping 规划采购、plan_training_week 排一周训练、weekly_review 复盘一周、log_meal_from_photo 照片记餐、memory_review 整理记忆。",
+   "description": "做这几件事之前先读操作说明（调哪些工具、顺序、什么时候先问用户、护栏）：plan_shopping 规划采购、plan_training_week 排一周训练、weekly_review 复盘一周、log_meal_from_photo 照片记餐、memory_review 整理记忆、card_from_post 博主训练做成卡片。",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -5471,7 +5580,8 @@
        "plan_training_week",
        "weekly_review",
        "log_meal_from_photo",
-       "memory_review"
+       "memory_review",
+       "card_from_post"
       ]
      }
     },
@@ -5496,7 +5606,7 @@
        "string",
        "null"
       ],
-      "description": "body / training / nutrition / recipes / grocery / records / memory / feedback / help / home"
+      "description": "body / training / nutrition / recipes / grocery / records / memory / feedback / help / home / training_cards"
      },
      "query": {
       "type": [

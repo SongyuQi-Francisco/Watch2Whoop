@@ -16,6 +16,7 @@ KEY_TOOLS = {
     "weekly_review": {"get_week_review_context"},
     "log_meal_from_photo": {"log_food"},
     "memory_review": {"get_memory_review", "apply_memory_changes"},
+    "card_from_post": {"propose_training_card", "save_training_card", "add_card_to_plan"},
 }
 
 

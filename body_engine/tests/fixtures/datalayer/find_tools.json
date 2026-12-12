@@ -177,7 +177,7 @@
     ],
     [
      "help",
-     "操作说明（playbook）：规划采购、排一周训练、复盘一周、照片记餐",
+     "操作说明（playbook）：规划采购、排一周训练、复盘一周、照片记餐、博主训练做成卡片",
      [
       "get_playbook"
      ]
@@ -187,6 +187,18 @@
      "今天页首页：放上 / 移走卡片、关注点（新版首页 ui_ai_first）",
      [
       "set_home"
+     ]
+    ],
+    [
+     "training_cards",
+     "训练卡片：把跟练博主的视频 / 图文整理成一次训练（热身 + 训练两段）存进动作库，查看、排进 / 移出周计划、删除",
+     [
+      "get_training_cards",
+      "propose_training_card",
+      "save_training_card",
+      "add_card_to_plan",
+      "remove_card_from_plan",
+      "delete_training_card"
      ]
     ]
    ]
@@ -309,7 +321,7 @@
     ],
     [
      "help",
-     "操作说明（playbook）：规划采购、排一周训练、复盘一周、照片记餐",
+     "操作说明（playbook）：规划采购、排一周训练、复盘一周、照片记餐、博主训练做成卡片",
      [
       "get_playbook"
      ]
@@ -318,6 +330,14 @@
      "home",
      "今天页首页：放上 / 移走卡片、关注点（新版首页 ui_ai_first）",
      null
+    ],
+    [
+     "training_cards",
+     "训练卡片：把跟练博主的视频 / 图文整理成一次训练（热身 + 训练两段）存进动作库，查看、排进 / 移出周计划、删除",
+     [
+      "get_training_cards",
+      "propose_training_card"
+     ]
     ]
    ]
   },
@@ -449,7 +469,7 @@
    },
    {
     "group": "help",
-    "about": "操作说明（playbook）：规划采购、排一周训练、复盘一周、照片记餐",
+    "about": "操作说明（playbook）：规划采购、排一周训练、复盘一周、照片记餐、博主训练做成卡片",
     "tools": [
      "get_playbook"
     ]
@@ -457,6 +477,11 @@
    {
     "group": "home",
     "about": "今天页首页：放上 / 移走卡片、关注点（新版首页 ui_ai_first）",
+    "tools": []
+   },
+   {
+    "group": "training_cards",
+    "about": "训练卡片：把跟练博主的视频 / 图文整理成一次训练（热身 + 训练两段）存进动作库，查看、排进 / 移出周计划、删除",
     "tools": []
    }
   ],
@@ -640,7 +665,7 @@
     ],
     [
      "help",
-     "操作说明（playbook）：规划采购、排一周训练、复盘一周、照片记餐",
+     "操作说明（playbook）：规划采购、排一周训练、复盘一周、照片记餐、博主训练做成卡片",
      [
       "get_playbook"
      ]
@@ -650,6 +675,18 @@
      "今天页首页：放上 / 移走卡片、关注点（新版首页 ui_ai_first）",
      [
       "set_home"
+     ]
+    ],
+    [
+     "training_cards",
+     "训练卡片：把跟练博主的视频 / 图文整理成一次训练（热身 + 训练两段）存进动作库，查看、排进 / 移出周计划、删除",
+     [
+      "get_training_cards",
+      "propose_training_card",
+      "save_training_card",
+      "add_card_to_plan",
+      "remove_card_from_plan",
+      "delete_training_card"
      ]
     ]
    ]
@@ -825,7 +862,7 @@
    },
    {
     "group": "help",
-    "about": "操作说明（playbook）：规划采购、排一周训练、复盘一周、照片记餐",
+    "about": "操作说明（playbook）：规划采购、排一周训练、复盘一周、照片记餐、博主训练做成卡片",
     "tools": [
      "get_playbook"
     ]
@@ -835,6 +872,18 @@
     "about": "今天页首页：放上 / 移走卡片、关注点（新版首页 ui_ai_first）",
     "tools": [
      "set_home"
+    ]
+   },
+   {
+    "group": "training_cards",
+    "about": "训练卡片：把跟练博主的视频 / 图文整理成一次训练（热身 + 训练两段）存进动作库，查看、排进 / 移出周计划、删除",
+    "tools": [
+     "get_training_cards",
+     "propose_training_card",
+     "save_training_card",
+     "add_card_to_plan",
+     "remove_card_from_plan",
+     "delete_training_card"
     ]
    }
   ],

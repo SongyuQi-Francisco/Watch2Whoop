@@ -172,6 +172,11 @@ FLAGS: dict[str, str] = {
                    "今天页并排三环、搜索框即问 Jarvis、具体示例问题、重点、常驻圈子卡、我的首页（最多 6 块）、我 → 全部功能，"
                    "长按任何卡片问 Jarvis，第 1 天身体概况 + 关注点、首页按关注 / 发现 / 用过排序，不弹新手引导；页面代码在 ui-ai-first.js，只有开着的人才下载；"
                    "关着时页面和以前完全一样",
+    "training_cards": "训练卡片（docs/training-cards.md，迁移 1240）：动作库之上的一层，一张卡片 = 一次训练的热身组合 + 训练组合，多半由用户自己的 AI 从跟练博主的"
+                      "视频帧 / 图文 / 文字里认出来（操作说明 card_from_post），存下来后可以排进周计划的某一天或只排某一天；AI 工具 get_training_cards / "
+                      "propose_training_card / save_training_card / add_card_to_plan / remove_card_from_plan / delete_training_card 和 "
+                      "/v1/users/me/training/cards 接口；服务器不访问任何平台，只存动作处方和出处。关着时工具回「还没有对你开放」、接口 404，"
+                      "周计划和动作库和以前一样",
     "circle_rules": "圈子社区规则（App Store 1.2，friends/rules.py，迁移 1100）：建圈子、加入圈子、写评论之前要先同意一次 docs/legal/community-rules.md"
                     "（版本 friends/params.py RULES_VERSION，换版本要重新同意）；没同意时这些接口回 428，原生 app 先弹规则页；"
                     "旧的网页 / Flutter app 没有规则页，所以 2.0.0 强制升级之后再开；关着时和以前一样不用同意",
@@ -260,4 +265,5 @@ FLAG_META: dict[str, tuple[str, str]] = {
     "slim_mode": ("experiment", "2026-10-27"),
     "ui_ai_first": ("experiment", "2026-10-27"),
     "circle_rules": ("kill_switch", "2026-10-31"),
+    "training_cards": ("experiment", "2026-12-12"),
 }
