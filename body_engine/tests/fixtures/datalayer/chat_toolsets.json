@@ -652,6 +652,54 @@
    "run_read_tool",
    "run_write_tool"
   ],
+  "record.cards": [
+   "get_briefing",
+   "list_metrics",
+   "get_daily_metrics",
+   "get_sleep",
+   "get_scores",
+   "list_events",
+   "add_event",
+   "get_training_log",
+   "get_nutrition",
+   "get_weight",
+   "log_journal",
+   "get_journal",
+   "get_exercise_rules",
+   "get_reminders",
+   "get_training_calendar",
+   "get_week_plan",
+   "search_exercises",
+   "log_food",
+   "log_workout",
+   "log_weight",
+   "undo_sparky_entry",
+   "update_food_entry",
+   "get_write_log",
+   "rollback_write",
+   "get_memory",
+   "update_profile_card",
+   "add_observation",
+   "get_meal_templates",
+   "log_meal_template",
+   "get_shopping_context",
+   "record_store_prices",
+   "report_feedback",
+   "get_training_context",
+   "get_week_review_context",
+   "get_playbook",
+   "get_training_cards",
+   "propose_training_card",
+   "save_training_card",
+   "add_card_to_plan",
+   "remove_card_from_plan",
+   "delete_training_card",
+   "get_followed_creators",
+   "save_followed_creator",
+   "find_tools",
+   "run_read_tool",
+   "run_write_tool"
+  ],
   "me": [
    "get_briefing",
    "list_metrics",
@@ -712,9 +760,7 @@
   ],
   "(all pages visited)": {
    "pages": [
-    "record",
-    "record.journal",
-    "record.training",
+    "record.cards",
     "me"
    ],
    "tools": [
@@ -743,32 +789,15 @@
     "analyze_journal",
     "update_event",
     "get_exercise_rules",
-    "set_exercise_rule",
     "get_reminders",
     "get_training_calendar",
-    "get_training_day",
-    "get_muscle_load",
-    "add_custom_exercise",
-    "delete_custom_exercise",
-    "get_exercise",
-    "propose_plan",
-    "save_plan",
     "get_week_plan",
-    "swap_exercise",
-    "update_workout",
-    "log_cardio_workout",
-    "delete_workout",
-    "reschedule_day",
-    "swap_days",
-    "replan_week",
-    "undo_day_changes",
     "search_exercises",
     "log_food",
     "log_workout",
     "log_weight",
     "undo_sparky_entry",
     "update_food_entry",
-    "update_training_set",
     "get_write_log",
     "rollback_write",
     "get_memory",
@@ -788,6 +817,14 @@
     "get_training_context",
     "get_week_review_context",
     "get_playbook",
+    "get_training_cards",
+    "propose_training_card",
+    "save_training_card",
+    "add_card_to_plan",
+    "remove_card_from_plan",
+    "delete_training_card",
+    "get_followed_creators",
+    "save_followed_creator",
     "find_tools",
     "run_read_tool",
     "run_write_tool"
@@ -1281,6 +1318,39 @@
    "run_read_tool",
    "run_write_tool"
   ],
+  "record.cards": [
+   "get_briefing",
+   "get_scores",
+   "get_sleep",
+   "get_daily_metrics",
+   "get_reminders",
+   "get_training_calendar",
+   "get_exercise_rules",
+   "search_exercises",
+   "get_week_plan",
+   "get_training_log",
+   "get_nutrition",
+   "get_weight",
+   "list_events",
+   "get_journal",
+   "get_memory",
+   "log_food",
+   "log_workout",
+   "log_weight",
+   "undo_sparky_entry",
+   "log_journal",
+   "add_event",
+   "add_observation",
+   "update_profile_card",
+   "report_feedback",
+   "get_meal_templates",
+   "get_training_context",
+   "get_week_review_context",
+   "get_playbook",
+   "find_tools",
+   "run_read_tool",
+   "run_write_tool"
+  ],
   "me": [
    "get_briefing",
    "get_scores",
@@ -1329,6 +1399,7 @@
     "record",
     "record.journal",
     "record.training",
+    "record.cards",
     "me"
    ],
    "tools": [
@@ -1903,6 +1974,41 @@
    "run_read_tool",
    "run_write_tool"
   ],
+  "record.cards": [
+   "get_briefing",
+   "get_scores",
+   "get_sleep",
+   "get_daily_metrics",
+   "get_reminders",
+   "get_training_calendar",
+   "get_exercise_rules",
+   "search_exercises",
+   "get_week_plan",
+   "get_training_log",
+   "get_nutrition",
+   "get_weight",
+   "list_events",
+   "get_journal",
+   "get_memory",
+   "log_food",
+   "log_workout",
+   "log_weight",
+   "undo_sparky_entry",
+   "log_journal",
+   "add_event",
+   "add_observation",
+   "update_profile_card",
+   "report_feedback",
+   "get_meal_templates",
+   "get_training_context",
+   "get_week_review_context",
+   "get_playbook",
+   "get_shopping_context",
+   "record_store_prices",
+   "find_tools",
+   "run_read_tool",
+   "run_write_tool"
+  ],
   "me": [
    "get_briefing",
    "get_scores",
@@ -1950,6 +2056,7 @@
   ],
   "(all pages visited)": {
    "pages": [
+    "record.cards",
     "me"
    ],
    "tools": [
@@ -9131,6 +9238,81 @@
    },
    "strict": true
   },
+  "get_followed_creators": {
+   "name": "get_followed_creators",
+   "description": "用户跟练的博主（训练卡片的来源）：平台、用户贴的主页链接、多少天提醒一次去看有没有新计划、上次看 / 上次导入是什么时候、due=该去看了、已有几张卡片。服务器不会去平台抓内容：有新帖要用户自己保存下来，再在 app 里批量导入或把截帧发给你。",
+   "input_schema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
+  "save_followed_creator": {
+   "name": "save_followed_creator",
+   "description": "添加或修改一位跟练的博主（带 creator_id=修改，参数整体替换）。profile_url 只能是用户自己给的 https 主页链接，remind_days=多少天提醒一次（0=不提醒，null=默认 7 天）。checked=true：用户说已经去主页看过了，提醒从今天重新算（只给 creator_id + checked 就只记这一件事）。",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "creator_id": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "name": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "博主名（新增 / 修改时必填）"
+     },
+     "platform": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "douyin",
+       "xiaohongshu",
+       "bilibili",
+       "youtube",
+       "other",
+       null
+      ]
+     },
+     "profile_url": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "remind_days": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "checked": {
+      "type": [
+       "boolean",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "creator_id",
+     "name",
+     "platform",
+     "profile_url",
+     "remind_days",
+     "checked"
+    ],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
   "find_tools": {
    "name": "find_tools",
    "description": "找这次没加载的工具，返回完整参数说明；再用 run_read_tool / run_write_tool 调用（看 run 字段）。group、query 都不填 = 列出所有组和工具名。",
@@ -13795,6 +13977,54 @@
    "run_read_tool",
    "run_write_tool"
   ],
+  "record.cards": [
+   "get_briefing",
+   "list_metrics",
+   "get_daily_metrics",
+   "get_sleep",
+   "get_scores",
+   "list_events",
+   "add_event",
+   "get_training_log",
+   "get_nutrition",
+   "get_weight",
+   "log_journal",
+   "get_journal",
+   "get_exercise_rules",
+   "get_reminders",
+   "get_training_calendar",
+   "get_week_plan",
+   "search_exercises",
+   "log_food",
+   "log_workout",
+   "log_weight",
+   "undo_sparky_entry",
+   "update_food_entry",
+   "get_write_log",
+   "rollback_write",
+   "get_memory",
+   "update_profile_card",
+   "add_observation",
+   "get_meal_templates",
+   "log_meal_template",
+   "get_shopping_context",
+   "record_store_prices",
+   "report_feedback",
+   "get_training_context",
+   "get_week_review_context",
+   "get_playbook",
+   "get_training_cards",
+   "propose_training_card",
+   "save_training_card",
+   "add_card_to_plan",
+   "remove_card_from_plan",
+   "delete_training_card",
+   "get_followed_creators",
+   "save_followed_creator",
+   "find_tools",
+   "run_read_tool",
+   "run_write_tool"
+  ],
   "me": [
    "get_briefing",
    "list_metrics",
@@ -13841,6 +14071,7 @@
   ],
   "(all pages visited)": {
    "pages": [
+    "record.cards",
     "me"
    ],
    "tools": [
@@ -13883,6 +14114,14 @@
     "get_training_context",
     "get_week_review_context",
     "get_playbook",
+    "get_training_cards",
+    "propose_training_card",
+    "save_training_card",
+    "add_card_to_plan",
+    "remove_card_from_plan",
+    "delete_training_card",
+    "get_followed_creators",
+    "save_followed_creator",
     "find_tools",
     "run_read_tool",
     "run_write_tool"
@@ -16787,6 +17026,81 @@
     },
     "required": [
      "card_id"
+    ],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
+  "get_followed_creators": {
+   "name": "get_followed_creators",
+   "description": "用户跟练的博主（训练卡片的来源）：平台、用户贴的主页链接、多少天提醒一次去看有没有新计划、上次看 / 上次导入是什么时候、due=该去看了、已有几张卡片。服务器不会去平台抓内容：有新帖要用户自己保存下来，再在 app 里批量导入或把截帧发给你。",
+   "input_schema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
+  "save_followed_creator": {
+   "name": "save_followed_creator",
+   "description": "添加或修改一位跟练的博主（带 creator_id=修改，参数整体替换）。profile_url 只能是用户自己给的 https 主页链接，remind_days=多少天提醒一次（0=不提醒，null=默认 7 天）。checked=true：用户说已经去主页看过了，提醒从今天重新算（只给 creator_id + checked 就只记这一件事）。",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "creator_id": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "name": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "博主名（新增 / 修改时必填）"
+     },
+     "platform": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "enum": [
+       "douyin",
+       "xiaohongshu",
+       "bilibili",
+       "youtube",
+       "other",
+       null
+      ]
+     },
+     "profile_url": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "remind_days": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     },
+     "checked": {
+      "type": [
+       "boolean",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "creator_id",
+     "name",
+     "platform",
+     "profile_url",
+     "remind_days",
+     "checked"
     ],
     "additionalProperties": false
    },

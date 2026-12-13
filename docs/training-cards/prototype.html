@@ -6,7 +6,8 @@
   not the app: every value below is a made-up example.
 
   Open it with ?s=<screen>&theme=light|dark&lang=zh|en
-  Screens: library, cards, empty, card, plan            (training cards)
+  Screens: library, cards, empty, card, cardend, plan                                      (training cards)
+           cardsdoors, importpick, importreading, importreview, creators, creatoradd, reminder  (batch import and followed creators)
   Pictures: node docs/training-cards/shoot.mjs
 -->
 <html lang="zh">
@@ -102,6 +103,30 @@
   .toggle { width: 51px; height: 31px; border-radius: 16px; background: var(--good); position: relative; margin-left: auto; flex: none; }
   .toggle::after { content: ""; position: absolute; right: 2px; top: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff; }
   .groups { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  /* ---- batch import and followed creators ---- */
+  .two { display: flex; gap: 10px; margin-top: 10px; }
+  .two .door { flex: 1; margin-top: 0; background: var(--inSheet); padding: 12px; gap: 10px; }
+  .two .door .ic { width: 36px; height: 36px; border-radius: 10px; }
+  .two .door .t { font-size: 15px; } .two .door .s { font-size: 12px; }
+  .pthumb { width: 40px; height: 52px; border-radius: 8px; background: var(--surface2); flex: none; display: grid; place-items: center; color: var(--text3); }
+  .pthumb .i { width: 16px; height: 16px; }
+  .state { margin-left: auto; font-size: 13px; color: var(--text2); display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .state.good { color: var(--good); } .state.bad { color: var(--bad); } .state .i { width: 16px; height: 16px; }
+  .bar { height: 6px; border-radius: 3px; background: var(--inSheet); margin-top: 12px; overflow: hidden; }
+  .bar div { height: 100%; background: var(--train); border-radius: 3px; }
+  .help { font-size: 13px; color: var(--text2); margin-top: 10px; line-height: 1.45; }
+  .mini { display: flex; gap: 8px; margin-top: 8px; }
+  .mini div { height: 34px; padding: 0 12px; border-radius: 10px; background: var(--sheet); font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
+  .mini div .i { width: 14px; height: 14px; }
+  .field { height: 48px; border-radius: 14px; background: var(--inSheet); display: flex; align-items: center; padding: 0 14px; font-size: 15px; margin-top: 8px; }
+  .field span { color: var(--text3); }
+  .lock { position: absolute; inset: 0; background: linear-gradient(160deg, #2B3A4A, #16202B 60%, #0D1319); color: #fff; }
+  .lock .clock { text-align: center; margin-top: 70px; font-size: 86px; font-weight: 600; letter-spacing: -2px; }
+  .lock .date { text-align: center; font-size: 20px; font-weight: 500; opacity: .9; margin-top: 46px; }
+  .push { position: absolute; left: 12px; right: 12px; bottom: 150px; border-radius: 22px; background: rgba(255,255,255,.2); backdrop-filter: blur(20px); padding: 14px; display: flex; gap: 12px; }
+  .push .app { width: 38px; height: 38px; border-radius: 9px; background: #111113; flex: none; display: grid; place-items: center; font-weight: 700; font-size: 13px; }
+  .push .t { font-size: 15px; font-weight: 600; } .push .b { font-size: 15px; margin-top: 2px; line-height: 1.3; }
+  .push .w { margin-left: auto; font-size: 13px; opacity: .7; white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -124,6 +149,14 @@ const I = {
   alert: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>',
   trash: '<svg class="i" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6"/></svg>',
   link: '<svg class="i" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>',
+  play: '<svg class="i" viewBox="0 0 24 24"><polygon points="7,4 20,12 7,20"/></svg>',
+  image: '<svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-8 9"/></svg>',
+  users: '<svg class="i" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0"/><path d="M16 4a4 4 0 0 1 0 8M19 21a7 7 0 0 0-2-5"/></svg>',
+  inbox: '<svg class="i" viewBox="0 0 24 24"><path d="M12 3v11m0 0-4-4m4 4 4-4"/><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>',
+  loader: '<svg class="i" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9"/></svg>',
+  clock: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+  out: '<svg class="i" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9"/><path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></svg>',
+  tick: '<svg class="i" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></svg>',
 };
 const status = `<div class="status"><span>09:41</span><div class="island"></div><div class="right"><div class="sig"></div><div class="bat"></div></div></div>`;
 const tabbar = `<div class="tabbar">${[T("今天","Today"), T("身体","Body"), T("记录","Log"), T("圈子","Circles"), T("我","Me")]
@@ -213,6 +246,99 @@ const screens = {
     <div class="rows" style="margin-top:12px"><div class="row"><div><div class="n">${T("换掉禁用动作", "Swap banned exercises")}</div><div class="s">${T("直立划船 → 哑铃侧平举", "Upright row → Lateral raise")}</div></div><div class="toggle"></div></div></div>
     <div class="btn p">${T("排到周一", "Add to Mon")}</div>`, T("返回", "Back")),
 };
+// ---- batch import and followed creators (docs/training-cards.md sections 10-11): made-up examples again ----
+const C = T("示例博主 C", "Example creator C");
+const posts = [
+  { kind: "video", label: T("视频 0:58", "Video 0:58"), state: "draft", title: T("胸肩三头 · 推日 2", "Chest, shoulders, triceps · push 2"), warm: 4, main: 6 },
+  { kind: "video", label: T("视频 1:12", "Video 1:12"), state: "draft", title: T("背与二头 · 拉日 2", "Back and biceps · pull 2"), warm: 3, main: 6, banned: 1 },
+  { kind: "image", label: T("图文 6 张", "Post, 6 pictures"), state: "draft", title: T("腿日 · 股四为主", "Legs · quads first"), warm: 5, main: 5 },
+  { kind: "video", label: T("视频 0:41", "Video 0:41"), state: "draft", title: T("胸肩三头 · 推日", "Chest, shoulders, triceps · push"), warm: 4, main: 6, twin: true },
+  { kind: "video", label: T("视频 0:35", "Video 0:35"), state: "failed", why: T("这条是饮食分享，没有训练动作", "A food post: no workout in it") },
+  { kind: "image", label: T("图文 4 张", "Post, 4 pictures"), state: "reading" },
+  { kind: "video", label: T("视频 1:05", "Video 1:05"), state: "waiting" },
+  { kind: "video", label: T("视频 0:49", "Video 0:49"), state: "waiting" },
+];
+const pthumb = p => `<div class="pthumb">${p.kind === "video" ? I.play : I.image}</div>`;
+const follows = [
+  { name: A, platform: DY, cards: 6, seen: T("8 天前看过", "Checked 8 days ago"), every: T("每 7 天", "Every 7 days"), due: true },
+  { name: B, platform: XHS, cards: 3, seen: T("3 天前看过", "Checked 3 days ago"), every: T("每 7 天", "Every 7 days") },
+  { name: C, platform: DY, cards: 0, seen: T("还没导入过", "Nothing imported yet"), every: T("每 14 天", "Every 14 days") },
+];
+const doors = `<div class="two">
+    <div class="door"><div class="ic">${I.inbox}</div><div><div class="t">${T("批量导入", "Batch import")}</div><div class="s">${T("从相册选帖子", "Posts from Photos")}</div></div></div>
+    <div class="door"><div class="ic">${I.users}</div><div><div class="t">${T("跟练博主", "Creators")}</div><div class="s" style="color:var(--mid)">${T("1 位该去看看了", "1 due for a look")}</div></div></div></div>`;
+
+Object.assign(screens, {
+  // the cards list with its two new doors
+  cardsdoors: () => sheetWrap(T("训练卡片", "Training cards"), doors + list.slice(0, 2).map(g => `
+    <div class="sec">${g.creator}${g.platform ? `<span>${g.platform}</span>` : ""}</div>
+    <div class="rows">${g.cards.map(c => `<div class="row"><div><div class="n"><b>${c.title}</b>${c.plan ? ` <span class="badge good">${c.plan}</span>` : ""}</div>
+      <div class="s">${T(`热身 ${c.warm} · 训练 ${c.main}`, `Warm-up ${c.warm} · training ${c.main}`)} · ${c.names}</div></div><div class="chev">${I.chevR}</div></div>`).join("")}</div>`).join("")
+    + `<div class="btn s">${I.spark}${T("让 Jarvis 从视频或图文做一张", "Ask Jarvis to make one from a post")}</div>`),
+
+  // step 1: whose posts, and which saved videos / picture posts
+  importpick: () => sheetWrap(T("批量导入", "Batch import"), `
+    <div class="sec">${T("这一批来自谁", "Whose posts")}</div>
+    <div class="chips" style="margin-top:0">${[A, B, T("不指定", "Nobody")].map((c, i) => `<span class="chip s ${i ? "" : "on"}" style="background:${i ? "var(--inSheet)" : "var(--accent)"}">${c}</span>`).join("")}</div>
+    <div class="sec">${T("已选 8 条", "8 picked")}<span>${T("最多 20 条", "20 at most")}</span></div>
+    <div class="rows">${posts.slice(0, 5).map((p, i) => `<div class="row" style="padding:8px 0">${pthumb(p)}<div><div class="n">${p.label}</div>
+      <div class="s">${p.kind === "video" ? T("截 8 帧送去识别", "8 frames are sent") : T("原图送去识别", "The pictures are sent")}</div></div><div class="chev" style="color:var(--text2)">${I.x}</div></div>`).join("")}
+      <div class="row" style="padding:10px 0"><div class="s" style="margin:0">${T("还有 3 条…", "3 more…")}</div></div></div>
+    <div class="btn s">${I.plus}${T("从相册再选", "Pick more from Photos")}</div>
+    <div class="btn p">${T("开始识别 8 条", "Read 8 posts")}</div>
+    <div class="help">${T("先在抖音 / 小红书里用「保存到相册」把帖子存下来。识别用你自己的 AI，一条一条来；截帧只用于这一次识别，认完就删。",
+      "Save the posts to Photos in the platform's own app first. Your own AI reads them one by one; the frames are used for this once and deleted afterwards.")}</div>`, T("卡片", "Cards")),
+
+  // step 2: the queue, one post at a time
+  importreading: () => sheetWrap(T("正在识别", "Reading"), `
+    <div class="title" style="font-size:17px;margin-top:10px">${T("第 6 条，共 8 条", "Post 6 of 8")}</div>
+    <div class="from">${T("来自", "From")} <u>${A}</u> · ${DY}</div>
+    <div class="bar"><div style="width:62%"></div></div>
+    <div class="rows" style="margin-top:14px">${posts.map(p => `<div class="row" style="padding:8px 0">${pthumb(p)}<div><div class="n">${p.title ? `<b>${p.title}</b>` : p.label}</div>
+      <div class="s">${p.title ? `${p.label} · ${T(`热身 ${p.warm} · 训练 ${p.main}`, `warm-up ${p.warm} · training ${p.main}`)}` : p.why || (p.state === "reading" ? T("正在认动作和组数…", "Finding exercises and sets…") : T("排队中", "Waiting"))}</div></div>
+      ${p.state === "draft" ? `<div class="state good">${I.tick}${T("草稿", "Draft")}</div>` : p.state === "failed" ? `<div class="state bad">${I.alert}${T("没认出", "No workout")}</div>`
+        : p.state === "reading" ? `<div class="state">${I.loader}</div>` : `<div class="state">${I.clock}</div>`}</div>`).join("")}</div>
+    <div class="help">${T("可以先去做别的：回到这里会接着认。认出来的都只是草稿，你确认之前不会变成卡片。", "You can leave: it picks up where it stopped. Everything here is a draft until you confirm.")}</div>`, T("卡片", "Cards")),
+
+  // step 3: look the drafts over, then save them all at once
+  importreview: () => sheetWrap(T("确认草稿", "Review drafts"), `
+    <div class="from" style="margin-top:10px">${T("来自", "From")} <u>${A}</u> · ${DY} · ${T("6 条认出 5 张草稿", "5 drafts from 6 posts")}</div>
+    <div class="rows" style="margin-top:12px">${[...posts.slice(0, 4), { ...posts[5], state: "draft", title: T("肩 · 三角肌后束", "Shoulders · rear delts"), warm: 3, main: 5 }].map(p => `<div class="row" style="padding:9px 0"><span class="check ${p.twin ? "off" : ""}">${I.check}</span><div><div class="n"><b>${p.title}</b>
+      ${p.banned ? `<span class="badge bad">${T("禁用 1", "1 banned")}</span>` : ""}${p.twin ? `<span class="badge mid">${T("已有同名", "Same name exists")}</span>` : ""}</div>
+      <div class="s">${p.twin ? T("改个名字再存，或者放弃这条", "Rename it to save, or drop it") : `${p.label} · ${T(`热身 ${p.warm} · 训练 ${p.main}`, `warm-up ${p.warm} · training ${p.main}`)}`}</div></div><div class="chev">${I.chevR}</div></div>`).join("")}</div>
+    <div class="sec">${T("没认出来", "Not recognised")}<span>${T("1 条", "1 post")}</span></div>
+    <div class="rows"><div class="row" style="padding:8px 0">${pthumb(posts[4])}<div><div class="n">${posts[4].label}</div><div class="s">${posts[4].why}</div></div><div class="state" style="color:var(--text)">${T("重试", "Retry")}</div></div></div>
+    <div class="btn p">${T("存成 4 张卡片", "Save 4 cards")}</div>
+    <div class="btn bad">${T("放弃这一批", "Discard this batch")}</div>
+    <div class="help">${T("点开一条可以改动作、组数和名字。卡片上会写明来自哪位博主。", "Open a draft to change exercises, sets or its name. Each card says which creator it is from.")}</div>`, T("卡片", "Cards")),
+
+  // followed creators: who is due for a look; the profile opens in the platform's own app
+  creators: () => sheetWrap(T("跟练博主", "Creators"), `
+    <div class="help" style="margin-top:8px">${T("到了天数提醒你去看一眼。系统不会去平台抓内容：有新计划，就保存下来再批量导入。",
+      "A reminder to take a look when the days are up. Nothing is fetched from the platforms: save what is new, then batch import it.")}</div>
+    ${follows.map(f => `<div class="rows" style="margin-top:12px;padding:12px 14px"><div style="display:flex;align-items:center;gap:8px"><div class="n" style="font-size:17px;font-weight:600">${f.name}</div>
+      ${f.due ? `<span class="badge mid">${T("该去看看了", "Due for a look")}</span>` : ""}<div class="chev">${I.chevR}</div></div>
+      <div class="s" style="font-size:13px;color:var(--text2);margin-top:4px">${f.platform} · ${T(`${f.cards} 张卡片`, `${f.cards} cards`)} · ${f.seen} · ${f.every}</div>
+      ${f.due ? `<div class="mini"><div>${I.out}${T("去主页看看", "Open profile")}</div><div>${I.tick}${T("看过了", "Checked")}</div><div>${I.inbox}${T("导入", "Import")}</div></div>` : ""}</div>`).join("")}
+    <div class="btn s">${I.plus}${T("添加博主", "Add a creator")}</div>`, T("卡片", "Cards")),
+
+  // add or change one creator
+  creatoradd: () => sheetWrap(T("添加博主", "Add a creator"), `
+    <div class="sec">${T("名字", "Name")}</div><div class="field">${C}</div>
+    <div class="sec">${T("平台", "Platform")}</div>
+    <div class="chips" style="margin-top:0">${[DY, XHS, "Bilibili", "YouTube"].map((c, i) => `<span class="chip s ${i ? "" : "on"}" style="background:${i ? "var(--inSheet)" : "var(--accent)"}">${c}</span>`).join("")}</div>
+    <div class="sec">${T("主页链接", "Profile link")}<span>${T("可不填", "optional")}</span></div><div class="field"><span>${T("在平台里点「分享 → 复制链接」再贴到这里", "Share → Copy link in the platform's app, paste here")}</span></div>
+    <div class="sec">${T("多久提醒一次", "Remind me")}</div>
+    <div class="seg" style="margin-top:0">${[T("不提醒", "Never"), T("7 天", "7 days"), T("14 天", "14 days"), T("30 天", "30 days")].map((c, i) => `<div class="${i === 2 ? "on" : ""}">${c}</div>`).join("")}</div>
+    <div class="btn p">${T("保存", "Save")}</div>
+    <div class="help">${T("链接只在你点「去主页看看」时在手机上打开，服务器不会访问它。", "The link only opens on your phone when you tap Open profile; the server never visits it.")}</div>`, T("博主", "Creators")),
+
+  // the reminder itself: one notification in the evening, however many creators are due
+  reminder: () => `<div class="lock"><div class="status" style="color:#fff"><span></span><div class="island"></div><div class="right"><div class="sig" style="background:#fff"></div><div class="bat" style="background:#fff"></div></div></div>
+    <div class="date">${T("12月14日 星期一", "Monday, 14 December")}</div><div class="clock" style="margin-top:0">19:05</div>
+    <div class="push"><div class="app">W2W</div><div><div class="t">${T("看看跟练博主有没有新计划", "New plans from the creators you follow?")}</div>
+      <div class="b">${T(`「${A}」上次看是 8 天前。有新的就保存下来，再批量导入。`, `It has been 8 days since you checked ${A}. Save what is new, then batch import it.`)}</div></div><div class="w">${T("现在", "now")}</div></div></div>`,
+});
 document.getElementById("phone").innerHTML = (screens[screen] || screens.cards)();
 </script>
 </body>

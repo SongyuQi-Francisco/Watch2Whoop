@@ -177,6 +177,12 @@ FLAGS: dict[str, str] = {
                       "propose_training_card / save_training_card / add_card_to_plan / remove_card_from_plan / delete_training_card 和 "
                       "/v1/users/me/training/cards 接口；服务器不访问任何平台，只存动作处方和出处。关着时工具回「还没有对你开放」、接口 404，"
                       "周计划和动作库和以前一样",
+    "card_import": "训练卡片批量导入 + 跟练博主更新提醒（docs/training-cards.md 第 9、10 节，迁移 1250，要 training_cards 也开着）：用户用平台自带的保存把帖子存下来，"
+                   "在 app 里一次选一批，每条（视频最多 8 帧 / 图文截图）由用户自己的 AI 在一轮对话里读成卡片草稿（POST .../training/card-imports/{id}/items，"
+                   "走 ai/chat.py 的同一条管线：自己的提供商、预算、审计），一轮结束后服务器删掉那轮对话和帧，用户统一确认后才存成训练卡片；"
+                   "关注的博主（/v1/users/me/training/creators，AI 工具 get_followed_creators / save_followed_creator）按各自的间隔（默认 7 天）"
+                   "在本地 19 点推一条「去主页看看有没有新计划」（通知类别 training），主页链接是用户自己贴的、只在手机上打开；"
+                   "服务器不访问任何平台、不存媒体。关着时接口 404、工具回「还没有对你开放」、不发提醒，训练卡片本身不变",
     "circle_rules": "圈子社区规则（App Store 1.2，friends/rules.py，迁移 1100）：建圈子、加入圈子、写评论之前要先同意一次 docs/legal/community-rules.md"
                     "（版本 friends/params.py RULES_VERSION，换版本要重新同意）；没同意时这些接口回 428，原生 app 先弹规则页；"
                     "旧的网页 / Flutter app 没有规则页，所以 2.0.0 强制升级之后再开；关着时和以前一样不用同意",
@@ -266,4 +272,5 @@ FLAG_META: dict[str, tuple[str, str]] = {
     "ui_ai_first": ("experiment", "2026-10-27"),
     "circle_rules": ("kill_switch", "2026-10-31"),
     "training_cards": ("experiment", "2026-12-12"),
+    "card_import": ("experiment", "2026-12-13"),
 }

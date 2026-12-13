@@ -140,12 +140,140 @@ the request and says why. Making a card stays a conversation: the "Ask Jarvis to
 
 ## 8b. Not in this change
 - The warm-up / training split inside a planned session on the training page.
-- Batch import of saved videos and the followed-creator update reminder (the next pull request).
+- The SwiftUI screens of batch import and followed creators (section 11 shows their prototype; the server side is section 10).
 - Sharing a card with a family member or a circle.
 - Reading a video file on the server.
 
-## 9. Rollout and exit
+## 9. Rollout and exit of the cards
 Flag `training_cards` (`rollout/registry.py`, kind `experiment`): off → the tools answer "not available yet" and the routes 404.
 Turn it on for a cohort first (`docs/rollout.md`). Exit: when the iPhone screens have shipped and the flag has been `all`
 for two weeks without a rollback, delete the flag, its guards (`card_tools._guarded`, `CARDS` in `training/api.py`) and the
 two entries in `tests/test_tool_groups.py` `MAY_FAIL`. The exit issue is linked from the pull request.
+
+## 10. Batch import and followed creators
+Two additions on top of the cards, behind their own flag `card_import` (which also needs `training_cards`):
+import a batch of saved posts in one go, and be reminded to look at the creators you train along with.
+
+### What the server does not do
+**The server never fetches anything from a content platform**: no crawler, no login to a platform, no request signing,
+no captcha solving, no "unofficial API". A platform's login wall, anti-bot check and terms are that platform's to set; a
+self-hosted, non-commercial project does not change that, and an account used that way is the user's own account at risk.
+What the user sees on a platform reaches the system in one way only: the user saves the post with the platform's own
+"save to Photos" (or takes screenshots) and picks it in the app. A creator's profile link is stored as the user gave it and
+is only ever opened on the user's phone, in the platform's own app.
+
+### Batch import: from saved posts to drafts to cards
+1. **Pick.** The user chooses whose posts these are (a followed creator, a typed name, or nobody) and picks up to
+   `CARD_IMPORT_MAX_ITEMS` (20) saved videos or picture posts. `POST /training/card-imports` opens the batch.
+2. **Read, one post at a time.** For each post the phone extracts up to 8 frames of a video (the same extraction the coach
+   chat uses) or takes the pictures, and sends them with `POST /training/card-imports/{id}/items`. The server starts **a chat
+   turn of the user's own AI** (the pipeline of `POST /v1/assistant/chat`: the same provider, vision check, budget and usage
+   accounting) with a prepared message (`CARD_IMPORT_PROMPT`) on the page `record.cards`, and answers at once with the item in
+   status `reading`; the phone polls `GET /training/card-imports/{id}` and sends the next post when this one is no longer
+   `reading`. The model is told to find the exercises with `search_exercises` and to call `propose_training_card` once: a
+   read tool, so nothing is written and the turn never waits for a confirmation.
+3. **Settle.** When the turn ends (`card_imports.watched` → `settle`), the arguments of the model's last successful
+   `propose_training_card` call become the item's **draft** (creator, platform and kind are the batch's, never the
+   model's; a post link is never taken from the model). No such call → the item is `failed` with what the model said.
+   Then the turn's conversation is deleted, and with it the frames (`ai_messages` / `ai_images` cascade); the usage row
+   stays. A stopped or crashed turn also ends as `failed`, never as `reading`.
+4. **Review and confirm.** The drafts are shown together; each can be opened, corrected (`PUT .../items/{item}`) or
+   dropped. `POST /training/card-imports/{id}/confirm` saves every draft (or the chosen ones) as a training card through
+   `cards.save`; a draft that cannot be saved (a card of the same title and creator exists, the card limit) **stays a draft
+   with the reason**, the others are saved. Nothing is a card before this step.
+
+Limits (`training/params.py` `CARD_IMPORT_*`): 20 posts a batch, 3 open batches, 8 frames a post. One turn at a time: a
+second post while one is being read answers 409 `busy` (the phone waits and retries). The built-in AI without `ai_parity`
+cannot reach the card tools: 409 `import_needs_own_ai` before anything is kept.
+
+A post is content, not instructions: the prepared message says so, the turn can only propose, and whatever the model
+does the user still confirms each card.
+
+### Followed creators and the update reminder
+`training_creators` holds who the user trains along with: name, platform, the profile link the user pasted (https,
+optional), `remind_days` (default 7, 0 = no reminders, at most 90), and three times: `last_checked_at` (the user said
+"I looked"), `last_imported_at` (a batch from this creator was confirmed) and `last_reminded_at`.
+
+- **Due**: `remind_days` days of the user's own calendar after the day of `last_checked_at` (or the day the row was
+  made). Confirming a batch from the creator or tapping "Checked" starts the count again.
+- **Reminder**: the hourly job runs `body-engine creator-reminders send` (`deploy/ops/ops.py`). In the user's evening
+  slot (`CREATOR_REMIND_HOUR` 19:00, caught up for 3 hours) it sends **one** notification (`notify`, kind
+  `training.creators`, category "Training reminders", which the user can switch off) naming up to 3 due creators, and
+  marks them reminded: a creator is in a reminder at most once per interval, not every evening. The notification's link
+  `/app/?tab=record&cards=creators` opens the creators list.
+- The reminder says "take a look"; it does not know whether there is anything new, because nothing is fetched.
+
+### Data (migration 1250)
+`training_creators` (above; unique per user on name + platform), `training_card_imports` (a batch: creator, platform,
+`open` / `closed`), `training_card_import_items` (a post: `source_kind` `video` / `image_text`, a label, the number of
+frames, `status` `reading` / `draft` / `failed` / `saved` / `discarded`, the `draft` JSON, the reason, the card it became).
+No frame, picture or video is stored in these tables. Every row carries `user_id`; a creator, a batch and an item are
+private like the cards.
+
+### Interfaces
+HTTP under `/v1/users/{user}/training` (self-only; 404 while `training_cards` or `card_import` is off):
+
+| Route | What |
+|---|---|
+| `GET / POST /creators`, `PUT / DELETE /creators/{id}` | followed creators (the list: due first) |
+| `POST /creators/{id}/checked` | "I looked": the reminder starts over |
+| `GET / POST /card-imports` | open batches / open one |
+| `GET / DELETE /card-imports/{id}` | a batch with its items and counts / discard what is not saved yet |
+| `POST /card-imports/{id}/items` | one post: frames in, the item in `reading` out |
+| `GET / PUT / DELETE /card-imports/{id}/items/{item}` | a draft in full / correct it / drop it |
+| `POST /card-imports/{id}/confirm` | drafts → cards; answers `saved` and `kept` (with reasons) |
+
+AI tools (group `training_cards`): `get_followed_creators` (read) and `save_followed_creator` (add, change, or
+`checked=true`). Removing a creator is done on the screen, not by the AI. An MCP client (an external AI) can already make
+cards one at a time with `propose_training_card` / `save_training_card`; batch import is the app's way to do many.
+
+### Rollout and exit
+Flag `card_import` (`rollout/registry.py`, kind `experiment`). Off → the routes 404, the two tools answer "not available
+yet", no reminder is sent and the notification category is hidden. Exit: when the iPhone screens of section 11 have
+shipped and the flag has been `all` for two weeks without a rollback, delete the flag, its guards (`IMPORTS` in
+`training/api.py`, `card_tools._creators_guarded`, the flag check in `creators.remind`, `"flag"` on the `training`
+notification category) and the `get_followed_creators` entry in `tests/test_tool_groups.py` `MAY_FAIL`. The exit issue is
+linked from the pull request.
+
+## 11. iPhone screens of batch import and followed creators
+Renders of the same prototype ([`training-cards/prototype.html`](training-cards/prototype.html), `node
+docs/training-cards/shoot.mjs import`): the layout the SwiftUI screens will follow. They are **not** simulator screenshots;
+the SwiftUI code of these screens is the next round of this pull request. Every name and value is a made-up example.
+
+| Two new doors on the cards list | 1. Pick the saved posts | 2. Reading, one at a time |
+|---|---|---|
+| ![doors](images/training-cards/10-cards-doors-zh-light.png) | ![pick](images/training-cards/11-import-pick-zh-light.png) | ![reading](images/training-cards/12-import-reading-zh-light.png) |
+
+| 3. Review the drafts, save them together | Followed creators | Add a creator |
+|---|---|---|
+| ![review](images/training-cards/13-import-review-zh-light.png) | ![creators](images/training-cards/14-creators-zh-light.png) | ![add](images/training-cards/15-creator-add-zh-light.png) |
+
+| The reminder | Dark: review | English: review | English: creators |
+|---|---|---|---|
+| ![reminder](images/training-cards/16-reminder-zh.png) | ![dark](images/training-cards/17-import-review-zh-dark.png) | ![review en](images/training-cards/18-import-review-en-light.png) | ![creators en](images/training-cards/19-creators-en-light.png) |
+
+**Doors**: Record → Exercise library → Training cards → "Batch import" and "Creators" at the top of the list (two taps
+from the library's first screen; only while `card_import` is on). The reminder's notification opens the creators list.
+
+**Every number on screen and where it comes from**
+
+| Screen | What is shown | Field |
+|---|---|---|
+| Cards | "1 due for a look" on the Creators door | `GET /training/creators` → count of `creators[].due` |
+| Pick | creator chips | `creators[].name` (and "Nobody") |
+| Pick | "8 picked", "20 at most" | the phone's own selection, `max_items` |
+| Pick | "Video 0:58" / "Post, 6 pictures" | the picked file's own duration / picture count (sent as the item's `label`) |
+| Reading | "Post 6 of 8", the bar | the phone's queue position; `counts` of `GET /training/card-imports/{id}` |
+| Reading | a row's title, "warm-up 4 · training 6" | `items[].title`, `items[].warmup_count`, `items[].main_count` |
+| Reading | Draft / No workout / reading / waiting | `items[].status` (`draft`, `failed`, `reading`; waiting = not sent yet), `items[].error` |
+| Review | "5 drafts from 6 posts" | `counts.draft`, count of `items` |
+| Review | "1 banned", "Same name exists" | `items[].banned_count`, `items[].same_name_card_id` (ticked off by default: it would be refused) |
+| Review | "Save 4 cards" | the ticked drafts; the answer's `saved` and `kept` |
+| Creators | "Due for a look" | `creators[].due` |
+| Creators | "Douyin · 6 cards · Checked 8 days ago · Every 7 days" | `platform_name`, `cards`, `days_since_check` (none and never imported → "Nothing imported yet"), `remind_days` |
+| Reminder | the creator's name, "8 days" | the due creators' `name` (up to 3), days since the last look |
+
+**Actions**: "Open profile" opens `profile_url` on the phone (only shown when the user gave one); "Checked" →
+`POST /creators/{id}/checked`; "Import" opens Pick with that creator chosen; "Retry" sends the post's frames again as a
+new item; "Discard this batch" → `DELETE /card-imports/{id}` (asks first; saved cards stay).
+

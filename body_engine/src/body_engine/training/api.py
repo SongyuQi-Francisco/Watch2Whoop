@@ -21,7 +21,7 @@ from .. import auth, deps, sparky_client
 from ..records.api import _owner, _self, current_user, get_conn
 from ..i18n import L
 from ..rollout import flags
-from . import cards, catalog, custom, favorites, goals, hevy_import, history, loads, manual, muscle_load, plan_add, plan_remove, plans, session_log
+from . import card_imports, cards, catalog, creators, custom, favorites, goals, hevy_import, history, loads, manual, muscle_load, plan_add, plan_remove, plans, session_log
 from . import params as P
 
 router = APIRouter(prefix="/v1/users/{user}/training", tags=["training"])
@@ -754,3 +754,159 @@ def add_training_card_to_plan(user: str, cid: int, body: CardToPlanIn, conn=Depe
 def remove_training_card_from_plan(user: str, cid: int, day_of_week: int | None = Query(None, ge=1, le=7), day: date | None = None,
                                    conn=Depends(get_conn), viewer=Depends(current_user)):
     return _card_call(cards.remove_from_plan, conn, _self(viewer, user), cid, day_of_week=day_of_week, day=day)
+
+
+# ---------------------------------------------------------------- followed creators and batch import (docs/training-cards.md
+# sections 9-10, rollout flags training_cards + card_import, migration 1250). Self-only; the server opens no platform.
+IMPORTS = [Depends(flags.require("training_cards")), Depends(flags.require(P.CARD_IMPORT_FLAG))]
+
+
+class CreatorIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=P.CARD_MAX_TEXT)
+    platform: str | None = None
+    profile_url: str | None = Field(default=None, max_length=P.CARD_MAX_URL)   # pasted by the user; opened by the phone only
+    remind_days: int | None = Field(default=None, ge=0, le=P.CREATOR_REMIND_MAX_DAYS)   # 0 = never; None = the default (new) / unchanged
+
+
+class CardImportIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    creator_id: int | None = None                                   # a followed creator, or
+    creator: str | None = Field(default=None, max_length=P.CARD_MAX_TEXT)   # a name typed in (may be empty)
+    platform: str | None = None
+
+
+class ImportImageIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    media_type: str = Field(max_length=40)
+    data: str = Field(max_length=7_200_000)   # base64 without the data: prefix (the same limits as a chat picture)
+
+
+class CardImportItemIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_kind: Literal["video", "image_text"]
+    label: str | None = Field(default=None, max_length=P.CARD_IMPORT_MAX_LABEL)       # shown in the queue
+    caption: str | None = Field(default=None, max_length=P.CARD_IMPORT_MAX_CAPTION)   # what the user adds in their own words
+    images: list[ImportImageIn] = Field(min_length=1, max_length=8)   # a video's frames in order, or the post's screenshots
+
+
+class CardImportConfirmIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    item_ids: list[int] | None = Field(default=None, max_length=P.CARD_IMPORT_MAX_ITEMS)   # None = every draft
+
+
+@router.get("/creators", dependencies=IMPORTS)
+def list_training_creators(user: str, conn=Depends(get_conn), viewer=Depends(current_user)):
+    """The creators the user follows along with: the ones due for a look first. Self-only."""
+    uid = _own_cards(conn, viewer, user)
+    return {"creators": creators.list_creators(conn, uid),
+            "platforms": [{"key": k, "name": L(*v)} for k, v in P.CARD_PLATFORMS.items()],
+            "remind_default_days": P.CREATOR_REMIND_DEFAULT_DAYS}
+
+
+@router.post("/creators", dependencies=IMPORTS)
+def add_training_creator(user: str, body: CreatorIn, conn=Depends(get_conn), viewer=Depends(current_user)):
+    return _card_call(creators.save, conn, _self(viewer, user), body.model_dump())
+
+
+@router.put("/creators/{cid}", dependencies=IMPORTS)
+def change_training_creator(user: str, cid: int, body: CreatorIn, conn=Depends(get_conn), viewer=Depends(current_user)):
+    return _card_call(creators.save, conn, _self(viewer, user), {**body.model_dump(), "creator_id": cid})
+
+
+@router.delete("/creators/{cid}", dependencies=IMPORTS)
+def remove_training_creator(user: str, cid: int, conn=Depends(get_conn), viewer=Depends(current_user)):
+    """Stop following a creator; the creator's training cards stay."""
+    return _card_call(creators.delete, conn, _self(viewer, user), cid)
+
+
+@router.post("/creators/{cid}/checked", dependencies=IMPORTS)
+def training_creator_checked(user: str, cid: int, conn=Depends(get_conn), viewer=Depends(current_user)):
+    """The user looked at the creator's profile (nothing new, or the new posts are saved): the reminder starts over."""
+    return _card_call(creators.mark_checked, conn, _self(viewer, user), cid)
+
+
+@router.get("/card-imports", dependencies=IMPORTS)
+def list_card_imports(user: str, conn=Depends(get_conn), viewer=Depends(current_user)):
+    """The imports still open (drafts to confirm, posts being read), newest first."""
+    return {"imports": card_imports.list_open(conn, _own_cards(conn, viewer, user)), "max_items": P.CARD_IMPORT_MAX_ITEMS}
+
+
+@router.post("/card-imports", dependencies=IMPORTS)
+def start_card_import(user: str, body: CardImportIn, conn=Depends(get_conn), viewer=Depends(current_user)):
+    """Open a batch for one creator's posts. Posts are added one at a time with POST .../items."""
+    return _card_call(card_imports.create, conn, _self(viewer, user), body.model_dump())
+
+
+@router.get("/card-imports/{iid}", dependencies=IMPORTS)
+def get_card_import(user: str, iid: int, conn=Depends(get_conn), viewer=Depends(current_user)):
+    """The batch with each post's status (reading / draft / failed / saved / discarded) and a short row per draft."""
+    return _card_call(card_imports.get, conn, _own_cards(conn, viewer, user), iid)
+
+
+@router.delete("/card-imports/{iid}", dependencies=IMPORTS)
+def discard_card_import(user: str, iid: int, conn=Depends(get_conn), viewer=Depends(current_user)):
+    """Give the batch up: its drafts are dropped; cards already saved from it stay."""
+    return _card_call(card_imports.discard, conn, _self(viewer, user), iid)
+
+
+@router.post("/card-imports/{iid}/items", dependencies=IMPORTS)
+def add_card_import_item(user: str, iid: int, body: CardImportItemIn, viewer=Depends(current_user)):
+    """One picked post: starts a chat turn of the user's own AI that reads the frames and proposes a card; answers at once
+    with the item in status `reading` (poll GET .../card-imports/{id}). The turn runs in the background like a chat message
+    (ai/runs.py): 409 `busy` while another turn of the user runs, the provider / budget errors of POST /v1/assistant/chat, and
+    409 `import_needs_own_ai` when the user's AI cannot reach the card tools (the built-in AI without ai_parity).
+    The frames are deleted with the turn's conversation when it ends."""
+    uid = _self(viewer, user)
+    from .. import api as app_api
+    from ..ai import chat, runs
+    cm = app_api.pool.connection()
+    conn = cm.__enter__()
+    try:
+        if not chat.reaches(conn, uid, chat.resolve_provider(conn, uid), card_imports.PROPOSE):
+            raise chat.ChatError("import_needs_own_ai", L("内置的 AI 还不能整理训练卡片：先在「我 → AI 设置」里接入你自己的 AI",
+                                                         "The built-in AI can't build training cards yet: set up your own AI "
+                                                         "in Me → AI settings first"), status=409)
+        batch, item = card_imports.add_item(conn, uid, iid, body.source_kind, body.label, len(body.images))
+        conv_id, events = chat.start_chat(conn, viewer, card_imports.prompt(batch, body.source_kind, body.caption),
+                                          [i.model_dump() for i in body.images], None, page=P.CARD_IMPORT_PAGE)
+        card_imports.attach(conn, uid, item["id"], conv_id)
+        runs.start(uid, conv_id, card_imports.watched(conn, uid, item["id"], conv_id, events), cm)   # owns cm from here on
+    except chat.ChatError as e:
+        cm.__exit__(type(e), e, e.__traceback__)   # rolled back: no item, no conversation
+        raise HTTPException(e.status, {"code": e.code, "message": e.message, **e.extra})
+    except LookupError as e:
+        cm.__exit__(type(e), e, e.__traceback__)
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        cm.__exit__(type(e), e, e.__traceback__)
+        raise HTTPException(422, str(e))
+    except BaseException as e:
+        cm.__exit__(type(e), e, e.__traceback__)
+        raise
+    return {"item": {"id": item["id"], "position": item["position"], "source_kind": item["source_kind"], "label": item["label"],
+                     "frames": item["frames"], "status": "reading"}, "import_id": batch["id"]}
+
+
+@router.get("/card-imports/{iid}/items/{item_id}", dependencies=IMPORTS)
+def get_card_import_item(user: str, iid: int, item_id: int, conn=Depends(get_conn), viewer=Depends(current_user)):
+    """One post's draft in full: both phases resolved against the exercise library now, with its checks."""
+    return _card_call(card_imports.get_item, conn, _own_cards(conn, viewer, user), iid, item_id)
+
+
+@router.put("/card-imports/{iid}/items/{item_id}", dependencies=IMPORTS)
+def edit_card_import_item(user: str, iid: int, item_id: int, body: CardIn, conn=Depends(get_conn), viewer=Depends(current_user)):
+    """Replace a draft with the corrected card (attribution stays the batch's creator and platform)."""
+    return _card_call(card_imports.edit_item, conn, _self(viewer, user), iid, item_id, body.model_dump())
+
+
+@router.delete("/card-imports/{iid}/items/{item_id}", dependencies=IMPORTS)
+def discard_card_import_item(user: str, iid: int, item_id: int, conn=Depends(get_conn), viewer=Depends(current_user)):
+    return _card_call(card_imports.discard_item, conn, _self(viewer, user), iid, item_id)
+
+
+@router.post("/card-imports/{iid}/confirm", dependencies=IMPORTS)
+def confirm_card_import(user: str, iid: int, body: CardImportConfirmIn, conn=Depends(get_conn), viewer=Depends(current_user)):
+    """Save the drafts as training cards (all, or `item_ids`): `saved` lists the new cards, `kept` the drafts that could not
+    be saved with the reason (for example the same name as another card)."""
+    return _card_call(card_imports.confirm, conn, _self(viewer, user), iid, body.item_ids)

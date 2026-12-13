@@ -7,9 +7,10 @@ from datetime import date
 
 from ..rollout import flags
 from ..toolspec import nullable as _n, schema as _schema
-from . import cards, params as P
+from . import cards, creators, params as P
 
 FLAG = "training_cards"
+IMPORT_FLAG = P.CARD_IMPORT_FLAG   # followed creators and the batch import (training/creators.py, card_imports.py)
 
 
 def _d(s: str | None) -> date | None:
@@ -24,6 +25,29 @@ def _guarded(fn):
         except LookupError as e:   # someone else's card or no such id: the same answer
             raise ValueError(str(e)) from None
     return handler
+
+
+def _creators_guarded(fn):
+    inner = _guarded(fn)
+
+    def handler(conn, uid, a):
+        flags.guard(conn, uid, IMPORT_FLAG)
+        return inner(conn, uid, a)
+    return handler
+
+
+def _creators(conn, uid, a):
+    rows = creators.list_creators(conn, uid)
+    return {"creators": rows, "count": len(rows), "due": [c["name"] for c in rows if c["due"]]}
+
+
+def _save_creator(conn, uid, a):
+    if a.get("checked") and a.get("creator_id") and not a.get("name"):   # only "I looked": nothing else changes
+        return creators.mark_checked(conn, uid, a["creator_id"])
+    out = creators.save(conn, uid, a)
+    if a.get("checked"):
+        out = {**out, **creators.mark_checked(conn, uid, out["creator"]["id"])}
+    return out
 
 
 CARD_EX = _schema({
@@ -111,5 +135,29 @@ TOOL_SPECS: list[dict] = [
         handler=_guarded(lambda conn, uid, a: cards.delete(conn, uid, a["card_id"])),
         group="training_cards", scope="training", writes=True,
         confirm=True, confirm_label="Delete one of your training cards",
+    ),
+    dict(
+        name="get_followed_creators",
+        description="用户跟练的博主（训练卡片的来源）：平台、用户贴的主页链接、多少天提醒一次去看有没有新计划、上次看 / 上次导入是什么时候、"
+                    "due=该去看了、已有几张卡片。服务器不会去平台抓内容：有新帖要用户自己保存下来，再在 app 里批量导入或把截帧发给你。",
+        input_schema=_schema({}),
+        handler=_creators_guarded(_creators),
+        group="training_cards", scope="training",
+    ),
+    dict(
+        name="save_followed_creator",
+        description="添加或修改一位跟练的博主（带 creator_id=修改，参数整体替换）。profile_url 只能是用户自己给的 https 主页链接，"
+                    "remind_days=多少天提醒一次（0=不提醒，null=默认 7 天）。checked=true：用户说已经去主页看过了，提醒从今天重新算"
+                    "（只给 creator_id + checked 就只记这一件事）。",
+        input_schema=_schema({
+            "creator_id": _n("integer"),
+            "name": _n("string", "博主名（新增 / 修改时必填）"),
+            "platform": _n("string", enum=[*P.CARD_PLATFORMS, None]),
+            "profile_url": _n("string"),
+            "remind_days": _n("integer"),
+            "checked": _n("boolean"),
+        }),
+        handler=_creators_guarded(_save_creator),
+        group="training_cards", scope="training", writes=True,
     ),
 ]

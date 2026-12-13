@@ -619,6 +619,34 @@ CARD_QUESTIONS = [
     "卡片叫什么、要不要现在排进周计划（每周固定某天，还是只排某一天）",
 ]
 
+# ---------- batch import of training cards and followed creators (rollout flag card_import, migration 1250) ----------
+CARD_IMPORT_FLAG = "card_import"
+CARD_IMPORT_PAGE = "record.cards"          # the chat page id of an import turn: carries the training_cards tools (ai/params.PAGE_GROUPS)
+CARD_IMPORT_MAX_ITEMS = 20                 # posts per batch
+CARD_IMPORT_MAX_OPEN = 3                   # batches a user may have open at once
+CARD_IMPORT_KINDS = ("video", "image_text")
+CARD_IMPORT_MAX_LABEL, CARD_IMPORT_MAX_CAPTION, CARD_IMPORT_MAX_ERROR = 120, 600, 400
+CARD_IMPORT_KIND_ZH = {"video": "一条视频的截帧（按时间顺序）", "image_text": "一条图文帖的截图"}
+# The message of one import turn (AI-facing, so Chinese). The model only proposes: the draft is taken from its last
+# successful propose_training_card call when the turn ends (card_imports.settle), and the user confirms in the import screen.
+CARD_IMPORT_PROMPT = (
+    "【训练卡片批量导入】下面的图片是用户从自己保存的内容里选出的{kind}，来自用户跟练的博主「{creator}」（{platform}）。{caption}"
+    "请认出这一次训练：按顺序列出动作，分清热身动作和正式训练动作，读出组数、次数或时长、休息和要点；画面和文字里都没有的数不要猜，留空。"
+    "用 search_exercises 把动作对到动作库，然后调用一次 propose_training_card 给出整张卡片（title 用「部位 + 特点」，focus 写训练部位，"
+    "warmup 放热身组合，main 放训练组合）。只出草案：不要调用 save_training_card、不要排进计划、不要向用户提问，"
+    "用户会在导入页面里统一核对和确认。看不出是一次训练（不是训练内容、画面看不清）就不要调用 propose_training_card，用一句话说明原因。"
+)
+CARD_IMPORT_NO_CREATOR_ZH, CARD_IMPORT_NO_PLATFORM_ZH = "未注明", "平台未注明"
+# Followed creators: the reminder to look at a creator's profile for new posts.
+CREATOR_MAX_PER_USER = 30
+CREATOR_REMIND_DEFAULT_DAYS = 7            # "check weekly"; 0 = never
+CREATOR_REMIND_MAX_DAYS = 90
+CREATOR_REMIND_HOUR = 19                   # local hour the reminder goes out (after quiet hours, before the evening)
+CREATOR_REMIND_CATCHUP_HOURS = 3           # the hourly job may be late by this much and still send
+CREATOR_REMIND_KIND = "training.creators"  # notify category "training" (notify/params.py)
+CREATOR_REMIND_URL = "/app/?tab=record&cards=creators"   # opens the followed-creators list (apps/ios AppLinks)
+CREATOR_REMIND_NAMES = 3                   # names a reminder lists before "and N more"
+
 
 # ---------- muscle load map (rollout flag muscle_load, training/muscle_load.py) ----------
 MUSCLE_LOAD_VERSION = "v1.3-2026-11-15"   # v1.3: 4-week range (last28) with the weekly range x 4; v1.2: every workout credits muscles, equivalent sets count for the colours; v1.1: sports layer, custom exercises (#189)

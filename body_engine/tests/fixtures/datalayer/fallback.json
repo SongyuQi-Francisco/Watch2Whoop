@@ -1201,6 +1201,20 @@
    "scope": "training",
    "writes": true,
    "strict": true
+  },
+  {
+   "name": "get_followed_creators",
+   "group": "training_cards",
+   "scope": "training",
+   "writes": false,
+   "strict": true
+  },
+  {
+   "name": "save_followed_creator",
+   "group": "training_cards",
+   "scope": "training",
+   "writes": true,
+   "strict": true
   }
  ],
  "tools_ai_parity": [
@@ -1328,7 +1342,9 @@
   "save_training_card",
   "add_card_to_plan",
   "remove_card_from_plan",
-  "delete_training_card"
+  "delete_training_card",
+  "get_followed_creators",
+  "save_followed_creator"
  ],
  "CONSENT_EXCLUDED": [
   "get_cardio",
