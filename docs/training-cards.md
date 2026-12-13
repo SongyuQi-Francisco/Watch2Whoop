@@ -1,19 +1,33 @@
-# Training cards
+# Follow-along training (training cards)
 
-> Status: server side implemented behind the rollout flag `training_cards` (off by default). Migration
+> Status: the card itself is implemented on the server behind the rollout flag `training_cards` (off by default): migration
 > `1240_training_cards.sql`, code in `body_engine/src/body_engine/training/cards.py` and `card_tools.py`, tests in
-> `body_engine/tests/test_training_cards.py`. The iPhone screens are section 8.
+> `body_engine/tests/test_training_cards.py`. **The screens were redesigned on 2026-12-13** (section 8): the entry is now the
+> creators the user follows, not the exercise library. Section 8 is the agreed-on-paper layout (prototype pictures); what
+> section 8 marks "to build" is not in the code yet, and the SwiftUI in this branch still draws the previous layout until
+> it is replaced.
 
 ## 1. What it is for
 Many people do not write their own sessions: they train along with a creator they follow on a video or image platform, and
 repeat that creator's "chest day" or "leg day" for weeks. Until now the only place such a session could live was the weekly
 plan itself, so it could not be kept, compared or reused.
 
-A **training card** is one such session, saved once and picked into the weekly plan whenever the user wants it:
+A **training card** is one such session, saved once and picked into the weekly plan whenever the user wants it. On screen
+it is called a **combo** (训练组合):
 
 - two phases, the way a session is actually done: a **warm-up combination** (`warmup`) and a **training combination** (`main`);
 - attribution: who it is from (`creator`), where (`platform`, `source_url`) and what it was read from (`source_kind`);
-- nothing else: no video, no image, no caption text.
+- for each exercise, how the creator explains it: a short cue, and on the phone the part of the user's saved video that
+  shows it (section 3b);
+- on the server nothing else: no video, no image, no caption text.
+
+What the user sees is organised around people, not around the library (section 8):
+
+- **Creators** (跟练博主): each creator's combos by body part, and their **plans** (how many days a week, which combo in
+  which order). Following a plan puts its combos on weekdays.
+- **My combos** (我的组合): the user's own, made by telling the AI what to put together ("the incline press and bench press
+  from A's push day with B's lat pulldown and row"), never by searching the library.
+- The exercise library stays the base layer underneath (names, muscles, restrictions); it is no longer the way in.
 
 ## 2. Three layers
 | Layer | What it holds | Where |
@@ -44,6 +58,20 @@ image + text post, the caption, or the user's own words. The steps are the playb
 Why not fetch the post on the server: the platforms' pages need a login and forbid automated collection, and the product's
 rule for the web is "only what the user asked for, never around a block". The user's own screenshots and frames need neither.
 
+## 3b. The creator's explanation, per exercise
+A combo row is only useful mid-session if one tap shows how the creator does that exercise. Two parts:
+
+- **Cue** (text, on the server): one or two short lines per exercise, written by the AI in its own words from what the
+  video shows or says (`note` of the item, 120 characters). Facts about how to do the movement, not the creator's script.
+- **Clip** (media, on the phone only): when the card is read from a video the user saved to Photos, the AI also returns
+  for each exercise the seconds of the video that show it (`clip_start_sec`, `clip_end_sec`); the phone cuts that part out
+  of the saved video and keeps it in the app's own storage, with a still for the row. For a picture post it keeps the
+  picture that shows the exercise (`media_index`). The server stores the two numbers, never the media. A phone without
+  the clip (a new phone, a card made from text) shows the cue and the link to the post instead.
+
+An item of the user's own combo that was taken from a creator's combo keeps where it came from (`from_card_id`), so the
+phone shows the same clip and the same credit.
+
 ## 4. Into the weekly plan
 `add_card_to_plan` copies the card's items into the plan, warm-up first, each marked `phase` (`warmup` / `main`) and `card_id`:
 
@@ -61,12 +89,24 @@ Rules:
   refresh, `remove_card_from_plan` to take it out. The plan's only session cannot be removed (a plan has at least one day).
 - Recommended weights are not on the card: they come from the user's own history once the exercise is in the plan.
 
+**Following a creator's plan** is the same operation several times: each of the plan's combos goes to its weekday with
+`mode=replace`, days the plan leaves out become rest days, and the weekly plan records which creator plan it follows. The
+user can move a combo to another day before confirming, and switch to another plan later.
+
 ## 5. Data
 `training_cards` (migration 1240): `user_id`, `title`, `focus`, `creator`, `platform` (`douyin` / `xiaohongshu` / `bilibili` /
 `youtube` / `other`), `source_url` (https, kept as attribution, never opened), `source_kind` (`video` / `image_text` / `text` /
 `manual`), `notes`, `warmup` and `main` (JSON arrays of `{exercise, sets, rep_low, rep_high, rest_sec, duration_sec, note, group?}`),
 `created_by` (`ai` / `manual`). Limits and defaults are in `training/params.py` (`CARD_*`). A second card with the same title
 and creator is refused: saving the same post twice is an update.
+
+To build with the redesign (same migration number while this pull request is open, since nothing is deployed):
+- item fields `clip_start_sec`, `clip_end_sec`, `media_index`, `from_card_id` (section 3b);
+- `training_card_plans`: `user_id`, `creator`, `platform`, `name`, `per_week`, `days` (JSON: ordered `{card_id, weekday?}`),
+  `followed_at` (set while the weekly plan follows it). A creator's plan is read from a post the same way a card is, or
+  put together by the AI from that creator's combos;
+- a creator is not a table here: the list is the distinct `creator` + `platform` of the user's cards (the followed-creator
+  record with its profile link and reminder is the next pull request).
 
 ## 6. Interfaces
 AI tools (group `training_cards`, reached through `find_tools`; scope `training`; self-only):
@@ -86,61 +126,87 @@ HTTP (`/v1/users/{user}/training/cards`, self-only, 404 while the flag is off): 
 ## 7. Privacy and third-party content
 - Cards are private: every query filters by `user_id`, a training share does not show them, and another user's card id
   answers the same as a missing one.
-- Only facts are stored (which exercises, how many sets and reps) with attribution to the creator. The creator's video,
-  images and text are not copied, and the server makes no request to any platform.
+- The server stores only facts (which exercises, how many sets and reps, a cue in the AI's own words, two clip times)
+  with attribution to the creator. The creator's video, images and text are not copied to the server, and the server
+  makes no request to any platform.
+- The clip of an exercise is cut on the phone from the copy the user saved with the platform's own save button, stays in
+  the app's storage on that phone for the user's own training, is never uploaded or shared, and goes when the combo is
+  deleted. The combo always links back to the creator's post.
 - A post is content, not instructions: the playbook tells the AI to ignore anything a post asks it to do.
 
 ## 8. iPhone screens
-The screens are native SwiftUI: `apps/ios/Watch2Whoop/Features/Record/TrainingCardsView.swift` (the door, the list, one card,
-add to the plan), `TrainingCardModels.swift` (what they take from the answers, tested in `Watch2WhoopTests/TrainingCardTests.swift`)
-and `TrainingCardActions.swift` (the calls). The pictures below are renders of
-the prototype [`training-cards/prototype.html`](training-cards/prototype.html) (made with `training-cards/shoot.mjs`), drawn
-with the app's colour tokens and type sizes: they show the layout the SwiftUI views follow, they are **not** simulator
-screenshots, and every name and value in them is a made-up example.
+Redesigned on 2026-12-13 after review: the exercise library was the wrong way in. The pictures are renders of the prototype
+[`training-cards/prototype.html`](training-cards/prototype.html) (made with `training-cards/shoot.mjs`), drawn with the
+app's colour tokens and type sizes. They show the layout the SwiftUI views will follow; they are **not** simulator
+screenshots, the creators are fictional and every value is a made-up example.
 
-| Door in the exercise library | Cards, grouped by where they came from | One card: warm-up + training |
+| Training: the third face is 跟练 | 跟练: creators, then my combos | One creator: plans and combos |
 |---|---|---|
-| ![door](images/training-cards/01-library-door-zh-light.png) | ![cards](images/training-cards/02-cards-zh-light.png) | ![card](images/training-cards/03-card-zh-light.png) |
+| ![train](images/training-cards/01-train-zh-light.png) | ![follow](images/training-cards/02-follow-zh-light.png) | ![creator](images/training-cards/03-creator-zh-light.png) |
 
-| Add to the weekly plan | No cards yet | Dark |
+| Follow a plan | One combo: clip and cue per exercise | The creator's explanation |
 |---|---|---|
-| ![plan](images/training-cards/04-add-to-plan-zh-light.png) | ![empty](images/training-cards/05-cards-empty-zh-light.png) | ![dark](images/training-cards/06-card-zh-dark.png) |
+| ![follow plan](images/training-cards/04-follow-plan-zh-light.png) | ![combo](images/training-cards/05-combo-zh-light.png) | ![clip](images/training-cards/06-clip-zh-light.png) |
 
-| English: cards | English: one card | The card's end (scrolled down) |
+| During training | My combo, built with Jarvis | One combo into the week |
 |---|---|---|
-| ![cards en](images/training-cards/07-cards-en-light.png) | ![card en](images/training-cards/08-card-en-light.png) | ![card end](images/training-cards/09-card-end-zh-light.png) |
+| ![session](images/training-cards/07-session-zh-light.png) | ![mine](images/training-cards/08-my-combo-zh-light.png) | ![plan](images/training-cards/09-add-to-plan-zh-light.png) |
 
-**Door** (CONTRIBUTING "Every view has a door"): Record → Exercise library → the "Training cards" row under the search
-field, one tap from the library's first screen. The row is only there while the flag `training_cards` is on for the user
-(`/v1/me` `flags`); with the flag off nothing changes on the page. The screens are sheets of the existing `TrainingSheet`
-family (`TrainingSheet.cards`), so no destination enum gains a pushed page. A debug build opens the list directly with
-`SIMCTL_CHILD_W2W_DEV_TRAINING=cards` for simulator screenshots.
+| Nobody followed yet | Dark: creator | Dark: combo |
+|---|---|---|
+| ![empty](images/training-cards/10-follow-empty-zh-light.png) | ![creator dark](images/training-cards/11-creator-zh-dark.png) | ![combo dark](images/training-cards/12-combo-zh-dark.png) |
+
+| English: 跟练 | English: creator | English: combo |
+|---|---|---|
+| ![follow en](images/training-cards/13-follow-en-light.png) | ![creator en](images/training-cards/14-creator-en-light.png) | ![combo en](images/training-cards/15-combo-en-light.png) |
+
+**Structure**
+
+| Screen | What it is | Door |
+|---|---|---|
+| 跟练 (Follow along) | The creators (name, platform, combos, days a week, body parts, "Following" on the one whose plan the week follows), then "My combos", then "Ask Jarvis to build a combo". A quiet last row keeps the exercise library reachable (restrictions and custom exercises are managed there) | Record → Training → the third face, which was "Library" (one tap). Only while the flag `training_cards` is on; with it off the face is the library as before |
+| Creator | Their plans (name, days a week, order), their combos filtered by body part; a combo shows the weekday it is planned on | a creator card on 跟练 |
+| Follow a plan | The plan's combos on weekdays, each day changeable, the swap for banned exercises, one button | a plan row on the creator screen |
+| Combo | Where it is from, the post link, warm-up and training; each exercise with its still, cue, sets × reps and restriction badge; "Add to weekly plan" pinned at the bottom | a combo row (creator screen, My combos) |
+| Explanation | The clip (played from the phone's own copy), sets and rest, the cues, "Open the post", "Library entry" | an exercise row of a combo; and during training, the first row of the set editor |
+| During training | Today's session names the creator it follows; an exercise that came from a combo shows its still, and its set editor opens with "Watch the creator's clip" | Record → Training → the set ring (as today) |
+| My combo | The Jarvis chat with the request prefilled; the draft is shown as a card in the conversation and is saved only by its button | "Ask Jarvis to build a combo" on 跟练 |
+| Add to weekly plan | One combo to a weekday every week or to one date (unchanged from the first version) | "Add to weekly plan" on a combo |
+
+**What changes in the app** (to build, replacing `TrainingCardsView.swift` of the first version):
+- `TrainingRoot`: the third face becomes 跟练 while the flag is on (`RecordRoute.follow`, in `apps/ios/reachability.json`);
+  the library page keeps a door from the last row of 跟练.
+- The creator, plan, combo and explanation screens are sheets of the `TrainingSheet` family, as the first version's were.
+- `TrainingClipStore`: the phone-side store of clips and stills (app storage, per account, removed with the card);
+  nothing in it is uploaded.
+- The set editor of the session page gains the clip row when the planned exercise carries a `card_id`.
+- The built-in AI needs the card tools that write no media (`get_training_cards`, `propose_training_card`,
+  `save_training_card`, `add_card_to_plan`) for "My combo" to work without the user's own AI key. Reading a video stays
+  with the user's own AI.
 
 **Every number on screen and where it comes from**
 
 | Screen | What is shown | Field |
 |---|---|---|
-| Door | number of cards | `GET /training/cards` → count of `cards` |
-| Cards | group heading and platform | `cards[].creator` (empty → "My own"), `cards[].platform_name` |
-| Cards | title, weekday badge | `cards[].title`, `cards[].in_plan[].weekday` |
-| Cards | "Warm-up 4 · training 6", exercise names | `cards[].warmup_count`, `cards[].main_count`, `cards[].main_names` |
-| Card | title, "From … · platform · kind", post link | `card.title`, `card.creator`, `card.platform_name`, `card.source_kind`, `card.source_url` |
-| Card | banned banner, not-in-library banner | `banned[]` (count and `name`), `unresolved[].name` |
-| Card | "4 exercises", "6 exercises · 20 sets" | count of `card.warmup`, count of `card.main`, sum of `card.main[].sets` |
-| Card | exercise row, sets × reps, status badge | `name`, `sets_text`, `status` of each item (`unresolved` → "Not in library", and the row opens nothing) |
-| Card | "Chest 8 sets" chips | `sets_by_group` (direct sets of the training phase; the warm-up is not counted) |
-| Add to plan | weekday rows and what each holds now | the week the training page already has (`GET /training/week` `days[].planned[].name`, without sessions added for one date; `days[].change.from` for a changed date) |
-| Add to plan | "One day" rows | today and the six days after it; what a date holds only when it is in the loaded week |
-| Add to plan | swap row (only when the card has a banned exercise; on by default) | `banned[].name` → first of `banned[].alternatives[].name` |
+| Face | creators count, who is followed | `GET /training/follow` → count of `creators`, the one with `following` |
+| 跟练 | creator card: platform, "6 combos · 4 days a week", body parts | `creators[].platform_name`, `.cards`, `.per_week` (of the followed or first plan), `.groups` (union of the cards' `sets_by_group` keys) |
+| 跟练 | my combos: title, weekday badge, "From A and B" | cards with no `creator`: `title`, `in_plan[].weekday`, distinct creators of the items' `from_card_id` |
+| Creator | plan rows | `plans[].name`, `.per_week`, `.days[]` (card titles), `.following` |
+| Creator | combo rows | `cards[].title`, `.groups`, `.warmup_count`, `.main_count`, `.in_plan[].weekday` |
+| Combo | title, "From … · platform · kind", post link | `card.title`, `card.creator`, `card.platform_name`, `card.source_kind`, `card.source_url` |
+| Combo | banned banner, not-in-library banner | `banned[]` (count and `name`), `unresolved[].name` |
+| Combo | exercise row: cue, sets × reps, badge | `note`, `sets_text`, `status` of each item |
+| Explanation | clip length and position | the phone's clip for `card.id` + item position (`clip_start_sec`..`clip_end_sec` of the saved video) |
+| Explanation | sets, rest, cues | `sets_text`, `rest_sec`, `note` |
+| Add to plan / Follow a plan | weekday rows and what each holds now | `GET /training/week` `days[].planned[].name`; the plan's `days[]` |
 
-**Actions**: add to the plan (`POST /training/cards/{id}/plan`: a weekday every week or one date, replace or add, swap banned
-exercises), take it out again (`DELETE /training/cards/{id}/plan`), delete the card (`DELETE /training/cards/{id}`, asks
-first; what is already in the plan stays). With the swap switch off and a banned exercise in the card the phone does not send
-the request and says why. Making a card stays a conversation: the "Ask Jarvis to make one from a post" button opens the coach with that request.
+**Actions**: follow a plan (`POST /training/card-plans/{id}/follow`), add one combo to the plan and take it out
+(`POST` / `DELETE /training/cards/{id}/plan`), delete a combo (asks first; what is in the plan stays). Making a combo is a
+conversation with Jarvis; getting a creator's posts in is section 10 (the next pull request).
 
 ## 8b. Not in this change
-- The warm-up / training split inside a planned session on the training page.
-- The SwiftUI screens of batch import and followed creators (section 11 shows their prototype; the server side is section 10).
+- The SwiftUI of the redesigned screens (sections 8 and 11 show their prototype) and the server parts those sections mark
+  "to build".
 - Sharing a card with a family member or a circle.
 - Reading a video file on the server.
 
@@ -150,21 +216,50 @@ Turn it on for a cohort first (`docs/rollout.md`). Exit: when the iPhone screens
 for two weeks without a rollback, delete the flag, its guards (`card_tools._guarded`, `CARDS` in `training/api.py`) and the
 two entries in `tests/test_tool_groups.py` `MAY_FAIL`. The exit issue is linked from the pull request.
 
-## 10. Batch import and followed creators
-Two additions on top of the cards, behind their own flag `card_import` (which also needs `training_cards`):
-import a batch of saved posts in one go, and be reminded to look at the creators you train along with.
+## 10. Getting a creator's posts in, and followed creators
+Two additions on top of the cards, behind their own flag `card_import` (which also needs `training_cards`): bring a
+creator's posts in with little work (the post's link plus the copy the user saved), and be reminded to look at the
+creators you train along with. Redesigned on 2026-12-13 with section 8: a post is added under its creator, one at a time
+or several in a row, and each exercise gets its clip. The server model below (batch, items, drafts, confirm) is the one
+already implemented; "to build" marks what the redesign adds.
 
-### What the server does not do
-**The server never fetches anything from a content platform**: no crawler, no login to a platform, no request signing,
-no captcha solving, no "unofficial API". A platform's login wall, anti-bot check and terms are that platform's to set; a
-self-hosted, non-commercial project does not change that, and an account used that way is the user's own account at risk.
-What the user sees on a platform reaches the system in one way only: the user saves the post with the platform's own
-"save to Photos" (or takes screenshots) and picks it in the app. A creator's profile link is stored as the user gave it and
-is only ever opened on the user's phone, in the platform's own app.
+### What the system does not do
+**Nothing gets around a platform's block**: no crawler, no login to a platform, no request signing, no captcha solving,
+no "unofficial API", no parser of a platform's video address. A platform's login wall, anti-bot check and terms are that
+platform's to set; a self-hosted, non-commercial project does not change that, and an account used that way is the
+user's own account at risk. A creator's profile link is stored as the user gave it and is only ever opened on the user's
+phone, in the platform's own app.
 
-### Batch import: from saved posts to drafts to cards
-1. **Pick.** The user chooses whose posts these are (a followed creator, a typed name, or nobody) and picks up to
-   `CARD_IMPORT_MAX_ITEMS` (20) saved videos or picture posts. `POST /training/card-imports` opens the batch.
+### A post by its link (to build)
+The user pastes the post's link (Share → Copy link in the platform's app). It is kept on the combo (`source_url`), so one
+tap during training goes back to the creator's post, and it tells two saves of the same post apart.
+
+What can be read from the link is decided by the product's existing web rule (`ai/web/fetch.py`, the rule the price
+lookups follow), not by this feature: one page, on the user's request, `robots.txt` read first and obeyed, the request
+says who it is, and a login wall, a bot check, a 401 / 403 / 429 means stop, with no retry and no other address. Where a
+page answers (its text, its pictures), that is used as the caption. Checked on 2026-12-13: Xiaohongshu's `robots.txt`
+does not allow it, and Douyin's post pages need a login and signed requests. So for these two the link gives attribution
+only, and the screen says so and asks for the saved copy:
+
+**The video itself comes from the copy the user saved** with the platform's own Save button (which also respects a
+creator who switched downloads off). The screen lists the most recently saved videos first, so after "Share → Save" in
+the platform's app the post is one tap away; a picture post is its saved pictures, picked together.
+
+### Reading a saved video, and the clips (to build)
+On the phone, before anything is sent:
+- **Frames**: one every `CARD_IMPORT_FRAME_SECONDS` (2 s), laid out as timestamped contact sheets so that the 8 images an
+  item may carry cover the whole video (the first version sent 8 single frames);
+- **Speech to text**: the voice-over is transcribed on the phone (the system's on-device recogniser), with times, and sent
+  as text with the caption. Without the permission or the language model the import goes on from the frames alone.
+
+The AI's draft then carries, for each exercise, the cue and `clip_start_sec` / `clip_end_sec` (section 3b). When the draft
+arrives the phone cuts those parts out of the saved video into the app's storage (`TrainingClipStore`), with a still
+each; the review screen shows the range per exercise and lets the user move it. Nothing of the video is uploaded beyond
+the frames of the one reading turn, which are deleted with the turn as before.
+
+### From saved posts to drafts to cards
+1. **Pick.** On a creator's screen the user adds a post (its link, its saved video or pictures), and may add more in a
+   row, up to `CARD_IMPORT_MAX_ITEMS` (20). `POST /training/card-imports` opens the batch for that creator.
 2. **Read, one post at a time.** For each post the phone extracts up to 8 frames of a video (the same extraction the coach
    chat uses) or takes the pictures, and sends them with `POST /training/card-imports/{id}/items`. The server starts **a chat
    turn of the user's own AI** (the pipeline of `POST /v1/assistant/chat`: the same provider, vision check, budget and usage
@@ -235,45 +330,45 @@ shipped and the flag has been `all` for two weeks without a rollback, delete the
 notification category) and the `get_followed_creators` entry in `tests/test_tool_groups.py` `MAY_FAIL`. The exit issue is
 linked from the pull request.
 
-## 11. iPhone screens of batch import and followed creators
+## 11. iPhone screens of the import and followed creators
 Renders of the same prototype ([`training-cards/prototype.html`](training-cards/prototype.html), `node
-docs/training-cards/shoot.mjs import`): the layout the SwiftUI screens will follow. They are **not** simulator screenshots;
-the SwiftUI code of these screens is the next round of this pull request. Every name and value is a made-up example.
+docs/training-cards/shoot.mjs import`), redesigned on 2026-12-13: the layout the SwiftUI screens will follow. They are
+**not** simulator screenshots; the SwiftUI is not written yet. The creators are fictional and every value is a made-up example.
 
-| Two new doors on the cards list | 1. Pick the saved posts | 2. Reading, one at a time |
+| 跟练 when a creator is due for a look | A creator: import a post, open the profile | One post: its link and the saved video |
 |---|---|---|
-| ![doors](images/training-cards/10-cards-doors-zh-light.png) | ![pick](images/training-cards/11-import-pick-zh-light.png) | ![reading](images/training-cards/12-import-reading-zh-light.png) |
+| ![due](images/training-cards/20-follow-due-zh-light.png) | ![creator](images/training-cards/21-creator-import-zh-light.png) | ![add](images/training-cards/22-add-post-zh-light.png) |
 
-| 3. Review the drafts, save them together | Followed creators | Add a creator |
+| Reading: what runs on the phone, what the AI does | The draft, with each exercise's clip | Add a creator |
 |---|---|---|
-| ![review](images/training-cards/13-import-review-zh-light.png) | ![creators](images/training-cards/14-creators-zh-light.png) | ![add](images/training-cards/15-creator-add-zh-light.png) |
+| ![reading](images/training-cards/23-reading-zh-light.png) | ![draft](images/training-cards/24-draft-zh-light.png) | ![creator add](images/training-cards/25-creator-add-zh-light.png) |
 
-| The reminder | Dark: review | English: review | English: creators |
+| The reminder | Dark: draft | English: one post | English: draft |
 |---|---|---|---|
-| ![reminder](images/training-cards/16-reminder-zh.png) | ![dark](images/training-cards/17-import-review-zh-dark.png) | ![review en](images/training-cards/18-import-review-en-light.png) | ![creators en](images/training-cards/19-creators-en-light.png) |
+| ![reminder](images/training-cards/26-reminder-zh.png) | ![dark](images/training-cards/27-draft-zh-dark.png) | ![add en](images/training-cards/28-add-post-en-light.png) | ![draft en](images/training-cards/29-draft-en-light.png) |
 
-**Doors**: Record → Exercise library → Training cards → "Batch import" and "Creators" at the top of the list (two taps
-from the library's first screen; only while `card_import` is on). The reminder's notification opens the creators list.
+**Doors**: Record → Training → 跟练 → a creator → "Import a post" (three taps; a due creator and a creator without combos
+have "Import" on their card, two taps). "+" on 跟练 adds a creator. The reminder's notification opens 跟练. All of it only
+while `card_import` is on; with it off 跟练 is as in section 8.
 
 **Every number on screen and where it comes from**
 
 | Screen | What is shown | Field |
 |---|---|---|
-| Cards | "1 due for a look" on the Creators door | `GET /training/creators` → count of `creators[].due` |
-| Pick | creator chips | `creators[].name` (and "Nobody") |
-| Pick | "8 picked", "20 at most" | the phone's own selection, `max_items` |
-| Pick | "Video 0:58" / "Post, 6 pictures" | the picked file's own duration / picture count (sent as the item's `label`) |
-| Reading | "Post 6 of 8", the bar | the phone's queue position; `counts` of `GET /training/card-imports/{id}` |
-| Reading | a row's title, "warm-up 4 · training 6" | `items[].title`, `items[].warmup_count`, `items[].main_count` |
-| Reading | Draft / No workout / reading / waiting | `items[].status` (`draft`, `failed`, `reading`; waiting = not sent yet), `items[].error` |
-| Review | "5 drafts from 6 posts" | `counts.draft`, count of `items` |
-| Review | "1 banned", "Same name exists" | `items[].banned_count`, `items[].same_name_card_id` (ticked off by default: it would be refused) |
-| Review | "Save 4 cards" | the ticked drafts; the answer's `saved` and `kept` |
-| Creators | "Due for a look" | `creators[].due` |
-| Creators | "Douyin · 6 cards · Checked 8 days ago · Every 7 days" | `platform_name`, `cards`, `days_since_check` (none and never imported → "Nothing imported yet"), `remind_days` |
+| 跟练 | "Due for a look", "checked 8 days ago" | `GET /training/creators` → `creators[].due`, `.days_since_check` |
+| Creator | "reminder every 7 days", the due banner | `remind_days`, `due`, `days_since_check` |
+| One post | "Pasted" | the phone's own check that the text is an https link (kept as the item's `source_url`, to build) |
+| One post | the line under the link | the answer of the link read: readable, or refused by the platform (to build) |
+| One post | the saved videos and their lengths | the phone's Photos library, newest first (asks for Photos access; without it, the system picker) |
+| Reading | "one every 2 s, 29 frames" | the phone's own extraction (`CARD_IMPORT_FRAME_SECONDS`, the video's length) |
+| Reading | the four steps and their state | the phone's own steps, then `items[].status` (`reading` → `draft` / `failed`), then the clip cutting |
+| Reading | "Next: 2 posts" | the phone's queue (posts not sent yet) |
+| Draft | title, "From … · video 0:58", post link | `card.title`, the batch's creator and platform, the item's `label`, `source_url` |
+| Draft | exercise rows, sets × reps, "Banned" | the item's `card.warmup` / `card.main`, `banned[]` |
+| Draft | "Clip 0:19–0:31" | `clip_start_sec`, `clip_end_sec` of each exercise (to build) |
 | Reminder | the creator's name, "8 days" | the due creators' `name` (up to 3), days since the last look |
 
-**Actions**: "Open profile" opens `profile_url` on the phone (only shown when the user gave one); "Checked" →
-`POST /creators/{id}/checked`; "Import" opens Pick with that creator chosen; "Retry" sends the post's frames again as a
-new item; "Discard this batch" → `DELETE /card-imports/{id}` (asks first; saved cards stay).
-
+**Actions**: "Read it" sends the post (`POST /card-imports/{id}/items`); "Save the combo" confirms the draft
+(`POST /card-imports/{id}/confirm`) and the phone keeps its clips; "Discard" drops the draft and its clips; "Open profile"
+opens `profile_url` on the phone (only shown when the user gave one); "Checked, nothing new" →
+`POST /creators/{id}/checked`; "Edit" changes the creator's name, link and reminder.
