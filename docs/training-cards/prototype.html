@@ -1,19 +1,19 @@
 <!doctype html>
 <!--
-  Prototype of the training-card screens of the iPhone app (docs/training-cards.md, section "iPhone screens").
+  Prototype of the follow-along screens of the iPhone app (docs/training-cards.md, section "iPhone screens").
   One file, no dependencies. It draws with the app's colour tokens (apps/ios/Watch2Whoop/DesignSystem/Palette.swift) and
   type sizes, so the pictures under docs/images/training-cards/ show the layout the SwiftUI views follow. It is a drawing,
-  not the app: every value below is a made-up example.
+  not the app: every value below is a made-up example, and the creators are fictional.
 
   Open it with ?s=<screen>&theme=light|dark&lang=zh|en
-  Screens: library, cards, empty, card, plan            (training cards)
+  Screens: train, follow, empty, creator, followplan, combo, clip, session, mine, plan
   Pictures: node docs/training-cards/shoot.mjs
 -->
 <html lang="zh">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Training cards prototype</title>
+<title>Follow-along prototype</title>
 <style>
   :root {
     --bg: #FFFFFF; --surface: #F4F4F6; --surface2: #E9E9ED; --text: #111113; --text2: #6C6C73; --text3: #A3A3AA;
@@ -44,7 +44,6 @@
   .head h1 { font-size: 22px; font-weight: 600; flex: 1; }
   .round { width: 44px; height: 44px; border-radius: 50%; background: var(--surface2); display: grid; place-items: center; color: var(--text2); }
   svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-  .search { margin-top: 16px; height: 56px; border-radius: 18px; background: var(--surface); display: flex; align-items: center; gap: 10px; padding: 0 16px; color: var(--text2); font-size: 17px; }
   .door { margin-top: 12px; border-radius: 18px; background: var(--surface); display: flex; align-items: center; gap: 14px; padding: 14px 16px; }
   .door .ic { width: 44px; height: 44px; border-radius: 12px; background: var(--surface2); display: grid; place-items: center; color: var(--text); }
   .door .t { font-size: 18px; font-weight: 500; }
@@ -55,10 +54,6 @@
   .chip.on { background: var(--accent); color: var(--onAccent); }
   .chip.s { height: 34px; padding: 0 12px; font-size: 14px; color: var(--text2); }
   .chip.s.on { color: var(--onAccent); }
-  .exrow { display: flex; align-items: center; gap: 14px; padding: 12px 0; border-top: 1px solid var(--hair); }
-  .thumb { width: 52px; height: 52px; border-radius: 12px; background: var(--surface); flex: none; }
-  .exrow .n { font-size: 18px; font-weight: 500; }
-  .exrow .s { font-size: 15px; color: var(--text2); margin-top: 3px; }
   .chev { color: var(--text3); margin-left: auto; flex: none; }
   .chev svg { width: 14px; height: 14px; }
   .tabbar { position: absolute; left: 20px; right: 20px; bottom: 22px; height: 64px; border-radius: 32px; background: var(--chrome); box-shadow: 0 8px 30px rgba(0,0,0,.12);
@@ -102,13 +97,62 @@
   .toggle { width: 51px; height: 31px; border-radius: 16px; background: var(--good); position: relative; margin-left: auto; flex: none; }
   .toggle::after { content: ""; position: absolute; right: 2px; top: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff; }
   .groups { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  /* ---- follow-along: creators, combos, clips ---- */
+  .ring { width: 200px; height: 200px; border-radius: 50%; border: 14px solid var(--surface); border-top-color: var(--train); border-right-color: var(--train); margin: 14px auto 0; display: grid; place-items: center; text-align: center; }
+  .ring b { font-size: 40px; font-weight: 300; display: block; } .ring span { font-size: 14px; color: var(--text2); }
+  .faces { display: flex; gap: 8px; margin-top: 22px; }
+  .face { flex: 1; height: 118px; border-radius: 18px; background: var(--surface); padding: 12px; position: relative; }
+  .face .l { font-size: 13px; color: var(--text2); display: flex; align-items: center; gap: 6px; } .face .l .i { width: 15px; height: 15px; }
+  .face .num { font-size: 30px; font-weight: 300; margin-top: 10px; font-variant-numeric: tabular-nums; } .face .num small { font-size: 14px; color: var(--text2); font-weight: 400; }
+  .face .sub { font-size: 12px; color: var(--text2); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .face.new { outline: 2px solid var(--train); outline-offset: -2px; }
+  .ccard { margin-top: 10px; border-radius: 18px; background: var(--surface); padding: 14px 16px; }
+  .sheet .ccard { background: var(--inSheet); }
+  .ccard .top { display: flex; align-items: center; gap: 8px; }
+  .ccard .nm { font-size: 18px; font-weight: 600; }
+  .ccard .meta { font-size: 14px; color: var(--text2); margin-top: 4px; }
+  .ccard .parts { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+  .avatar { width: 40px; height: 40px; border-radius: 50%; background: var(--surface2); display: grid; place-items: center; font-weight: 600; color: var(--text2); flex: none; }
+  .vthumb { width: 48px; height: 48px; border-radius: 10px; flex: none; display: grid; place-items: center; color: #fff; background: linear-gradient(150deg, #5E7480, #2C3A44); }
+  .vthumb.b { background: linear-gradient(150deg, #8A7566, #473A31); } .vthumb.c { background: linear-gradient(150deg, #6B7F6A, #2F3D30); }
+  .vthumb .i { width: 15px; height: 15px; fill: currentColor; stroke: none; }
+  .vthumb.pic .i { fill: none; stroke: currentColor; }
+  .row .cue { font-size: 13px; color: var(--text2); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 205px; }
+  .video { margin-top: 10px; height: 250px; border-radius: 18px; background: linear-gradient(160deg, #5E7480, #1E2930); position: relative; color: #fff; overflow: hidden; }
+  .video .big { position: absolute; left: 50%; top: 50%; width: 60px; height: 60px; margin: -30px 0 0 -30px; border-radius: 50%; background: rgba(255,255,255,.22); display: grid; place-items: center; }
+  .video .big .i { width: 24px; height: 24px; fill: currentColor; stroke: none; }
+  .video .cap { position: absolute; left: 14px; bottom: 30px; font-size: 13px; font-weight: 500; }
+  .video .scrub { position: absolute; left: 14px; right: 14px; bottom: 14px; height: 4px; border-radius: 2px; background: rgba(255,255,255,.3); }
+  .video .scrub div { width: 35%; height: 100%; border-radius: 2px; background: #fff; }
+  .video .tag { position: absolute; right: 12px; top: 12px; font-size: 12px; padding: 4px 8px; border-radius: 10px; background: rgba(0,0,0,.35); }
+  .cues { margin-top: 10px; border-radius: 18px; background: var(--inSheet); padding: 12px 14px; font-size: 14px; line-height: 1.5; }
+  .cues div { display: flex; gap: 8px; } .cues div::before { content: "·"; color: var(--text3); font-weight: 700; }
+  .setrow { display: flex; align-items: center; gap: 10px; padding: 9px 0; font-size: 15px; font-variant-numeric: tabular-nums; }
+  .setrow + .setrow { border-top: 1px solid var(--hair); }
+  .setrow .k { width: 22px; color: var(--text2); } .setrow .box { flex: 1; height: 36px; border-radius: 10px; background: var(--sheet); display: grid; place-items: center; }
+  .setrow .ok { width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--text3); flex: none; }
+  .setrow .ok.on { border-color: var(--train); background: var(--train); }
+  .half { top: 318px; }
+  .dots { display: flex; gap: 4px; margin-top: 6px; } .dots i { width: 8px; height: 8px; border-radius: 50%; background: var(--surface2); } .dots i.on { background: var(--train); }
+  .bub { max-width: 300px; border-radius: 18px; padding: 10px 14px; font-size: 15px; line-height: 1.45; margin-top: 10px; }
+  .bub.me { background: var(--accent); color: var(--onAccent); margin-left: auto; border-bottom-right-radius: 6px; }
+  .bub.ai { background: var(--inSheet); border-bottom-left-radius: 6px; }
+  .draft { margin-top: 10px; border-radius: 18px; border: 1px solid var(--hair); padding: 12px 14px; }
+  .draft .dt { font-size: 16px; font-weight: 600; } .draft .ds { font-size: 12px; color: var(--text2); margin: 2px 0 8px; }
+  .draft .li { display: flex; align-items: baseline; gap: 8px; font-size: 14px; padding: 6px 0; border-top: 1px solid var(--hair); }
+  .draft .li span { color: var(--text2); font-size: 12px; white-space: nowrap; } .draft .li em { font-style: normal; margin-left: auto; color: var(--text2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .compose { position: absolute; left: 20px; right: 20px; bottom: 28px; height: 48px; border-radius: 24px; background: var(--inSheet); display: flex; align-items: center; padding: 0 16px; color: var(--text3); font-size: 15px; }
+  .btns { display: flex; gap: 8px; } .btns .btn { flex: 1; }
+  .help { font-size: 13px; color: var(--text2); margin-top: 12px; line-height: 1.45; }
+  .pin { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 20px 28px; background: linear-gradient(to top, var(--sheet) 70%, transparent); }
+  .pin .btn { margin-top: 0; }
 </style>
 </head>
 <body>
 <div id="phone"></div>
 <script>
 const q = new URLSearchParams(location.search);
-const screen = q.get("s") || "cards", lang = q.get("lang") || "zh";
+const screen = q.get("s") || "follow", lang = q.get("lang") || "zh";
 document.documentElement.dataset.theme = q.get("theme") || "light";
 const T = (zh, en) => lang === "en" ? en : zh;
 const I = {
@@ -116,104 +160,185 @@ const I = {
   chevL: '<svg class="i" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>',
   x: '<svg class="i" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>',
   plus: '<svg class="i" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>',
-  star: '<svg class="i" viewBox="0 0 24 24"><polygon points="12,3 14.8,8.7 21,9.6 16.5,14 17.6,20.2 12,17.3 6.4,20.2 7.5,14 3,9.6 9.2,8.7"/></svg>',
-  search: '<svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>',
-  cards: '<svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="14" height="16" rx="2"/><path d="M7 5V3h12a2 2 0 0 1 2 2v14h-2"/><path d="M7 11h6M7 15h4"/></svg>',
   check: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>',
   spark: '<svg class="i" viewBox="0 0 24 24"><polygon points="12,3 14,9 20,11 14,13 12,19 10,13 4,11 10,9"/></svg>',
   alert: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>',
   trash: '<svg class="i" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6"/></svg>',
   link: '<svg class="i" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>',
+  play: '<svg class="i" viewBox="0 0 24 24"><polygon points="7,4 20,12 7,20"/></svg>',
+  image: '<svg class="i" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-8 9"/></svg>',
+  users: '<svg class="i" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0"/><path d="M16 4a4 4 0 0 1 0 8M19 21a7 7 0 0 0-2-5"/></svg>',
+  body: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="5" r="2"/><path d="M12 7v7m-5-5h10M9 21l3-7 3 7"/></svg>',
+  cal: '<svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
+  out: '<svg class="i" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9"/><path d="M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5"/></svg>',
+  tick: '<svg class="i" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></svg>',
+  book: '<svg class="i" viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h14v16H6a2 2 0 0 0-2 2z"/><path d="M4 21a2 2 0 0 0 2 2h14"/></svg>',
 };
 const status = `<div class="status"><span>09:41</span><div class="island"></div><div class="right"><div class="sig"></div><div class="bat"></div></div></div>`;
 const tabbar = `<div class="tabbar">${[T("今天","Today"), T("身体","Body"), T("记录","Log"), T("圈子","Circles"), T("我","Me")]
   .map((t, i) => `<div class="${i === 2 ? "on" : ""}"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg>${t}</div>`).join("")}</div>`;
 
-// ---- made-up example data (the shapes of GET /training/cards and GET /training/cards/{id}) ----
+// ---- made-up example data: fictional creators, their plans and combos (a combo is one training card) ----
 const A = T("示例博主 A", "Example creator A"), B = T("示例博主 B", "Example creator B");
 const DY = T("抖音", "Douyin"), XHS = T("小红书", "Xiaohongshu");
-const list = [
-  { creator: A, platform: DY, cards: [
-    { title: T("胸肩三头 · 推日", "Chest, shoulders, triceps · push"), warm: 4, main: 6, names: T("上斜哑铃卧推、杠铃卧推、坐姿推举…", "Incline DB press, bench press, seated press…"), plan: T("周一", "Mon") },
-    { title: T("背与二头 · 拉日", "Back and biceps · pull"), warm: 3, main: 6, names: T("高位下拉、坐姿划船、面拉…", "Lat pulldown, seated row, face pull…"), plan: T("周三", "Wed") } ] },
-  { creator: B, platform: XHS, cards: [
-    { title: T("臀腿日", "Glutes and legs"), warm: 5, main: 5, names: T("臀推、保加利亚分腿蹲、腿弯举…", "Hip thrust, split squat, leg curl…") } ] },
-  { creator: T("我自己的", "My own"), platform: "", cards: [
-    { title: T("居家核心 15 分钟", "Core at home, 15 min"), warm: 2, main: 4, names: T("平板支撑、死虫、侧桥…", "Plank, dead bug, side plank…") } ] },
+const P = { chest: T("胸", "Chest"), sh: T("肩", "Shoulders"), back: T("背", "Back"), legs: T("腿", "Legs"), arms: T("手臂", "Arms"), core: T("核心", "Core"), glutes: T("臀", "Glutes") };
+const push = T("胸肩三头 · 推日", "Chest, shoulders, triceps · push"), pull = T("背与二头 · 拉日", "Back and biceps · pull"),
+  legday = T("腿日 · 股四为主", "Legs · quads first"), arms = T("肩与手臂", "Shoulders and arms");
+const creators = [
+  { name: A, initial: "A", platform: DY, combos: 6, per: 4, parts: [P.chest, P.sh, P.back, P.legs, P.arms, P.core], following: true },
+  { name: B, initial: "B", platform: XHS, combos: 3, per: 3, parts: [P.glutes, P.legs, P.core] },
 ];
+const combosA = [
+  { title: push, parts: [P.chest, P.sh, P.arms], warm: 3, main: 5, day: T("周一", "Mon"), tone: "" },
+  { title: pull, parts: [P.back, P.arms], warm: 3, main: 6, day: T("周二", "Tue"), tone: "b" },
+  { title: legday, parts: [P.legs], warm: 5, main: 5, day: T("周四", "Thu"), tone: "c" },
+  { title: arms, parts: [P.sh, P.arms], warm: 3, main: 6, day: T("周六", "Sat"), tone: "" },
+  { title: T("上胸专项", "Upper chest focus"), parts: [P.chest], warm: 3, main: 4, tone: "b" },
+];
+const mine = [
+  { title: T("胸背混合", "Chest and back mix"), s: T(`来自 ${A}、${B} · 热身 3 · 训练 6`, `From ${A} and ${B} · warm-up 3 · training 6`), day: T("周日", "Sun") },
+  { title: T("居家核心 15 分钟", "Core at home, 15 min"), s: T("自己建的 · 热身 2 · 训练 4", "My own · warm-up 2 · training 4") },
+];
+// one combo: [name, sets, cue, tone, badge]
 const card = {
-  title: T("胸肩三头 · 推日", "Chest, shoulders, triceps · push"), creator: A, platform: DY, kind: T("视频", "video"),
+  title: push, creator: A, platform: DY, kind: T("视频", "video"),
   warmup: [
-    [T("肩胛环绕", "Scapular circles"), "1 × 15"], [T("弹力带肩外旋", "Band external rotation"), "2 × 15"],
-    [T("猫牛式", "Cat-cow"), "1 × 10"], [T("俯卧撑（轻）", "Push-up (easy)"), "2 × 10"] ],
+    [T("肩胛环绕", "Scapular circles"), "1 × 15", T("慢一点，肩胛画最大的圈", "Slow, the biggest circle the blades can draw")],
+    [T("弹力带肩外旋", "Band external rotation"), "2 × 15", T("大臂贴身，只转小臂", "Elbows at the sides, only the forearms turn")],
+    [T("俯卧撑（轻）", "Push-up (easy)"), "2 × 10", T("找胸的发力感，不力竭", "Feel the chest work, far from failure")] ],
   main: [
-    [T("上斜哑铃卧推", "Incline dumbbell press"), "4 × 8–12"], [T("杠铃卧推", "Barbell bench press"), "4 × 6–8", "mid", T("注意", "Caution")],
-    [T("坐姿哑铃推举", "Seated dumbbell press"), "3 × 10–12"], [T("直立划船", "Upright row"), "3 × 12", "bad", T("禁用", "Banned")],
-    [T("哑铃侧平举", "Lateral raise"), "3 × 12–15"], [T("绳索下压", "Cable pushdown"), "3 × 12–15"] ],
-  groups: [[T("胸", "Chest"), 8], [T("肩", "Shoulders"), 9], [T("手臂", "Arms"), 3]],
+    [T("上斜哑铃卧推", "Incline dumbbell press"), "4 × 8–12", T("凳子 30 度，下放到胸上沿", "Bench at 30°, down to the upper chest")],
+    [T("杠铃卧推", "Barbell bench press"), "4 × 6–8", T("肩胛收紧，手腕立直", "Blades pinned, wrists stacked"), "mid", T("注意", "Caution")],
+    [T("坐姿哑铃推举", "Seated dumbbell press"), "3 × 10–12", T("肘略在身体前方", "Elbows a little in front of the body")],
+    [T("直立划船", "Upright row"), "3 × 12", T("肘不过肩", "Elbows no higher than the shoulders"), "bad", T("禁用", "Banned")],
+    [T("绳索下压", "Cable pushdown"), "3 × 12–15", T("大臂夹紧不晃", "Upper arms still")] ],
+  groups: [[P.chest, 8], [P.sh, 9], [P.arms, 3]],
 };
 
-const sheetWrap = (title, body, back) => `${status}<div class="page"></div><div class="dim"></div><div class="sheet"><div class="grab"></div>
+const sheetWrap = (title, body, back, cls = "") => `${status}<div class="page"></div><div class="dim"></div><div class="sheet ${cls}"><div class="grab"></div>
   <div class="nav">${back ? `<div class="l">${I.chevL}${back}</div>` : ""}${title}<div class="r">${I.x}</div></div>${body}</div>`;
-const rows = items => `<div class="rows">${items.map(([n, v, tone, badge]) =>
-  `<div class="row"><div class="n">${n}${badge ? ` <span class="badge ${tone}">${badge}</span>` : ""}</div><div class="v">${v}</div><div class="chev">${I.chevR}</div></div>`).join("")}</div>`;
-
-const cardTop = `
-    <div class="title">${card.title}</div>
-    <div class="from">${T("来自", "From")} <u>${card.creator}</u> · ${card.platform} · ${card.kind} <span class="badge">${I.link.replace('class="i"', 'class="i" style="width:11px;height:11px;vertical-align:-1px"')} ${T("原帖", "Post")}</span></div>
-    <div class="banner">${I.alert}<div>${T("有 1 个禁用动作（直立划船）。排进计划时会拦住，或者换成安全的替代动作。", "1 banned (Upright row). The plan refuses it, or swaps in a safe alternative.")}</div></div>
-    <div class="sec">${T("热身组合", "Warm-up")}<span>${T("4 个动作", "4 exercises")}</span></div>${rows(card.warmup)}
-`;
-const cardEnd = `
-    <div class="sec">${T("训练组合", "Training")}<span>${T("6 个动作 · 20 组", "6 exercises · 20 sets")}</span></div>${rows(card.main)}
-    <div class="groups">${card.groups.map(([g, n]) => `<span class="badge">${g} ${n} ${T("组", "sets")}</span>`).join("")}</div>
-    <div class="btn p">${T("排进周计划", "Add to weekly plan")}</div>
-    <div class="btn s">${T("移出周计划（周一）", "Remove from the plan (Mon)")}</div>
-    <div class="btn bad">${I.trash}${T("删除卡片", "Delete card")}</div>`;
+const vthumb = (tone = "", pic = false) => `<div class="vthumb ${tone} ${pic ? "pic" : ""}">${pic ? I.image : I.play}</div>`;
+const exrows = (items, tone) => `<div class="rows">${items.map(([n, v, cue, bt, badge], i) =>
+  `<div class="row" style="padding:9px 0">${vthumb(i % 2 ? "b" : tone)}<div><div class="n">${n}${badge ? ` <span class="badge ${bt}">${badge}</span>` : ""}</div><div class="cue">${cue}</div></div>
+   <div class="v">${v}</div><div class="chev">${I.chevR}</div></div>`).join("")}</div>`;
+const parts = ps => `<div class="parts">${ps.map(p => `<span class="badge">${p}</span>`).join("")}</div>`;
+const ccard = c => `<div class="ccard"><div class="top"><div class="avatar">${c.initial}</div><div><div class="nm">${c.name}</div>
+    <div class="meta" style="margin-top:1px">${c.platform} · ${T(`${c.combos} 套组合 · 每周 ${c.per} 练`, `${c.combos} combos · ${c.per} days a week`)}</div></div>
+    ${c.following ? `<span class="badge good" style="margin-left:auto">${T("正在跟练", "Following")}</span>` : `<div class="chev">${I.chevR}</div>`}</div>${parts(c.parts)}</div>`;
+const myrows = `<div class="rows" style="background:var(--surface)">${mine.map(m => `<div class="row"><div><div class="n"><b>${m.title}</b>${m.day ? ` <span class="badge good">${m.day}</span>` : ""}</div><div class="s">${m.s}</div></div><div class="chev">${I.chevR}</div></div>`).join("")}</div>`;
+const askBtn = `<div class="btn s" style="background:var(--surface)">${I.spark}${T("让 Jarvis 拼一套新组合", "Ask Jarvis to build a combo")}</div>`;
 
 const screens = {
-  // 记录 → 动作库: the new door under the search field
-  library: () => `${status}<div class="page">
-    <div class="head">${I.chevL}<h1>${T("动作库", "Exercise library")}</h1><div class="round">${I.star}</div><div class="round">${I.plus}</div></div>
-    <div class="search">${I.search}${T("搜索", "Search")}</div>
-    <div class="door"><div class="ic">${I.cards}</div><div><div class="t">${T("训练卡片", "Training cards")}</div>
-      <div class="s">${T("热身 + 训练的整套组合", "Warm-up + training, as one set")}</div></div><div class="n" style="margin-left:auto">4</div><div class="chev" style="margin-left:0">${I.chevR}</div></div>
-    <div class="chips">${[T("全部","All"), T("背","Back"), T("胸","Chest"), T("腿","Legs"), T("肩","Shoulders"), T("手臂","Arms")].map((c, i) => `<span class="chip ${i ? "" : "on"}">${c}</span>`).join("")}</div>
-    <div class="chips">${[T("全部器械","All equipment"), T("杠铃","Barbell"), T("哑铃","Dumbbell"), T("绳索","Cable"), T("器械","Machine")].map((c, i) => `<span class="chip s ${i ? "" : "on"}">${c}</span>`).join("")}</div>
-    <div style="margin-top:12px">${[[T("上斜哑铃卧推","Incline dumbbell press"), T("胸 · 哑铃","Chest · dumbbell")], [T("高位下拉","Lat pulldown"), T("背 · 绳索","Back · cable")],
-      [T("臀推","Hip thrust"), T("臀 · 杠铃","Glutes · barbell")], [T("哑铃侧平举","Lateral raise"), T("肩 · 哑铃","Shoulders · dumbbell")], [T("绳索下压","Cable pushdown"), T("手臂 · 绳索","Arms · cable")]]
-      .map(([n, s]) => `<div class="exrow"><div class="thumb"></div><div><div class="n">${n}</div><div class="s">${s}</div></div><div class="chev">${I.chevR}</div></div>`).join("")}</div>
+  // 记录 → 训练: the third face is 跟练 (it was 动作库)
+  train: () => `${status}<div class="page">
+    <div class="head"><h1>${T("训练", "Training")}</h1></div>
+    <div class="ring"><div><b>7<small style="font-size:18px;color:var(--text2)">/26</small></b><span>${T("组 · 推日", "sets · push")}</span></div></div>
+    <div class="faces">
+      <div class="face"><div class="l">${I.body}${T("肌肉", "Muscles")}</div><div class="num">6<small>/9</small></div><div class="sub">${T("本周达标", "on target")}</div></div>
+      <div class="face"><div class="l">${I.cal}${T("历史", "History")}</div><div class="num">12<small> ${T("次", "times")}</small></div><div class="sub">${T("近 30 天", "30 days")}</div></div>
+      <div class="face new"><div class="l">${I.users}${T("跟练", "Follow")}</div><div class="num">2<small> ${T("位博主", "creators")}</small></div><div class="sub">${T(`正在跟 ${A}`, `Following ${A}`)}</div></div>
+    </div>
+    <div class="rows" style="margin-top:14px;background:var(--surface)">
+      ${[[T("本周计划", "This week's plan"), T("四分化", "4-day split")], [T("训练设置", "Training settings"), ""]].map(([n, v]) => `<div class="row" style="padding:15px 0"><div class="n" style="font-size:17px">${n}</div><div class="v">${v}</div><div class="chev">${I.chevR}</div></div>`).join("")}</div>
     </div>${tabbar}`,
 
-  // 训练卡片: the list, grouped by who it came from
-  cards: () => sheetWrap(T("训练卡片", "Training cards"), list.map(g => `
-    <div class="sec">${g.creator}${g.platform ? `<span>${g.platform}</span>` : ""}</div>
-    <div class="rows">${g.cards.map(c => `<div class="row"><div><div class="n"><b>${c.title}</b>${c.plan ? ` <span class="badge good">${c.plan}</span>` : ""}</div>
-      <div class="s">${T(`热身 ${c.warm} · 训练 ${c.main}`, `Warm-up ${c.warm} · training ${c.main}`)} · ${c.names}</div></div><div class="chev">${I.chevR}</div></div>`).join("")}</div>`).join("")
-    + `<div class="btn s">${I.spark}${T("让 Jarvis 从视频或图文做一张", "Ask Jarvis to make one from a post")}</div>`),
+  // 跟练: the creators first, then the user's own combos
+  follow: () => `${status}<div class="page">
+    <div class="head">${I.chevL}<h1>${T("跟练", "Follow along")}</h1><div class="round">${I.plus}</div></div>
+    <div class="sec" style="margin-top:10px">${T("跟练博主", "Creators")}</div>
+    ${creators.map(ccard).join("")}
+    <div class="sec" style="margin-top:20px">${T("我的组合", "My combos")}</div>
+    ${myrows}${askBtn}
+    <div class="rows" style="margin-top:20px;background:none;padding:0 2px"><div class="row"><div class="n" style="color:var(--text2)">${T("动作库", "Exercise library")}</div><div class="v">${T("禁用 · 自定义", "Banned · custom")}</div><div class="chev">${I.chevR}</div></div></div>
+    </div>${tabbar}`,
 
-  empty: () => sheetWrap(T("训练卡片", "Training cards"),
-    `<div class="note" style="padding:60px 20px 20px">${T("还没有训练卡片。把跟练视频的截图或图文发给 Jarvis，说「做成训练卡片」，它会认出动作和组数。",
-      "No training cards yet. Send Jarvis screenshots of a follow-along video or post and say “make a training card”.")}</div>
-     <div class="btn s">${I.spark}${T("让 Jarvis 从视频或图文做一张", "Ask Jarvis to make one from a post")}</div>`),
+  empty: () => `${status}<div class="page">
+    <div class="head">${I.chevL}<h1>${T("跟练", "Follow along")}</h1><div class="round">${I.plus}</div></div>
+    <div class="note" style="padding:70px 24px 20px;font-size:15px;line-height:1.5">${T("还没有跟练的博主。把跟练视频或图文交给 Jarvis，它会认出热身和训练两段的动作与组数，按博主归好。",
+      "Nobody to follow yet. Hand Jarvis a follow-along video or post: it finds the warm-up and training exercises and sets, and files them under the creator.")}</div>
+    <div class="btn p">${I.plus}${T("从一条视频或图文开始", "Start from a video or post")}</div>${askBtn}
+    </div>${tabbar}`,
 
-  // one card: where it came from, the two phases, what to know before planning it
-  card: () => sheetWrap(T("训练卡片", "Training card"), cardTop + cardEnd, T("卡片", "Cards")),
-  // the same card scrolled to its end: the card is in the plan on Monday, so it can be taken out; delete is last
-  cardend: () => sheetWrap(T("训练卡片", "Training card"), cardEnd, T("卡片", "Cards")),
+  // one creator: their plans (how often, which combo on which day) and their combos by body part
+  creator: () => sheetWrap(T("跟练博主", "Creator"), `
+    <div class="ccard" style="background:none;padding:6px 0 0;margin-top:0"><div class="top"><div class="avatar">A</div><div><div class="nm" style="font-size:20px">${A}</div>
+      <div class="meta" style="margin-top:1px">${DY} · ${T("6 套组合", "6 combos")}</div></div><span class="badge" style="margin-left:auto">${I.out.replace('class="i"', 'class="i" style="width:11px;height:11px;vertical-align:-1px"')} ${T("主页", "Profile")}</span></div></div>
+    <div class="sec">${T("训练计划", "Plans")}<span>${T("博主推荐的频率和顺序", "how often, in what order")}</span></div>
+    <div class="rows">
+      <div class="row"><div><div class="n"><b>${T("四分化", "4-day split")}</b> <span class="badge good">${T("正在跟练", "Following")}</span></div><div class="s">${T("每周 4 练 · 推 / 拉 / 腿 / 肩臂", "4 days a week · push / pull / legs / shoulders and arms")}</div></div><div class="chev">${I.chevR}</div></div>
+      <div class="row"><div><div class="n"><b>${T("三分化入门", "3-day starter")}</b></div><div class="s">${T("每周 3 练 · 推 / 拉 / 腿", "3 days a week · push / pull / legs")}</div></div><div class="chev">${I.chevR}</div></div></div>
+    <div class="sec">${T("训练组合", "Combos")}</div>
+    <div class="chips" style="margin-top:0">${[T("全部", "All"), P.chest, P.sh, P.back, P.legs, P.arms].map((c, i) => `<span class="chip s ${i ? "" : "on"}" style="background:${i ? "var(--inSheet)" : "var(--accent)"}">${c}</span>`).join("")}</div>
+    <div class="rows" style="margin-top:10px">${combosA.map(c => `<div class="row" style="padding:9px 0">${vthumb(c.tone)}<div><div class="n"><b>${c.title}</b>${c.day ? ` <span class="badge good">${c.day}</span>` : ""}</div>
+      <div class="s">${c.parts.join(" · ")} · ${T(`热身 ${c.warm} · 训练 ${c.main}`, `warm-up ${c.warm} · training ${c.main}`)}</div></div><div class="chev">${I.chevR}</div></div>`).join("")}</div>`, T("跟练", "Follow")),
 
-  // add the card to the weekly plan: a weekday every week, or one date
+  // follow one of the creator's plans: their combos go onto weekdays, every week
+  followplan: () => sheetWrap(T("跟练这套计划", "Follow this plan"), `
+    <div class="title" style="font-size:20px">${T("四分化", "4-day split")}</div>
+    <div class="from">${T("来自", "From")} <u>${A}</u> · ${T("每周 4 练", "4 days a week")}</div>
+    <div class="rows" style="margin-top:12px">${[[T("周一", "Mon"), push], [T("周二", "Tue"), pull], [T("周三", "Wed"), ""], [T("周四", "Thu"), legday], [T("周五", "Fri"), ""], [T("周六", "Sat"), arms], [T("周日", "Sun"), ""]]
+      .map(([d, c]) => `<div class="row" style="padding:10px 0"><div class="n" style="width:44px;color:var(--text2)">${d}</div><div class="n">${c ? `<b>${c}</b>` : `<span style="color:var(--text3)">${T("休息", "Rest")}</span>`}</div><div class="chev">${I.chevR}</div></div>`).join("")}</div>
+    <div class="rows" style="margin-top:12px"><div class="row"><div><div class="n">${T("换掉禁用动作", "Swap banned exercises")}</div><div class="s">${T("直立划船 → 哑铃侧平举", "Upright row → Lateral raise")}</div></div><div class="toggle"></div></div></div>
+    <div class="btn p">${T("开始跟练，排进每周", "Follow it every week")}</div>
+    <div class="help">${T("点某一天可以换成别的组合或休息。会替换现在每周的训练安排，之后随时能换别的计划。", "Tap a day to change its combo or make it a rest day. It replaces the current weekly plan; you can switch again at any time.")}</div>`, A),
+
+  // one combo: the two phases; every exercise has its clip and its cue
+  combo: () => sheetWrap(T("训练组合", "Combo"), `
+    <div class="title">${card.title}</div>
+    <div class="from">${T("来自", "From")} <u>${card.creator}</u> · ${card.platform} · ${card.kind} <span class="badge">${I.out.replace('class="i"', 'class="i" style="width:11px;height:11px;vertical-align:-1px"')} ${T("原帖", "Post")}</span></div>
+    <div class="banner">${I.alert}<div>${T("有 1 个禁用动作（直立划船），排进计划时会换成安全的替代动作。", "1 banned (Upright row): the plan swaps in a safe alternative.")}</div></div>
+    <div class="sec">${T("热身组合", "Warm-up")}<span>${T("3 个动作", "3 exercises")}</span></div>${exrows(card.warmup, "c")}
+    <div class="sec">${T("训练组合", "Training")}<span>${T("5 个动作 · 17 组", "5 exercises · 17 sets")}</span></div>${exrows(card.main, "")}
+    <div class="pin"><div class="btn p">${T("排进周计划", "Add to weekly plan")}</div></div>`, A),
+
+  // one exercise of a combo: the creator's own explanation, kept on this phone
+  clip: () => sheetWrap(T("动作讲解", "How the creator does it"), `
+    <div class="video"><div class="tag">${T("存在这台手机上", "Kept on this phone")}</div><div class="big">${I.play}</div><div class="cap">0:08 / 0:23</div><div class="scrub"><div></div></div></div>
+    <div class="title" style="font-size:20px;margin-top:14px">${card.main[0][0]}</div>
+    <div class="from">4 × 8–12 · ${T("组间休息 90 秒", "rest 90 s")} · <u>${A}</u> · ${push}</div>
+    <div class="cues">${[T("凳子调到 30 度，角度大了肩代偿", "Bench at 30°: steeper and the shoulders take over"), T("下放到胸上沿，停半秒", "Down to the upper chest, hold half a second"),
+      T("推起不锁死，全程肩胛收紧", "Press without locking out, blades pinned throughout")].map(c => `<div>${c}</div>`).join("")}</div>
+    <div class="btns"><div class="btn s">${I.out}${T("打开原帖", "Open the post")}</div><div class="btn s">${I.book}${T("动作库说明", "Library entry")}</div></div>
+    <div class="help">${T("片段和要点来自你保存的这条视频，只存在这台手机上，不上传。", "The clip and the cues come from the video you saved. They stay on this phone and are not uploaded.")}</div>`, T("组合", "Combo")),
+
+  // today's training: a row opens the set editor, with the creator's clip on top
+  session: () => `${status}<div class="page">
+    <div class="head">${I.chevL}<h1>${push}</h1></div>
+    <div class="from" style="margin-top:2px"><span class="badge">${T(`跟练 ${A}`, `Following ${A}`)}</span> 7/26 ${T("组", "sets")} · 18:42</div>
+    <div style="margin-top:12px">${card.main.slice(0, 3).map(([n, v], i) => `<div class="row" style="border-top:1px solid var(--hair);padding:10px 0">${vthumb(i % 2 ? "b" : "")}<div><div class="n" style="font-size:17px;font-weight:500">${n}</div>
+      <div class="dots">${[0, 1, 2, 3].slice(0, i === 2 ? 3 : 4).map(k => `<i class="${i === 0 && k < 2 ? "on" : ""}"></i>`).join("")}</div></div><div class="v">${v}</div></div>`).join("")}</div></div>
+    <div class="dim"></div><div class="sheet half"><div class="grab"></div>
+    <div class="nav">${card.main[0][0]}<div class="r">${I.x}</div></div>
+    <div class="rows" style="padding:10px 12px"><div style="display:flex;gap:12px;align-items:center">${vthumb("").replace("48px", "48px")}<div style="flex:1"><div class="n" style="font-weight:600">${T("看博主讲解", "Watch the creator's clip")} · 0:23</div>
+      <div class="cue" style="max-width:240px">${card.main[0][2]}</div></div><div class="chev">${I.chevR}</div></div></div>
+    <div class="rows" style="margin-top:10px">${[[1, 10, 22.5, true], [2, 10, 22.5, true], [3, 8, 25, false], [4, 8, 25, false]].map(([k, r, w, on]) =>
+      `<div class="setrow"><div class="k">${k}</div><div class="box">${r} ${T("次", "reps")}</div><div class="box">${w} kg</div><div class="ok ${on ? "on" : ""}"></div></div>`).join("")}</div>
+    <div class="btns"><div class="btn s">${I.plus}${T("加一组", "Add a set")}</div><div class="btn s">${T("换动作", "Swap")}</div></div>
+    </div>`,
+
+  // my own combo: built by talking to Jarvis, from exercises of several creators
+  mine: () => sheetWrap("Jarvis", `
+    <div class="bub me">${T(`把 ${A} 推日里的上斜哑铃卧推、杠铃卧推，和 ${B} 的高位下拉、坐姿划船拼成一套，周日练`, `Put the incline press and bench press from ${A}'s push day together with ${B}'s lat pulldown and seated row, for Sundays`)}</div>
+    <div class="bub ai">${T("拼好了。热身我从两边各取了肩和背的激活动作，训练是 4 个动作 15 组。你看看：", "Done. The warm-up takes shoulder and back activation from both, and training is 4 exercises, 15 sets. Have a look:")}</div>
+    <div class="draft"><div class="dt">${T("胸背混合", "Chest and back mix")}</div><div class="ds">${T("我的组合 · 草稿 · 热身 3 · 训练 4", "My combo · draft · warm-up 3 · training 4")}</div>
+      ${[[card.main[0][0], A, "4 × 8–12"], [card.main[1][0], A, "4 × 6–8"], [T("高位下拉", "Lat pulldown"), B, "4 × 10–12"], [T("坐姿划船", "Seated row"), B, "3 × 12"]]
+        .map(([n, c, v]) => `<div class="li">${n}<span>${c}</span><em>${v}</em></div>`).join("")}
+      <div class="btns"><div class="btn p" style="height:42px">${T("存成我的组合", "Save as my combo")}</div><div class="btn s" style="height:42px">${T("再改改", "Change it")}</div></div></div>
+    <div class="bub ai">${T("每个动作还是用原博主的讲解片段。存好后我可以把它排到周日。", "Each exercise keeps its creator's clip. Once saved, I can put it on Sundays.")}</div>
+    <div class="compose">${T("跟 Jarvis 说…", "Message Jarvis…")}</div>`),
+
+  // add one combo to the weekly plan: a weekday every week, or one date
   plan: () => sheetWrap(T("排进周计划", "Add to weekly plan"), `
     <div class="title" style="font-size:15px;margin-top:10px">${card.title}</div>
     <div class="seg"><div class="on">${T("每周固定", "Every week")}</div><div>${T("只排一天", "One day")}</div></div>
-    <div class="rows" style="margin-top:12px">${[[T("周一", "Mon"), T("上肢 A（推为主）", "Upper A (push)"), true], [T("周二", "Tue"), T("休息日", "Rest day")], [T("周三", "Wed"), T("背与二头 · 拉日", "Back and biceps · pull")],
+    <div class="rows" style="margin-top:12px">${[[T("周一", "Mon"), T("上肢 A（推为主）", "Upper A (push)"), true], [T("周二", "Tue"), T("休息日", "Rest day")], [T("周三", "Wed"), pull],
       [T("周四", "Thu"), T("休息日", "Rest day")], [T("周五", "Fri"), T("下肢 A", "Lower A")], [T("周六", "Sat"), T("休息日", "Rest day")], [T("周日", "Sun"), T("休息日", "Rest day")]]
       .map(([d, s, on]) => `<div class="row" style="padding:10px 0"><span class="check ${on ? "" : "off"}">${I.check}</span><div><div class="n">${d}</div><div class="s">${s}</div></div></div>`).join("")}</div>
     <div class="seg"><div class="on">${T("替换当天训练", "Replace that day")}</div><div>${T("加在后面", "Add after it")}</div></div>
     <div class="rows" style="margin-top:12px"><div class="row"><div><div class="n">${T("换掉禁用动作", "Swap banned exercises")}</div><div class="s">${T("直立划船 → 哑铃侧平举", "Upright row → Lateral raise")}</div></div><div class="toggle"></div></div></div>
     <div class="btn p">${T("排到周一", "Add to Mon")}</div>`, T("返回", "Back")),
 };
-document.getElementById("phone").innerHTML = (screens[screen] || screens.cards)();
+document.getElementById("phone").innerHTML = (screens[screen] || screens.follow)();
 </script>
 </body>
 </html>
