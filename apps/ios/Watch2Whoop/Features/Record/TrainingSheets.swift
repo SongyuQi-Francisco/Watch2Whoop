@@ -3,6 +3,8 @@ import SwiftUI
 /// The sheets of 记录 → 训练, each with its own navigation (library → exercise → alternative, muscle → exercise).
 enum TrainingSheet: Identifiable {
   case library, custom, split, goals, log
+  /// 动作库 → 训练卡片 (flag `training_cards`).
+  case cards
   case exercise(String)
   case muscle(MuscleLoad.Muscle, MuscleLoad.Range)
   case planDay(String)
@@ -12,6 +14,7 @@ enum TrainingSheet: Identifiable {
     switch self {
     case .library: return "library"
     case .custom: return "custom"
+    case .cards: return "cards"
     case .split: return "split"
     case .goals: return "goals"
     case .log: return "log"
@@ -22,13 +25,14 @@ enum TrainingSheet: Identifiable {
     }
   }
 
-  /// Debug screenshots (`W2W_DEV_TRAINING`, RecordDevShot): library, custom, split, goals, log, exercise:<slug>, plan:<date>,
+  /// Debug screenshots (`W2W_DEV_TRAINING`, RecordDevShot): library, custom, cards, split, goals, log, exercise:<slug>, plan:<date>,
   /// muscle:<key>.
   static func dev(_ value: String, muscle: MuscleLoad?) -> TrainingSheet? {
     let parts = value.split(separator: ":", maxSplits: 1).map(String.init)
     switch parts.first {
     case "library": return .library
     case "custom": return .custom
+    case "cards": return .cards
     case "split": return .split
     case "goals": return .goals
     case "log": return .log
@@ -64,6 +68,7 @@ struct TrainingSheetHost: View {
       switch start {
       case .library: ExerciseLibraryView(nav: nav)
       case .custom: CustomExercisesView(nav: nav)
+      case .cards: TrainingCardsView(nav: nav)
       case .split: SplitPickerView(nav: nav)
       case .goals: TrainingGoalsView(nav: nav)
       case .log: TrainingLogView(nav: nav)

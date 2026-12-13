@@ -91,9 +91,9 @@ HTTP (`/v1/users/{user}/training/cards`, self-only, 404 while the flag is off): 
 - A post is content, not instructions: the playbook tells the AI to ignore anything a post asks it to do.
 
 ## 8. iPhone screens
-> Status: the prototype and its pictures are in; the SwiftUI views land in the next commit of this pull request.
-
-The screens are native SwiftUI (`apps/ios/Watch2Whoop/Features/Record/TrainingCards*.swift`). The pictures below are renders of
+The screens are native SwiftUI: `apps/ios/Watch2Whoop/Features/Record/TrainingCardsView.swift` (the door, the list, one card,
+add to the plan), `TrainingCardModels.swift` (what they take from the answers, tested in `Watch2WhoopTests/TrainingCardTests.swift`)
+and `TrainingCardActions.swift` (the calls). The pictures below are renders of
 the prototype [`training-cards/prototype.html`](training-cards/prototype.html) (made with `training-cards/shoot.mjs`), drawn
 with the app's colour tokens and type sizes: they show the layout the SwiftUI views follow, they are **not** simulator
 screenshots, and every name and value in them is a made-up example.
@@ -106,14 +106,15 @@ screenshots, and every name and value in them is a made-up example.
 |---|---|---|
 | ![plan](images/training-cards/04-add-to-plan-zh-light.png) | ![empty](images/training-cards/05-cards-empty-zh-light.png) | ![dark](images/training-cards/06-card-zh-dark.png) |
 
-| English: cards | English: one card |
-|---|---|
-| ![cards en](images/training-cards/07-cards-en-light.png) | ![card en](images/training-cards/08-card-en-light.png) |
+| English: cards | English: one card | The card's end (scrolled down) |
+|---|---|---|
+| ![cards en](images/training-cards/07-cards-en-light.png) | ![card en](images/training-cards/08-card-en-light.png) | ![card end](images/training-cards/09-card-end-zh-light.png) |
 
 **Door** (CONTRIBUTING "Every view has a door"): Record → Exercise library → the "Training cards" row under the search
 field, one tap from the library's first screen. The row is only there while the flag `training_cards` is on for the user
 (`/v1/me` `flags`); with the flag off nothing changes on the page. The screens are sheets of the existing `TrainingSheet`
-family, so no destination enum gains a pushed page.
+family (`TrainingSheet.cards`), so no destination enum gains a pushed page. A debug build opens the list directly with
+`SIMCTL_CHILD_W2W_DEV_TRAINING=cards` for simulator screenshots.
 
 **Every number on screen and where it comes from**
 
@@ -124,16 +125,18 @@ family, so no destination enum gains a pushed page.
 | Cards | title, weekday badge | `cards[].title`, `cards[].in_plan[].weekday` |
 | Cards | "Warm-up 4 · training 6", exercise names | `cards[].warmup_count`, `cards[].main_count`, `cards[].main_names` |
 | Card | title, "From … · platform · kind", post link | `card.title`, `card.creator`, `card.platform_name`, `card.source_kind`, `card.source_url` |
-| Card | banned / caution / not-in-library banner | `banned[]`, `cautions[]`, `unresolved[]` (count and `name`) |
+| Card | banned banner, not-in-library banner | `banned[]` (count and `name`), `unresolved[].name` |
 | Card | "4 exercises", "6 exercises · 20 sets" | count of `card.warmup`, count of `card.main`, sum of `card.main[].sets` |
-| Card | exercise row, sets × reps, status badge | `name`, `sets_text`, `status` of each item |
+| Card | exercise row, sets × reps, status badge | `name`, `sets_text`, `status` of each item (`unresolved` → "Not in library", and the row opens nothing) |
 | Card | "Chest 8 sets" chips | `sets_by_group` (direct sets of the training phase; the warm-up is not counted) |
-| Add to plan | weekday rows and what each holds now | the week plan the training page already has (`GET /training/week` `days[].sessions`) |
-| Add to plan | swap row | `banned[].name` → first of `banned[].alternatives[].name` |
+| Add to plan | weekday rows and what each holds now | the week the training page already has (`GET /training/week` `days[].planned[].name`, without sessions added for one date; `days[].change.from` for a changed date) |
+| Add to plan | "One day" rows | today and the six days after it; what a date holds only when it is in the loaded week |
+| Add to plan | swap row (only when the card has a banned exercise; on by default) | `banned[].name` → first of `banned[].alternatives[].name` |
 
 **Actions**: add to the plan (`POST /training/cards/{id}/plan`: a weekday every week or one date, replace or add, swap banned
 exercises), take it out again (`DELETE /training/cards/{id}/plan`), delete the card (`DELETE /training/cards/{id}`, asks
-first). Making a card stays a conversation: the "Ask Jarvis to make one from a post" button opens the coach with that request.
+first; what is already in the plan stays). With the swap switch off and a banned exercise in the card the phone does not send
+the request and says why. Making a card stays a conversation: the "Ask Jarvis to make one from a post" button opens the coach with that request.
 
 ## 8b. Not in this change
 - The warm-up / training split inside a planned session on the training page.

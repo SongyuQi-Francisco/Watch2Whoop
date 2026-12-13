@@ -20,6 +20,7 @@ const SETS = {
     "06-card-zh-dark": ["card", "dark", "zh"],
     "07-cards-en-light": ["cards", "light", "en"],
     "08-card-en-light": ["card", "light", "en"],
+    "09-card-end-zh-light": ["cardend", "light", "zh"],
   },
   import: {},
 };

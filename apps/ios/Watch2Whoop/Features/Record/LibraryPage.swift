@@ -20,6 +20,8 @@ struct LibraryPage: View {
   @State private var tapped: [String: Bool] = [:]
   /// The server sends `favorite` (seen once on this page).
   @State private var starsOn = false
+  /// How many training cards there are (flag `training_cards`); nil until the list has answered.
+  @State private var cardCount: Int?
 
   private var filters: String { "\(query)|\(group)|\(equipment)|\(favoritesOnly)|\(attempt)" }
 
@@ -27,12 +29,14 @@ struct LibraryPage: View {
     RecordPage(title: tr("动作库", "Exercise library"), trailing: { HStack(spacing: 8) { filterButton; addButton } }) {
       VStack(alignment: .leading, spacing: 12) {
         searchField.padding(.top, 16)
+        if store.cardsOn { TrainingCardsDoor(count: cardCount) { sheet = .cards } }
         chips(ExerciseVocab.groupFilters, selection: $group, big: true)
         chips(ExerciseVocab.equipmentFilters, selection: $equipment, big: false)
         results
       }
     }
     .task(id: filters) { await load(typed: !query.isEmpty) }
+    .task(id: sheet == nil) { await countCards() }   // again when a sheet closes: a card may have gone
     .onAppear { if RecordDevShot.value("W2W_DEV_LIBRARY_STARS") != nil { favoritesOnly = true } }   // simulator screenshots
     .trainingSheets(store: store, sheet: $sheet, toast: $toast)
   }
@@ -167,6 +171,11 @@ struct LibraryPage: View {
         .onTapGesture { sheet = .exercise(x.slug) }
         .accessibilityHidden(true)
     }
+  }
+
+  private func countCards() async {
+    guard store.cardsOn, sheet == nil else { return }
+    if let cards = try? await store.trainingCards() { cardCount = cards.count }
   }
 
   private func load(typed: Bool) async {

@@ -93,6 +93,8 @@ final class TrainingStore: LocalPageStore {
   let muscleOn: Bool
   /// Flag `exercise_add_to_plan`: the exercise detail's 「加入训练计划」.
   let addToPlanOn: Bool
+  /// Flag `training_cards`: 动作库 → 训练卡片.
+  let cardsOn: Bool
 
   init(session: AccountSession) {
     let t = session.db.userToday()
@@ -100,6 +102,7 @@ final class TrainingStore: LocalPageStore {
     month = String(t.prefix(7))
     muscleOn = session.flags.contains("muscle_load")
     addToPlanOn = session.flags.contains("exercise_add_to_plan")
+    cardsOn = session.flags.contains("training_cards")
     super.init(api: session.api, db: session.db, queue: session.sync.queue)
     observeAll()
   }
