@@ -1,0 +1,208 @@
+<!doctype html>
+<!--
+  Prototype of the training-card screens of the iPhone app (docs/training-cards.md, section "iPhone screens").
+  One file, no dependencies. It draws with the app's colour tokens (apps/ios/Watch2Whoop/DesignSystem/Palette.swift) and
+  type sizes, so the pictures under docs/images/training-cards/ show the layout the SwiftUI views follow. It is a drawing,
+  not the app: every value below is a made-up example.
+
+  Open it with ?s=<screen>&theme=light|dark&lang=zh|en
+  Screens: library, cards, empty, card, plan            (training cards)
+  Pictures: node docs/training-cards/shoot.mjs
+-->
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Training cards prototype</title>
+<style>
+  :root {
+    --bg: #FFFFFF; --surface: #F4F4F6; --surface2: #E9E9ED; --text: #111113; --text2: #6C6C73; --text3: #A3A3AA;
+    --hair: rgba(0,0,0,.06); --good: #4E9A6B; --mid: #B58A34; --bad: #BE5A44; --train: #3F8F9A;
+    --goodSoft: rgba(78,154,107,.12); --midSoft: rgba(181,138,52,.13); --badSoft: rgba(190,90,68,.12);
+    --sheet: #FFFFFF; --inSheet: #F4F4F6; --accent: #111113; --onAccent: #FFFFFF; --scrim: rgba(0,0,0,.28);
+    --chrome: rgba(255,255,255,.86);
+  }
+  [data-theme="dark"] {
+    --bg: #000000; --surface: #121214; --surface2: #1D1D20; --text: #F4F4F6; --text2: #8D8D94; --text3: #55555B;
+    --hair: rgba(255,255,255,.07); --good: #72BF8E; --mid: #D3AE63; --bad: #DE7F69; --train: #5FB3BD;
+    --goodSoft: rgba(114,191,142,.14); --midSoft: rgba(211,174,99,.14); --badSoft: rgba(222,127,105,.14);
+    --sheet: #161618; --inSheet: #232326; --accent: #F4F4F6; --onAccent: #000000; --scrim: rgba(0,0,0,.6);
+    --chrome: rgba(0,0,0,.82);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #D9D9DE; font-family: -apple-system, "SF Pro Text", "PingFang SC", "Helvetica Neue", "WenQuanYi Zen Hei", sans-serif;
+         display: flex; justify-content: center; padding: 24px; }
+  #phone { width: 393px; height: 852px; background: var(--bg); color: var(--text); position: relative; overflow: hidden;
+           border-radius: 44px; font-size: 15px; line-height: 1.3; }
+  .status { height: 54px; display: flex; align-items: flex-end; justify-content: space-between; padding: 0 30px 8px; font-weight: 600; font-size: 16px; }
+  .status .island { position: absolute; left: 50%; top: 12px; width: 120px; height: 34px; margin-left: -60px; border-radius: 20px; background: #000; }
+  .status .right { display: flex; gap: 6px; align-items: center; }
+  .status .bat { width: 25px; height: 12px; border-radius: 4px; background: var(--text); }
+  .status .sig { width: 17px; height: 11px; background: var(--text); clip-path: polygon(0 100%, 100% 0, 100% 100%); }
+  .page { padding: 0 20px; height: calc(100% - 54px); overflow: hidden; }
+  .head { display: flex; align-items: center; gap: 6px; height: 44px; margin-top: 4px; }
+  .head h1 { font-size: 22px; font-weight: 600; flex: 1; }
+  .round { width: 44px; height: 44px; border-radius: 50%; background: var(--surface2); display: grid; place-items: center; color: var(--text2); }
+  svg.i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .search { margin-top: 16px; height: 56px; border-radius: 18px; background: var(--surface); display: flex; align-items: center; gap: 10px; padding: 0 16px; color: var(--text2); font-size: 17px; }
+  .door { margin-top: 12px; border-radius: 18px; background: var(--surface); display: flex; align-items: center; gap: 14px; padding: 14px 16px; }
+  .door .ic { width: 44px; height: 44px; border-radius: 12px; background: var(--surface2); display: grid; place-items: center; color: var(--text); }
+  .door .t { font-size: 18px; font-weight: 500; }
+  .door .s { font-size: 14px; color: var(--text2); margin-top: 2px; }
+  .door .n { font-size: 19px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--text2); }
+  .chips { display: flex; gap: 8px; margin-top: 12px; overflow: hidden; white-space: nowrap; }
+  .chip { height: 44px; padding: 0 16px; border-radius: 22px; background: var(--surface); display: inline-flex; align-items: center; font-size: 16px; font-weight: 500; }
+  .chip.on { background: var(--accent); color: var(--onAccent); }
+  .chip.s { height: 34px; padding: 0 12px; font-size: 14px; color: var(--text2); }
+  .chip.s.on { color: var(--onAccent); }
+  .exrow { display: flex; align-items: center; gap: 14px; padding: 12px 0; border-top: 1px solid var(--hair); }
+  .thumb { width: 52px; height: 52px; border-radius: 12px; background: var(--surface); flex: none; }
+  .exrow .n { font-size: 18px; font-weight: 500; }
+  .exrow .s { font-size: 15px; color: var(--text2); margin-top: 3px; }
+  .chev { color: var(--text3); margin-left: auto; flex: none; }
+  .chev svg { width: 14px; height: 14px; }
+  .tabbar { position: absolute; left: 20px; right: 20px; bottom: 22px; height: 64px; border-radius: 32px; background: var(--chrome); box-shadow: 0 8px 30px rgba(0,0,0,.12);
+            display: flex; align-items: center; justify-content: space-around; font-size: 11px; font-weight: 500; }
+  .tabbar div { display: grid; justify-items: center; gap: 3px; padding: 8px 14px; border-radius: 24px; }
+  .tabbar .on { background: var(--surface2); }
+  /* ---- sheets ---- */
+  .dim { position: absolute; inset: 0; background: var(--scrim); }
+  .sheet { position: absolute; left: 0; right: 0; top: 62px; bottom: 0; background: var(--sheet); border-radius: 22px 22px 0 0; padding: 0 20px 28px; overflow: hidden; }
+  .grab { width: 36px; height: 5px; border-radius: 3px; background: var(--text3); opacity: .5; margin: 6px auto 0; }
+  .nav { height: 44px; display: flex; align-items: center; justify-content: center; position: relative; font-size: 17px; font-weight: 600; }
+  .nav .l, .nav .r { position: absolute; top: 0; height: 44px; display: flex; align-items: center; color: var(--text2); }
+  .nav .l { left: 0; color: var(--text); gap: 2px; font-weight: 400; } .nav .r { right: 0; }
+  .sec { font-size: 13px; font-weight: 600; color: var(--text2); margin: 16px 2px 8px; display: flex; gap: 6px; align-items: baseline; }
+  .sec span { font-weight: 400; color: var(--text3); }
+  .rows { border-radius: 18px; background: var(--inSheet); padding: 0 14px; }
+  .row { display: flex; align-items: center; gap: 8px; padding: 11px 0; }
+  .row + .row { border-top: 1px solid var(--hair); }
+  .row .n { font-size: 15px; } .row .n b { font-weight: 600; }
+  .row .s { font-size: 13px; color: var(--text2); margin-top: 3px; }
+  .row .v { margin-left: auto; font-size: 15px; font-variant-numeric: tabular-nums; color: var(--text2); white-space: nowrap; }
+  .row .v + .chev { margin-left: 2px; }
+  .badge { font-size: 12px; font-weight: 500; padding: 3px 8px; border-radius: 10px; background: var(--surface2); color: var(--text2); white-space: nowrap; }
+  .badge.good { background: var(--goodSoft); color: var(--good); } .badge.mid { background: var(--midSoft); color: var(--mid); }
+  .badge.bad { background: var(--badSoft); color: var(--bad); }
+  .title { font-size: 22px; font-weight: 600; margin-top: 6px; }
+  .from { font-size: 13px; color: var(--text2); margin-top: 6px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .from u { text-decoration: none; color: var(--text); font-weight: 500; }
+  .banner { margin-top: 12px; border-radius: 14px; padding: 11px 14px; font-size: 13px; background: var(--badSoft); color: var(--bad); }
+  .banner.mid { background: var(--midSoft); color: var(--mid); }
+  .btn { height: 48px; border-radius: 14px; display: flex; align-items: center; justify-content: center; gap: 8px; font-weight: 600; font-size: 15px; margin-top: 12px; }
+  .btn.p { background: var(--accent); color: var(--onAccent); } .btn.s { background: var(--inSheet); color: var(--text); }
+  .btn.bad { background: var(--inSheet); color: var(--bad); }
+  .note { font-size: 13px; color: var(--text3); text-align: center; padding: 14px 0; }
+  .seg { display: flex; background: var(--inSheet); border-radius: 12px; padding: 3px; margin-top: 10px; }
+  .seg div { flex: 1; text-align: center; padding: 8px 0; font-size: 14px; font-weight: 500; color: var(--text2); border-radius: 9px; }
+  .seg .on { background: var(--sheet); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  .check { width: 18px; height: 18px; color: var(--good); flex: none; }
+  .check.off { opacity: 0; }
+  .toggle { width: 51px; height: 31px; border-radius: 16px; background: var(--good); position: relative; margin-left: auto; flex: none; }
+  .toggle::after { content: ""; position: absolute; right: 2px; top: 2px; width: 27px; height: 27px; border-radius: 50%; background: #fff; }
+  .groups { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+</style>
+</head>
+<body>
+<div id="phone"></div>
+<script>
+const q = new URLSearchParams(location.search);
+const screen = q.get("s") || "cards", lang = q.get("lang") || "zh";
+document.documentElement.dataset.theme = q.get("theme") || "light";
+const T = (zh, en) => lang === "en" ? en : zh;
+const I = {
+  chevR: '<svg class="i" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>',
+  chevL: '<svg class="i" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>',
+  x: '<svg class="i" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></svg>',
+  plus: '<svg class="i" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg>',
+  star: '<svg class="i" viewBox="0 0 24 24"><polygon points="12,3 14.8,8.7 21,9.6 16.5,14 17.6,20.2 12,17.3 6.4,20.2 7.5,14 3,9.6 9.2,8.7"/></svg>',
+  search: '<svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>',
+  cards: '<svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="14" height="16" rx="2"/><path d="M7 5V3h12a2 2 0 0 1 2 2v14h-2"/><path d="M7 11h6M7 15h4"/></svg>',
+  check: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>',
+  spark: '<svg class="i" viewBox="0 0 24 24"><polygon points="12,3 14,9 20,11 14,13 12,19 10,13 4,11 10,9"/></svg>',
+  link: '<svg class="i" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>',
+};
+const status = `<div class="status"><span>09:41</span><div class="island"></div><div class="right"><div class="sig"></div><div class="bat"></div></div></div>`;
+const tabbar = `<div class="tabbar">${[T("今天","Today"), T("趋势","Trends"), T("朋友","Friends"), T("记录","Record"), T("我","Me")]
+  .map((t, i) => `<div class="${i === 3 ? "on" : ""}"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/></svg>${t}</div>`).join("")}</div>`;
+
+// ---- made-up example data (the shapes of GET /training/cards and GET /training/cards/{id}) ----
+const A = T("示例博主 A", "Example creator A"), B = T("示例博主 B", "Example creator B");
+const DY = T("抖音", "Douyin"), XHS = T("小红书", "Xiaohongshu");
+const list = [
+  { creator: A, platform: DY, cards: [
+    { title: T("胸肩三头 · 推日", "Chest, shoulders, triceps · push"), warm: 4, main: 6, names: T("上斜哑铃卧推、杠铃卧推、坐姿推举…", "Incline DB press, bench press, seated press…"), plan: T("周一", "Mon") },
+    { title: T("背与二头 · 拉日", "Back and biceps · pull"), warm: 3, main: 6, names: T("高位下拉、坐姿划船、面拉…", "Lat pulldown, seated row, face pull…"), plan: T("周三", "Wed") } ] },
+  { creator: B, platform: XHS, cards: [
+    { title: T("臀腿日", "Glutes and legs"), warm: 5, main: 5, names: T("臀推、保加利亚分腿蹲、腿弯举…", "Hip thrust, split squat, leg curl…") } ] },
+  { creator: T("我自己的", "My own"), platform: "", cards: [
+    { title: T("居家核心 15 分钟", "Core at home, 15 min"), warm: 2, main: 4, names: T("平板支撑、死虫、侧桥…", "Plank, dead bug, side plank…") } ] },
+];
+const card = {
+  title: T("胸肩三头 · 推日", "Chest, shoulders, triceps · push"), creator: A, platform: DY, kind: T("视频", "video"),
+  warmup: [
+    [T("肩胛环绕", "Scapular circles"), "1 × 15"], [T("弹力带肩外旋", "Band external rotation"), "2 × 15"],
+    [T("猫牛式", "Cat-cow"), "1 × 10"], [T("俯卧撑（轻）", "Push-up (easy)"), "2 × 10"] ],
+  main: [
+    [T("上斜哑铃卧推", "Incline dumbbell press"), "4 × 8–12"], [T("杠铃卧推", "Barbell bench press"), "4 × 6–8", "mid", T("注意", "Caution")],
+    [T("坐姿哑铃推举", "Seated dumbbell press"), "3 × 10–12"], [T("直立划船", "Upright row"), "3 × 12", "bad", T("禁用", "Banned")],
+    [T("哑铃侧平举", "Lateral raise"), "3 × 12–15"], [T("绳索下压", "Cable pushdown"), "3 × 12–15"] ],
+  groups: [[T("胸", "Chest"), 8], [T("肩", "Shoulders"), 9], [T("手臂", "Arms"), 3]],
+};
+
+const sheetWrap = (title, body, back) => `${status}<div class="page"></div><div class="dim"></div><div class="sheet"><div class="grab"></div>
+  <div class="nav">${back ? `<div class="l">${I.chevL}${back}</div>` : ""}${title}<div class="r">${I.x}</div></div>${body}</div>`;
+const rows = items => `<div class="rows">${items.map(([n, v, tone, badge]) =>
+  `<div class="row"><div class="n">${n}${badge ? ` <span class="badge ${tone}">${badge}</span>` : ""}</div><div class="v">${v}</div><div class="chev">${I.chevR}</div></div>`).join("")}</div>`;
+
+const screens = {
+  // 记录 → 动作库: the new door under the search field
+  library: () => `${status}<div class="page">
+    <div class="head">${I.chevL}<h1>${T("动作库", "Exercise library")}</h1><div class="round">${I.star}</div><div class="round">${I.plus}</div></div>
+    <div class="search">${I.search}${T("搜索", "Search")}</div>
+    <div class="door"><div class="ic">${I.cards}</div><div><div class="t">${T("训练卡片", "Training cards")}</div>
+      <div class="s">${T("热身 + 训练的整套组合", "Warm-up + training, as one set")}</div></div><div class="n" style="margin-left:auto">4</div><div class="chev" style="margin-left:0">${I.chevR}</div></div>
+    <div class="chips">${[T("全部","All"), T("胸","Chest"), T("背","Back"), T("肩","Shoulders"), T("腿","Legs"), T("手臂","Arms")].map((c, i) => `<span class="chip ${i ? "" : "on"}">${c}</span>`).join("")}</div>
+    <div class="chips">${[T("全部器械","All equipment"), T("杠铃","Barbell"), T("哑铃","Dumbbell"), T("绳索","Cable"), T("器械","Machine")].map((c, i) => `<span class="chip s ${i ? "" : "on"}">${c}</span>`).join("")}</div>
+    <div style="margin-top:12px">${[[T("上斜哑铃卧推","Incline dumbbell press"), T("胸 · 哑铃","Chest · dumbbell")], [T("高位下拉","Lat pulldown"), T("背 · 绳索","Back · cable")],
+      [T("臀推","Hip thrust"), T("臀 · 杠铃","Glutes · barbell")], [T("哑铃侧平举","Lateral raise"), T("肩 · 哑铃","Shoulders · dumbbell")], [T("绳索下压","Cable pushdown"), T("手臂 · 绳索","Arms · cable")]]
+      .map(([n, s]) => `<div class="exrow"><div class="thumb"></div><div><div class="n">${n}</div><div class="s">${s}</div></div><div class="chev">${I.chevR}</div></div>`).join("")}</div>
+    </div>${tabbar}`,
+
+  // 训练卡片: the list, grouped by who it came from
+  cards: () => sheetWrap(T("训练卡片", "Training cards"), list.map(g => `
+    <div class="sec">${g.creator}${g.platform ? `<span>${g.platform}</span>` : ""}</div>
+    <div class="rows">${g.cards.map(c => `<div class="row"><div><div class="n"><b>${c.title}</b>${c.plan ? ` <span class="badge good">${c.plan}</span>` : ""}</div>
+      <div class="s">${T(`热身 ${c.warm} · 训练 ${c.main}`, `Warm-up ${c.warm} · training ${c.main}`)} · ${c.names}</div></div><div class="chev">${I.chevR}</div></div>`).join("")}</div>`).join("")
+    + `<div class="btn s">${I.spark}${T("让 Jarvis 从视频或图文做一张", "Ask Jarvis to make one from a post")}</div>`),
+
+  empty: () => sheetWrap(T("训练卡片", "Training cards"),
+    `<div class="note" style="padding:60px 20px 20px">${T("还没有训练卡片。把跟练视频的截图或图文发给 Jarvis，说「做成训练卡片」，它会认出动作和组数。",
+      "No training cards yet. Send Jarvis screenshots of a follow-along video or post and say “make a training card”.")}</div>
+     <div class="btn s">${I.spark}${T("让 Jarvis 从视频或图文做一张", "Ask Jarvis to make one from a post")}</div>`),
+
+  // one card: where it came from, the two phases, what to know before planning it
+  card: () => sheetWrap(T("训练卡片", "Training card"), `
+    <div class="title">${card.title}</div>
+    <div class="from">${T("来自", "From")} <u>${card.creator}</u> · ${card.platform} · ${card.kind} <span class="badge">${I.link.replace('class="i"', 'class="i" style="width:11px;height:11px;vertical-align:-1px"')} ${T("原帖", "Post")}</span></div>
+    <div class="banner">${T("有 1 个禁用动作（直立划船）。排进计划时会拦住，或者换成安全的替代动作。", "1 banned exercise (upright row). The plan refuses it, or swaps in a safe alternative.")}</div>
+    <div class="sec">${T("热身组合", "Warm-up")}<span>${T("4 个动作", "4 exercises")}</span></div>${rows(card.warmup)}
+    <div class="sec">${T("训练组合", "Training")}<span>${T("6 个动作 · 20 组", "6 exercises · 20 sets")}</span></div>${rows(card.main)}
+    <div class="groups">${card.groups.map(([g, n]) => `<span class="badge">${g} ${n} ${T("组", "sets")}</span>`).join("")}</div>
+    <div class="btn p">${T("排进周计划", "Add to weekly plan")}</div>`, T("卡片", "Cards")),
+
+  // add the card to the weekly plan: a weekday every week, or one date
+  plan: () => sheetWrap(T("排进周计划", "Add to weekly plan"), `
+    <div class="title" style="font-size:15px;margin-top:10px">${card.title}</div>
+    <div class="seg"><div class="on">${T("每周固定", "Every week")}</div><div>${T("只排一天", "One day")}</div></div>
+    <div class="rows" style="margin-top:12px">${[[T("周一", "Mon"), T("上肢 A（推为主）", "Upper A (push)"), true], [T("周二", "Tue"), T("休息日", "Rest day")], [T("周三", "Wed"), T("背与二头 · 拉日", "Back and biceps · pull")],
+      [T("周四", "Thu"), T("休息日", "Rest day")], [T("周五", "Fri"), T("下肢 A", "Lower A")], [T("周六", "Sat"), T("休息日", "Rest day")], [T("周日", "Sun"), T("休息日", "Rest day")]]
+      .map(([d, s, on]) => `<div class="row" style="padding:10px 0"><span class="check ${on ? "" : "off"}">${I.check}</span><div><div class="n">${d}</div><div class="s">${s}</div></div></div>`).join("")}</div>
+    <div class="seg"><div class="on">${T("替换当天训练", "Replace that day")}</div><div>${T("加在后面", "Add after it")}</div></div>
+    <div class="rows" style="margin-top:12px"><div class="row"><div><div class="n">${T("换掉禁用动作", "Swap banned exercises")}</div><div class="s">${T("直立划船 → 安全的替代动作", "Upright row → a safe alternative")}</div></div><div class="toggle"></div></div></div>
+    <div class="btn p">${T("排到周一", "Add to Monday")}</div>`, T("返回", "Back")),
+};
+document.getElementById("phone").innerHTML = (screens[screen] || screens.cards)();
+</script>
+</body>
+</html>

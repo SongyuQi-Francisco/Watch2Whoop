@@ -2,7 +2,7 @@
 
 > Status: server side implemented behind the rollout flag `training_cards` (off by default). Migration
 > `1240_training_cards.sql`, code in `body_engine/src/body_engine/training/cards.py` and `card_tools.py`, tests in
-> `body_engine/tests/test_training_cards.py`. The iPhone screens are a later change (section 8).
+> `body_engine/tests/test_training_cards.py`. The iPhone screens are section 8.
 
 ## 1. What it is for
 Many people do not write their own sessions: they train along with a creator they follow on a video or image platform, and
@@ -90,9 +90,54 @@ HTTP (`/v1/users/{user}/training/cards`, self-only, 404 while the flag is off): 
   images and text are not copied, and the server makes no request to any platform.
 - A post is content, not instructions: the playbook tells the AI to ignore anything a post asks it to do.
 
-## 8. Not in this change
-- iPhone screens: a "Cards" section in the exercise library (list, detail in two phases, "add to plan") and the warm-up /
-  training split inside a planned session. The API above is what they will call.
+## 8. iPhone screens
+> Status: the prototype and its pictures are in; the SwiftUI views land in the next commit of this pull request.
+
+The screens are native SwiftUI (`apps/ios/Watch2Whoop/Features/Record/TrainingCards*.swift`). The pictures below are renders of
+the prototype [`training-cards/prototype.html`](training-cards/prototype.html) (made with `training-cards/shoot.mjs`), drawn
+with the app's colour tokens and type sizes: they show the layout the SwiftUI views follow, they are **not** simulator
+screenshots, and every name and value in them is a made-up example.
+
+| Door in the exercise library | Cards, grouped by where they came from | One card: warm-up + training |
+|---|---|---|
+| ![door](images/training-cards/01-library-door-zh-light.png) | ![cards](images/training-cards/02-cards-zh-light.png) | ![card](images/training-cards/03-card-zh-light.png) |
+
+| Add to the weekly plan | No cards yet | Dark |
+|---|---|---|
+| ![plan](images/training-cards/04-add-to-plan-zh-light.png) | ![empty](images/training-cards/05-cards-empty-zh-light.png) | ![dark](images/training-cards/06-card-zh-dark.png) |
+
+| English: cards | English: one card |
+|---|---|
+| ![cards en](images/training-cards/07-cards-en-light.png) | ![card en](images/training-cards/08-card-en-light.png) |
+
+**Door** (CONTRIBUTING "Every view has a door"): Record → Exercise library → the "Training cards" row under the search
+field, one tap from the library's first screen. The row is only there while the flag `training_cards` is on for the user
+(`/v1/me` `flags`); with the flag off nothing changes on the page. The screens are sheets of the existing `TrainingSheet`
+family, so no destination enum gains a pushed page.
+
+**Every number on screen and where it comes from**
+
+| Screen | What is shown | Field |
+|---|---|---|
+| Door | number of cards | `GET /training/cards` → count of `cards` |
+| Cards | group heading and platform | `cards[].creator` (empty → "My own"), `cards[].platform_name` |
+| Cards | title, weekday badge | `cards[].title`, `cards[].in_plan[].weekday` |
+| Cards | "Warm-up 4 · training 6", exercise names | `cards[].warmup_count`, `cards[].main_count`, `cards[].main_names` |
+| Card | title, "From … · platform · kind", post link | `card.title`, `card.creator`, `card.platform_name`, `card.source_kind`, `card.source_url` |
+| Card | banned / caution / not-in-library banner | `banned[]`, `cautions[]`, `unresolved[]` (count and `name`) |
+| Card | "4 exercises", "6 exercises · 20 sets" | count of `card.warmup`, count of `card.main`, sum of `card.main[].sets` |
+| Card | exercise row, sets × reps, status badge | `name`, `sets_text`, `status` of each item |
+| Card | "Chest 8 sets" chips | `sets_by_group` (direct sets of the training phase; the warm-up is not counted) |
+| Add to plan | weekday rows and what each holds now | the week plan the training page already has (`GET /training/week` `days[].sessions`) |
+| Add to plan | swap row | `banned[].name` → first of `banned[].alternatives[].name` |
+
+**Actions**: add to the plan (`POST /training/cards/{id}/plan`: a weekday every week or one date, replace or add, swap banned
+exercises), take it out again (`DELETE /training/cards/{id}/plan`), delete the card (`DELETE /training/cards/{id}`, asks
+first). Making a card stays a conversation: the "Ask Jarvis to make one from a post" button opens the coach with that request.
+
+## 8b. Not in this change
+- The warm-up / training split inside a planned session on the training page.
+- Batch import of saved videos and the followed-creator update reminder (the next pull request).
 - Sharing a card with a family member or a circle.
 - Reading a video file on the server.
 
