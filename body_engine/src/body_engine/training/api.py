@@ -7,6 +7,7 @@ Authorization:
 - Add to plan (`/plan/add-options`, `/plan/add-exercise`, rollout flag exercise_add_to_plan, issue #154) is self-only.
 - Hevy import (`/import/hevy`, rollout flag hevy_import, issue #161) is self-only; uploading needs `write`.
 - Remove a planned exercise (`/plan/remove-exercise`, `/plan/restore-exercise`, issue #172; no flag) is self-only.
+- Training cards (`/cards`, rollout flag training_cards, docs/training-cards.md): self-only, nobody else ever sees them.
 - Write endpoints (`PUT /plan`, `POST /plan/swap`) are self-only and require `write` token scope (plus `X-Body-Web: 1` for cookie sessions, enforced globally).
 """
 from datetime import date, datetime
@@ -20,7 +21,7 @@ from .. import auth, deps, sparky_client
 from ..records.api import _owner, _self, current_user, get_conn
 from ..i18n import L
 from ..rollout import flags
-from . import catalog, custom, favorites, goals, hevy_import, history, loads, manual, muscle_load, plan_add, plan_remove, plans, session_log
+from . import card_plans, cards, catalog, custom, favorites, goals, hevy_import, history, loads, manual, muscle_load, plan_add, plan_remove, plans, session_log
 from . import params as P
 
 router = APIRouter(prefix="/v1/users/{user}/training", tags=["training"])
@@ -654,3 +655,157 @@ def delete_custom_exercise(user: str, cid: int, conn=Depends(get_conn), viewer=D
         return custom.delete(conn, uid, cid)
     except LookupError as e:
         raise HTTPException(404, str(e))
+
+
+# ---------------------------------------------------------------- training cards (docs/training-cards.md, rollout flag training_cards)
+CARDS = [Depends(flags.require("training_cards"))]
+
+
+class CardExerciseIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    exercise: str = Field(min_length=1, max_length=P.CARD_MAX_TEXT)   # a slug or a name; "A + B" = a superset
+    sets: int | None = Field(default=None, ge=1, le=20)
+    rep_low: int | None = Field(default=None, ge=1, le=100)
+    rep_high: int | None = Field(default=None, ge=1, le=100)
+    rest_sec: int | None = Field(default=None, ge=0, le=600)
+    duration_sec: int | None = Field(default=None, ge=1, le=7200)
+    note: str | None = Field(default=None, max_length=P.CARD_MAX_ITEM_NOTE)
+    clip_start_sec: int | None = Field(default=None, ge=0, le=P.CARD_MAX_CLIP_AT_SEC)   # the creator's explanation: seconds in
+    clip_end_sec: int | None = Field(default=None, ge=0, le=P.CARD_MAX_CLIP_AT_SEC)     # the user's saved video (the phone cuts it)
+    media_index: int | None = Field(default=None, ge=0, lt=P.CARD_MAX_MEDIA)            # or the picture of an image post
+    from_card_id: int | None = Field(default=None, ge=1)                                # the card this item was taken from
+
+
+class CardIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(min_length=1, max_length=P.CARD_MAX_TITLE)
+    focus: str | None = Field(default=None, max_length=P.CARD_MAX_TEXT)
+    creator: str | None = Field(default=None, max_length=P.CARD_MAX_TEXT)
+    platform: str | None = None
+    source_url: str | None = Field(default=None, max_length=P.CARD_MAX_URL)
+    source_kind: str | None = None
+    notes: str | None = Field(default=None, max_length=P.CARD_MAX_NOTES)
+    warmup: list[CardExerciseIn] = Field(default_factory=list, max_length=P.CARD_MAX_ITEMS["warmup"])
+    main: list[CardExerciseIn] = Field(min_length=1, max_length=P.CARD_MAX_ITEMS["main"])
+
+
+class CardToPlanIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    day_of_week: int | None = Field(default=None, ge=1, le=7)   # that weekday of the weekly plan, every week
+    day: date | None = None                                     # or one date only
+    mode: Literal["replace", "add"] = "replace"
+    auto_swap_banned: bool = False
+    sync_sparky: bool = True
+
+
+def _own_cards(conn, viewer, user: str) -> int:
+    owner_id = _owner(conn, viewer, user, "training")
+    if owner_id != viewer["id"]:
+        raise HTTPException(403, L("训练卡片只能看自己的", "Training cards are private"))
+    return owner_id
+
+
+def _card_call(fn, *args, **kw):
+    try:
+        return fn(*args, **kw)
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except PermissionError as e:   # a banned exercise in the card: 409 with the alternatives, like add-exercise
+        raise HTTPException(409, str(e))
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
+@router.get("/cards", dependencies=CARDS)
+def list_training_cards(user: str, creator: str | None = Query(None, max_length=80), q: str | None = Query(None, max_length=80),
+                        conn=Depends(get_conn), viewer=Depends(current_user)):
+    """The user's training cards (one short row each) and the platform / source keys a form may use. Self-only."""
+    uid = _own_cards(conn, viewer, user)
+    return {"cards": cards.list_cards(conn, uid, creator=creator, q=q),
+            "platforms": [{"key": k, "name": L(*v)} for k, v in P.CARD_PLATFORMS.items()],
+            "source_kinds": list(P.CARD_SOURCE_KINDS)}
+
+
+@router.get("/cards/{cid}", dependencies=CARDS)
+def get_training_card(user: str, cid: int, conn=Depends(get_conn), viewer=Depends(current_user)):
+    """One card: both phases resolved against the exercise library now, its checks and where the weekly plan holds it."""
+    return _card_call(cards.get, conn, _own_cards(conn, viewer, user), cid)
+
+
+@router.post("/cards", dependencies=CARDS)
+def create_training_card(user: str, body: CardIn, conn=Depends(get_conn), viewer=Depends(current_user)):
+    return _card_call(cards.save, conn, _self(viewer, user), body.model_dump(), created_by="manual")
+
+
+@router.put("/cards/{cid}", dependencies=CARDS)
+def replace_training_card(user: str, cid: int, body: CardIn, conn=Depends(get_conn), viewer=Depends(current_user)):
+    return _card_call(cards.save, conn, _self(viewer, user), {**body.model_dump(), "card_id": cid}, created_by="manual")
+
+
+@router.delete("/cards/{cid}", dependencies=CARDS)
+def delete_training_card(user: str, cid: int, conn=Depends(get_conn), viewer=Depends(current_user)):
+    return _card_call(cards.delete, conn, _self(viewer, user), cid)
+
+
+@router.post("/cards/{cid}/plan", dependencies=CARDS)
+def add_training_card_to_plan(user: str, cid: int, body: CardToPlanIn, conn=Depends(get_conn), viewer=Depends(current_user)):
+    """Put the card on a weekday of the weekly plan (every week) or on one date. A banned exercise is refused with 409."""
+    return _card_call(cards.add_to_plan, conn, _self(viewer, user), cid, day_of_week=body.day_of_week, day=body.day, mode=body.mode,
+                      auto_swap_banned=body.auto_swap_banned, sync_sparky=body.sync_sparky)
+
+
+class CardPlanDayIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    card_id: int = Field(ge=1)
+    day_of_week: int | None = Field(default=None, ge=1, le=7)
+
+
+class CardPlanIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=P.CARD_MAX_TITLE)
+    creator: str = Field(min_length=1, max_length=P.CARD_MAX_TEXT)
+    platform: str | None = None
+    notes: str | None = Field(default=None, max_length=P.CARD_MAX_NOTES)
+    days: list[CardPlanDayIn] = Field(min_length=1, max_length=P.CARD_PLAN_MAX_DAYS)
+
+
+class FollowPlanIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    weekdays: list[int] | None = Field(default=None, max_length=P.CARD_PLAN_MAX_DAYS)   # the user's weekdays, in the plan's order
+    auto_swap_banned: bool = False
+    sync_sparky: bool = True
+
+
+@router.get("/follow", dependencies=CARDS)
+def follow_along(user: str, conn=Depends(get_conn), viewer=Depends(current_user)):
+    """The follow-along page: the creators (their combos, plans, body parts, days a week, whether the week follows them) and
+    the user's own combos. Self-only."""
+    return card_plans.overview(conn, _own_cards(conn, viewer, user))
+
+
+@router.post("/card-plans", dependencies=CARDS)
+def create_card_plan(user: str, body: CardPlanIn, conn=Depends(get_conn), viewer=Depends(current_user)):
+    return _card_call(card_plans.save, conn, _self(viewer, user), body.model_dump(exclude_none=True), created_by="manual")
+
+
+@router.put("/card-plans/{pid}", dependencies=CARDS)
+def replace_card_plan(user: str, pid: int, body: CardPlanIn, conn=Depends(get_conn), viewer=Depends(current_user)):
+    return _card_call(card_plans.save, conn, _self(viewer, user), {**body.model_dump(exclude_none=True), "plan_id": pid}, created_by="manual")
+
+
+@router.delete("/card-plans/{pid}", dependencies=CARDS)
+def delete_card_plan(user: str, pid: int, conn=Depends(get_conn), viewer=Depends(current_user)):
+    return _card_call(card_plans.delete, conn, _self(viewer, user), pid)
+
+
+@router.post("/card-plans/{pid}/follow", dependencies=CARDS)
+def follow_card_plan(user: str, pid: int, body: FollowPlanIn, conn=Depends(get_conn), viewer=Depends(current_user)):
+    """Follow a creator's plan: a new weekly plan with its combos on their weekdays. A banned exercise is refused with 409."""
+    return _card_call(card_plans.follow, conn, _self(viewer, user), pid, on=body.weekdays, auto_swap_banned=body.auto_swap_banned,
+                      sync_sparky=body.sync_sparky)
+
+
+@router.delete("/cards/{cid}/plan", dependencies=CARDS)
+def remove_training_card_from_plan(user: str, cid: int, day_of_week: int | None = Query(None, ge=1, le=7), day: date | None = None,
+                                   conn=Depends(get_conn), viewer=Depends(current_user)):
+    return _card_call(cards.remove_from_plan, conn, _self(viewer, user), cid, day_of_week=day_of_week, day=day)
