@@ -1,11 +1,13 @@
 # Follow-along training (training cards)
 
-> Status: the card itself is implemented on the server behind the rollout flag `training_cards` (off by default): migration
-> `1240_training_cards.sql`, code in `body_engine/src/body_engine/training/cards.py` and `card_tools.py`, tests in
-> `body_engine/tests/test_training_cards.py`. **The screens were redesigned on 2026-12-13** (section 8): the entry is now the
-> creators the user follows, not the exercise library. Section 8 is the agreed-on-paper layout (prototype pictures); what
-> section 8 marks "to build" is not in the code yet, and the SwiftUI in this branch still draws the previous layout until
-> it is replaced.
+> Status: implemented behind the rollout flag `training_cards` (off by default). Server: migrations
+> `1240_training_cards.sql` and `1245_training_card_plans.sql`, code in `body_engine/src/body_engine/training/cards.py`,
+> `card_plans.py` and `card_tools.py`, tests in `body_engine/tests/test_training_cards.py` and `test_card_plans.py`.
+> iPhone: the screens of section 8 (redesigned on 2026-12-13: the entry is the creators the user follows, not the exercise
+> library) are built in SwiftUI under `apps/ios/Watch2Whoop/Features/Record/` (`FollowPage`, `TrainingCardsView`,
+> `CardExplainView`, `TrainingClipStore`), tests in `TrainingCardTests`. Getting a creator's posts in and cutting the clips
+> is the next pull request (section 8b); until it lands a combo has cues but no clip. The pictures in section 8 are
+> prototype renders, not simulator screenshots.
 
 ## 1. What it is for
 Many people do not write their own sessions: they train along with a creator they follow on a video or image platform, and
@@ -100,11 +102,15 @@ user can move a combo to another day before confirming, and switch to another pl
 `created_by` (`ai` / `manual`). Limits and defaults are in `training/params.py` (`CARD_*`). A second card with the same title
 and creator is refused: saving the same post twice is an update.
 
-To build with the redesign (same migration number while this pull request is open, since nothing is deployed):
-- item fields `clip_start_sec`, `clip_end_sec`, `media_index`, `from_card_id` (section 3b);
-- `training_card_plans`: `user_id`, `creator`, `platform`, `name`, `per_week`, `days` (JSON: ordered `{card_id, weekday?}`),
-  `followed_at` (set while the weekly plan follows it). A creator's plan is read from a post the same way a card is, or
-  put together by the AI from that creator's combos;
+Added with the redesign:
+- item fields `clip_start_sec`, `clip_end_sec`, `media_index`, `from_card_id` (section 3b), inside the same JSON arrays
+  (`plans.CARD_ITEM_MARKS`; no schema change). They are copied into the weekly plan with the item, so today's session
+  knows which combo an exercise came from;
+- `training_card_plans` (migration 1245): `user_id`, `creator`, `platform`, `name`, `notes`, `days` (JSON: ordered
+  `{card_id, day_of_week?}`, 1 to 7 entries), `followed_plan_id` + `followed_at` (the weekly plan written when the user
+  followed it; the creator's plan reads as "following" only while that weekly plan is the active one). Days a week
+  (`per_week`) is the length of `days`, not a column. A creator's plan is read from a post the same way a card is, or put
+  together by the AI from that creator's combos; each day is one of the user's own cards;
 - a creator is not a table here: the list is the distinct `creator` + `platform` of the user's cards (the followed-creator
   record with its profile link and reminder is the next pull request).
 
@@ -119,9 +125,23 @@ AI tools (group `training_cards`, reached through `find_tools`; scope `training`
 | `add_card_to_plan` | yes | a weekday every week, or one date |
 | `remove_card_from_plan` | yes, asks first | the card stays |
 | `delete_training_card` | yes, asks first | what is already scheduled stays |
+| `save_card_plan` | yes | a creator's plan: name + its combos in order; replace with `plan_id` |
+| `follow_card_plan` | yes | each combo to its weekday (`weekdays`, or the default spread of `CARD_PLAN_WEEKDAYS`); the other days rest |
+| `delete_card_plan` | yes, asks first | the combos and the weekly plan stay |
 
-HTTP (`/v1/users/{user}/training/cards`, self-only, 404 while the flag is off): `GET` list, `POST` create, `GET / PUT / DELETE
-/{id}`, `POST / DELETE /{id}/plan`. A banned exercise answers 409, a bad value 422, an unknown or someone else's card 404.
+All nine are also given to the built-in AI (the in-app chat without the user's own key) while the flag is on for that
+user (`card_tools.built_in_extra`), so "My combo" works for everyone; the cost is a longer tool list on those turns
+(`ai/params.py` `GROUP_BUDGET_CHARS`). Reading a video or pictures still needs a model that takes images.
+
+HTTP (`/v1/users/{user}/training/…`, self-only, 404 while the flag is off):
+- `cards`: `GET` list, `POST` create, `GET / PUT / DELETE /{id}`, `POST / DELETE /{id}/plan`;
+- `follow`: `GET`, the one read behind the 跟练 page: `creators[]` (each with its `cards`, `plans`, `groups`, `per_week`,
+  `following`; the followed one first), `mine[]` (cards with no creator), `platforms[]`;
+- `card-plans`: `POST` create, `PUT / DELETE /{id}`, `POST /{id}/follow` (`weekdays`: one distinct weekday per plan day,
+  in the plan's order).
+
+A banned exercise answers 409, a bad value 422, an unknown or someone else's card or plan 404. `GET /training/session`
+exercises carry `phase`, `card_id`, `from_card_id` and the clip marks of the item they were copied from.
 
 ## 7. Privacy and third-party content
 - Cards are private: every query filters by `user_id`, a training share does not show them, and another user's card id
@@ -170,19 +190,23 @@ screenshots, the creators are fictional and every value is a made-up example.
 | Combo | Where it is from, the post link, warm-up and training; each exercise with its still, cue, sets × reps and restriction badge; "Add to weekly plan" pinned at the bottom | a combo row (creator screen, My combos) |
 | Explanation | The clip (played from the phone's own copy), sets and rest, the cues, "Open the post", "Library entry" | an exercise row of a combo; and during training, the first row of the set editor |
 | During training | Today's session names the creator it follows; an exercise that came from a combo shows its still, and its set editor opens with "Watch the creator's clip" | Record → Training → the set ring (as today) |
-| My combo | The Jarvis chat with the request prefilled; the draft is shown as a card in the conversation and is saved only by its button | "Ask Jarvis to build a combo" on 跟练 |
+| My combo | The Jarvis chat with the request prefilled; Jarvis shows the draft in the conversation (`propose_training_card`) and saves it only after the user says yes | "Ask Jarvis to build a combo" on 跟练 |
 | Add to weekly plan | One combo to a weekday every week or to one date (unchanged from the first version) | "Add to weekly plan" on a combo |
 
-**What changes in the app** (to build, replacing `TrainingCardsView.swift` of the first version):
-- `TrainingRoot`: the third face becomes 跟练 while the flag is on (`RecordRoute.follow`, in `apps/ios/reachability.json`);
-  the library page keeps a door from the last row of 跟练.
-- The creator, plan, combo and explanation screens are sheets of the `TrainingSheet` family, as the first version's were.
-- `TrainingClipStore`: the phone-side store of clips and stills (app storage, per account, removed with the card);
-  nothing in it is uploaded.
-- The set editor of the session page gains the clip row when the planned exercise carries a `card_id`.
-- The built-in AI needs the card tools that write no media (`get_training_cards`, `propose_training_card`,
-  `save_training_card`, `add_card_to_plan`) for "My combo" to work without the user's own AI key. Reading a video stays
-  with the user's own AI.
+**What changed in the app** (built; the first version's list page and its door on the library page are gone):
+- `TrainingRoot`: the third face is 跟练 while the flag is on (`RecordRoute.follow` → `FollowPage`, listed in
+  `apps/ios/reachability.json`); the library page keeps a door from the last row of 跟练, and is the face itself while the
+  flag is off.
+- The creator, combo and explanation screens are sheets of the `TrainingSheet` family (`.creator`, `.combo`, `.explain`;
+  views `CreatorView`, `FollowPlanView`, `TrainingCardView`, `CardExplainView`, `CardToPlanView`).
+- `TrainingClipStore`: the phone-side store of clips and stills (`training-clips/<card id>/` in the account's own
+  folder, removed with the card and pruned against the server's list); nothing in it is uploaded. This change only reads
+  it: the explanation page plays the clip when the phone has one and otherwise shows the cue and the link to the post.
+  What writes it (cutting the saved video) is the next pull request.
+- The session page names the creator it follows, and the set editor of an exercise that came from a combo opens with
+  "Watch the creator's clip" (`PlannedExercise.explainCardId`).
+- "Ask Jarvis to build a combo" opens the Jarvis chat with the request prefilled; the built-in AI has the card tools
+  (section 6).
 
 **Every number on screen and where it comes from**
 
@@ -202,7 +226,7 @@ screenshots, the creators are fictional and every value is a made-up example.
 
 **Actions**: follow a plan (`POST /training/card-plans/{id}/follow`), add one combo to the plan and take it out
 (`POST` / `DELETE /training/cards/{id}/plan`), delete a combo (asks first; what is in the plan stays). Making a combo is a
-conversation with Jarvis; getting a creator's posts in is section 10 (the next pull request).
+conversation with Jarvis; getting a creator's posts in is the next pull request (section 8b).
 
 ## 8b. Not in this change
 - Getting a creator's posts in (a link, a saved video, picture posts), cutting the clips, the followed-creator record and

@@ -3,8 +3,11 @@ import SwiftUI
 /// The sheets of 记录 → 训练, each with its own navigation (library → exercise → alternative, muscle → exercise).
 enum TrainingSheet: Identifiable {
   case library, custom, split, goals, log
-  /// 动作库 → 训练卡片 (flag `training_cards`).
-  case cards
+  /// 跟练 (flag `training_cards`): a creator (by the server's key), one combo (id, title), a creator's explanation of
+  /// one exercise of a combo.
+  case creator(String)
+  case combo(Int, String)
+  case explain(card: Int, slug: String)
   case exercise(String)
   case muscle(MuscleLoad.Muscle, MuscleLoad.Range)
   case planDay(String)
@@ -14,7 +17,9 @@ enum TrainingSheet: Identifiable {
     switch self {
     case .library: return "library"
     case .custom: return "custom"
-    case .cards: return "cards"
+    case .creator(let k): return "creator:\(k)"
+    case .combo(let id, _): return "combo:\(id)"
+    case .explain(let card, let slug): return "explain:\(card):\(slug)"
     case .split: return "split"
     case .goals: return "goals"
     case .log: return "log"
@@ -25,14 +30,18 @@ enum TrainingSheet: Identifiable {
     }
   }
 
-  /// Debug screenshots (`W2W_DEV_TRAINING`, RecordDevShot): library, custom, cards, split, goals, log, exercise:<slug>, plan:<date>,
-  /// muscle:<key>.
+  /// Debug screenshots (`W2W_DEV_TRAINING`, RecordDevShot): library, custom, split, goals, log, exercise:<slug>, plan:<date>,
+  /// muscle:<key>, creator:<key>, combo:<id>, explain:<card id>:<slug>.
   static func dev(_ value: String, muscle: MuscleLoad?) -> TrainingSheet? {
     let parts = value.split(separator: ":", maxSplits: 1).map(String.init)
     switch parts.first {
     case "library": return .library
     case "custom": return .custom
-    case "cards": return .cards
+    case "creator": return parts.count > 1 ? .creator(parts[1]) : nil
+    case "combo": return parts.count > 1 ? Int(parts[1]).map { TrainingSheet.combo($0, "") } : nil
+    case "explain":
+      let p = parts.count > 1 ? parts[1].split(separator: ":", maxSplits: 1).map(String.init) : []
+      return p.count == 2 ? Int(p[0]).map { TrainingSheet.explain(card: $0, slug: p[1]) } : nil
     case "split": return .split
     case "goals": return .goals
     case "log": return .log
@@ -68,7 +77,9 @@ struct TrainingSheetHost: View {
       switch start {
       case .library: ExerciseLibraryView(nav: nav)
       case .custom: CustomExercisesView(nav: nav)
-      case .cards: TrainingCardsView(nav: nav)
+      case .creator(let key): CreatorView(nav: nav, key: key)
+      case .combo(let id, let title): TrainingCardView(nav: nav, id: id, title: title)
+      case .explain(let card, let slug): CardExplainView(nav: nav, cardId: card, slug: slug)
       case .split: SplitPickerView(nav: nav)
       case .goals: TrainingGoalsView(nav: nav)
       case .log: TrainingLogView(nav: nav)

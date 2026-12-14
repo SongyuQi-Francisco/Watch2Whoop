@@ -118,16 +118,17 @@ struct RecordTab: View {
     case .history: TrainingHistoryPage(store: training, toast: $toast)
     case .library: LibraryPage(store: training, toast: $toast)
     case .week: TrainingWeekPage(store: training, toast: $toast)
+    case .follow: FollowPage(store: training, toast: $toast, push: push)
     }
   }
 
-  /// Debug screenshots (RecordDevShot): segment, a page of 训练 (`W2W_DEV_RECORD_PAGE=session|muscles|history|library|week`),
+  /// Debug screenshots (RecordDevShot): segment, a page of 训练 (`W2W_DEV_RECORD_PAGE=session|muscles|history|library|week|follow`),
   /// a health record sheet, a scroll position.
   private func devShot(_ proxy: ScrollViewProxy) async {
     if let s = RecordDevShot.value("W2W_DEV_RECORD").flatMap(Segment.init(rawValue:)) { segment = s }
     if let p = RecordDevShot.value("W2W_DEV_RECORD_PAGE") {
       let routes: [String: RecordRoute] = ["session": .session, "muscles": .muscles, "all": .allMuscles, "history": .history,
-                                           "library": .library, "week": .week]
+                                           "library": .library, "week": .week, "follow": .follow]
       if let r = routes[p], path.isEmpty { path = [r] }
     }
     if let h = RecordDevShot.value("W2W_DEV_HEALTH")?.split(separator: ":").first.flatMap({ MeSheet.RecordKind(rawValue: String($0)) }) {
