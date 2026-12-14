@@ -21,6 +21,7 @@ struct CreatorView: View {
   let key: String
   /// The body part the combos are filtered by ("" = all).
   @State private var group = ""
+  @Environment(\.openURL) private var openURL
 
   var body: some View {
     let c = nav.store.follow?.creator(key)
@@ -44,7 +45,16 @@ struct CreatorView: View {
         }
         Spacer(minLength: 4)
         if c.following { Badge(label: tr("正在跟练", "Following"), tone: .good) }
+        if nav.store.follow?.importing != nil {
+          // the followed-creator record: platform, profile link, reminder
+          NavigationLink { CreatorEditView(nav: nav, creator: c, pushed: true) } label: {
+            Text(c.record == nil ? tr("关注", "Follow") : tr("编辑", "Edit")).font(Typo.bodyStrong).foregroundColor(Palette.text)
+              .padding(.horizontal, 12).frame(minHeight: 44).contentShape(Rectangle())
+          }
+          .buttonStyle(PressScale())
+        }
       }
+      if let limits = nav.store.follow?.importing { posts(c, limits) }
       if !c.plans.isEmpty {
         sheetSection(tr("训练计划", "Plans"), tr("博主推荐的频率和顺序", "The creator's days and order"))
         SheetRows {
@@ -73,6 +83,38 @@ struct CreatorView: View {
             comboRow(card)
           }
         }
+      }
+    }
+  }
+
+  /// Flag `card_import`: the door to adding a post, and the reminder to look for new ones (the profile opens on the
+  /// phone; the server never reads it).
+  @ViewBuilder private func posts(_ c: FollowCreator, _ limits: ImportLimits) -> some View {
+    if let r = c.record, r.due { Banner(text: r.dueNote, tone: .mid) }
+    NavigationLink { AddPostView(nav: nav, creator: c, limits: limits) } label: {
+      HStack(spacing: 8) {
+        Icon(.plus, size: 18)
+        Text(tr("导入新帖子", "Import a post")).font(Typo.bodyStrong)
+      }
+      .foregroundColor(Palette.onAccent)
+      .frame(maxWidth: .infinity, minHeight: 48)
+      .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Palette.accent))
+    }
+    .buttonStyle(PressScale())
+    if let url = c.record?.profileURL {
+      SecondaryButton(icon: .externalLink, title: tr("去主页看看", "Open the profile"), background: Palette.inSheet) { openURL(url) }
+    }
+    if let r = c.record, r.due {
+      SecondaryButton(icon: .check, title: tr("看过了，没有新的", "Looked, nothing new"), background: Palette.inSheet) { looked(r.id) }
+    }
+  }
+
+  private func looked(_ id: Int) {
+    Task {
+      if let error = await nav.store.creatorChecked(id) {
+        nav.say(Toast(error))
+      } else {
+        nav.say(Toast(tr("好，下次再提醒你", "Noted. I'll remind you next time")))
       }
     }
   }

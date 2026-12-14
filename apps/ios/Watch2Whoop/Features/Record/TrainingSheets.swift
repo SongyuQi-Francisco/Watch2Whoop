@@ -8,6 +8,8 @@ enum TrainingSheet: Identifiable {
   case creator(String)
   case combo(Int, String)
   case explain(card: Int, slug: String)
+  /// Following a new creator (flag `card_import`): name, platform, profile link, reminder.
+  case addCreator
   case exercise(String)
   case muscle(MuscleLoad.Muscle, MuscleLoad.Range)
   case planDay(String)
@@ -20,6 +22,7 @@ enum TrainingSheet: Identifiable {
     case .creator(let k): return "creator:\(k)"
     case .combo(let id, _): return "combo:\(id)"
     case .explain(let card, let slug): return "explain:\(card):\(slug)"
+    case .addCreator: return "add-creator"
     case .split: return "split"
     case .goals: return "goals"
     case .log: return "log"
@@ -31,7 +34,7 @@ enum TrainingSheet: Identifiable {
   }
 
   /// Debug screenshots (`W2W_DEV_TRAINING`, RecordDevShot): library, custom, split, goals, log, exercise:<slug>, plan:<date>,
-  /// muscle:<key>, creator:<key>, combo:<id>, explain:<card id>:<slug>.
+  /// muscle:<key>, creator:<key>, combo:<id>, explain:<card id>:<slug>, add-creator.
   static func dev(_ value: String, muscle: MuscleLoad?) -> TrainingSheet? {
     let parts = value.split(separator: ":", maxSplits: 1).map(String.init)
     switch parts.first {
@@ -42,6 +45,7 @@ enum TrainingSheet: Identifiable {
     case "explain":
       let p = parts.count > 1 ? parts[1].split(separator: ":", maxSplits: 1).map(String.init) : []
       return p.count == 2 ? Int(p[0]).map { TrainingSheet.explain(card: $0, slug: p[1]) } : nil
+    case "add-creator": return .addCreator
     case "split": return .split
     case "goals": return .goals
     case "log": return .log
@@ -80,6 +84,7 @@ struct TrainingSheetHost: View {
       case .creator(let key): CreatorView(nav: nav, key: key)
       case .combo(let id, let title): TrainingCardView(nav: nav, id: id, title: title)
       case .explain(let card, let slug): CardExplainView(nav: nav, cardId: card, slug: slug)
+      case .addCreator: CreatorEditView(nav: nav, creator: nil)
       case .split: SplitPickerView(nav: nav)
       case .goals: TrainingGoalsView(nav: nav)
       case .log: TrainingLogView(nav: nav)
