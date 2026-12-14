@@ -3,7 +3,8 @@ import SwiftUI
 /// Today's session (docs/design/2.0.1 `11-training`), pushed from the set ring: the ring and the bodies fill set by set,
 /// the done / planned sets, one row per exercise (its muscles, its sets as dots, the next set's weight × reps); a row opens
 /// the set editor (the 2.0.0 exercise card: reps · kg · done, add / remove a set, swap, how-to, remove from the plan).
-/// 「完成训练」 submits the day (the same draft + submit as before).
+/// 「完成训练」 submits the day (the same draft + submit as before). A session that came from a creator's combo (flag
+/// `training_cards`) says whose it is, and the set editor of its exercises opens the creator's explanation.
 struct TrainingSessionPage: View {
   @ObservedObject var store: TrainingStore
   @Binding var toast: Toast?
@@ -23,6 +24,7 @@ struct TrainingSessionPage: View {
     .trainingSheets(store: store, sheet: $sheet, toast: $toast)
     .sheet(item: Binding(get: { editing.map { Slug(slug: $0) } }, set: { editing = $0?.slug })) { ref in
       ExerciseEditSheet(store: store, slug: ref.slug, close: { editing = nil }, guide: { slug in after { sheet = .exercise(slug) } },
+                        explain: { card, slug in after { sheet = .explain(card: card, slug: slug) } },
                         remove: { t in after { removing = t } }, say: { toast = $0 })
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
@@ -80,6 +82,7 @@ struct TrainingSessionPage: View {
 
   @ViewBuilder private func content(_ s: TrainingSession) -> some View {
     VStack(alignment: .leading, spacing: 14) {
+      if let name = creator(s) { Badge(label: tr("跟练 \(name)", "Following \(name)"), tone: .good) }
       if let r = s.readiness { Banner(text: r.label, tone: r.tone) }
       if s.exercises.isEmpty {
         EmptyNote(text: s.restDay ? tr("休息", "Rest day") : tr("无计划", "No plan"))
@@ -97,6 +100,12 @@ struct TrainingSessionPage: View {
       }
     }
     .padding(.top, 18)
+  }
+
+  /// The creator whose combo the session came from (flag `training_cards`); nil for the user's own combo or no combo.
+  private func creator(_ s: TrainingSession) -> String? {
+    guard store.cardsOn, let card = s.exercises.compactMap(\.cardId).first else { return nil }
+    return store.follow?.creator(ofCard: card)?.name
   }
 
   private func rows(_ s: TrainingSession) -> some View {
@@ -213,6 +222,8 @@ private struct ExerciseEditSheet: View {
   let slug: String
   let close: () -> Void
   let guide: (String) -> Void
+  /// 看博主讲解: the combo and the exercise.
+  let explain: (Int, String) -> Void
   let remove: (RemoveTarget) -> Void
   let say: (Toast) -> Void
 
@@ -221,6 +232,7 @@ private struct ExerciseEditSheet: View {
     let e = s?.exercises.first { $0.slug == slug }
     SheetContainer(title: e?.name ?? "", close: close) {
       if let s, let e {
+        if store.cardsOn, !e.unresolved, let card = e.explainCardId { explainRow(e, card) }
         ExerciseCard(e: e, rows: store.rows[e.slug] ?? [], canLog: s.canLog, open: true, toggle: {},
                      edit: { change in store.edit(e.slug, change) },
                      swapTo: s.canEditPlan ? { c in swap(e, c) } : nil,
@@ -232,6 +244,27 @@ private struct ExerciseEditSheet: View {
         }
       }
     }
+  }
+
+  /// An exercise that came from a combo: the creator's explanation (the clip kept on this phone, the cue, the post).
+  private func explainRow(_ e: PlannedExercise, _ card: Int) -> some View {
+    Button { explain(card, e.slug) } label: {
+      HStack(spacing: 10) {
+        ClipThumb(url: store.clips?.still(card: card, slug: e.slug), icon: .video, side: 40)
+        VStack(alignment: .leading, spacing: 2) {
+          Text(tr("看博主讲解", "Creator's explanation")).font(Typo.bodyStrong).foregroundColor(Palette.text)
+          if let cue = e.note { Text(cue).font(Typo.caption).foregroundColor(Palette.text2).lineLimit(1) }
+        }
+        Spacer(minLength: 4)
+        Icon(.chevronRight, size: 14).foregroundColor(Palette.text3)
+      }
+      .padding(.vertical, 10).padding(.horizontal, 12)
+      .frame(minHeight: 44)
+      .background(RoundedRectangle(cornerRadius: Metrics.tileRadius, style: .continuous).fill(Palette.inSheet))
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(PressScale())
+    .padding(.bottom, 10)
   }
 
   private func target(_ e: PlannedExercise, _ s: TrainingSession) -> RemoveTarget {

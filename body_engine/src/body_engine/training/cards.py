@@ -16,6 +16,10 @@ plan sits on top of cards: add_to_plan copies a card into a weekday of the activ
 - Putting a card into the plan copies its items, marked `phase` and `card_id` (plans.card_marks): the warm-up phase is shown
   first and is not counted as weekly working volume (plans.is_warmup). Editing or deleting the card afterwards does not
   change what is already in the plan; add it again to refresh.
+- The creator's explanation of an exercise (docs/training-cards.md section 3b): the cue is the item's `note`; where the
+  explanation sits in the user's saved video is two numbers (`clip_start_sec`, `clip_end_sec`; the phone cuts the clip and
+  keeps it, the server never holds media), or `media_index` for the picture of an image post. An item of the user's own combo
+  that was taken from another card names it (`from_card_id`), so the phone shows that card's clip and the creator's name.
 - Self-only: every query filters by user_id; nobody else ever sees another user's cards.
 """
 from __future__ import annotations
@@ -89,7 +93,29 @@ def _item(raw, phase: str) -> dict:
     return {"exercise": name, "sets": sets, "rep_low": lo, "rep_high": hi, "rest_sec": d["rest_sec"] if rest is None else rest,
             "duration_sec": _int(raw.get("duration_sec"), 1, 7200, "时长秒数", "Duration seconds"),
             "note": _text(raw.get("note"), "备注", "Note", P.CARD_MAX_ITEM_NOTE),
-            **({"group": str(raw["group"])[:12]} if raw.get("group") else {})}
+            **({"group": str(raw["group"])[:12]} if raw.get("group") else {}), **_explanation(raw)}
+
+
+def _explanation(raw: dict) -> dict:
+    """Where the creator explains this exercise, validated: the clip's seconds in the user's saved video (both ends or
+    neither), the picture of an image post, and the card an item of the user's own combo was taken from."""
+    out = {}
+    start = _int(raw.get("clip_start_sec"), 0, P.CARD_MAX_CLIP_AT_SEC, "讲解片段开始秒数", "Clip start")
+    end = _int(raw.get("clip_end_sec"), 0, P.CARD_MAX_CLIP_AT_SEC, "讲解片段结束秒数", "Clip end")
+    if (start is None) != (end is None):
+        raise ValueError(L("讲解片段的开始和结束秒数要一起给", "A clip needs both its start and its end"))
+    if start is not None:
+        if not 0 < end - start <= P.CARD_MAX_CLIP_SEC:
+            raise ValueError(L(f"讲解片段要在开始之后结束，最长 {P.CARD_MAX_CLIP_SEC} 秒",
+                               f"A clip ends after it starts and is at most {P.CARD_MAX_CLIP_SEC} seconds long"))
+        out |= {"clip_start_sec": start, "clip_end_sec": end}
+    media = _int(raw.get("media_index"), 0, P.CARD_MAX_MEDIA - 1, "图片序号", "Picture index")
+    if media is not None:
+        out["media_index"] = media
+    src = _int(raw.get("from_card_id"), 1, 2 ** 53, "来源卡片", "Source card")
+    if src is not None:
+        out["from_card_id"] = src
+    return out
 
 
 def _items(values, phase: str) -> list[dict]:
@@ -136,10 +162,16 @@ def _stored(item: dict) -> dict:
     """What the card keeps of a resolved item: the exercise (its slug when the library knows it) and the prescription."""
     return {"exercise": item["slug"], "sets": item["sets"], "rep_low": item["rep_low"], "rep_high": item["rep_high"],
             "rest_sec": item["rest_sec"], "duration_sec": item["duration_sec"], "note": item["note"],
-            **({"group": item["group"]} if item.get("group") else {})}
+            **({"group": item["group"]} if item.get("group") else {}),
+            **{k: item[k] for k in plans.CARD_ITEM_MARKS if item.get(k) is not None}}
 
 
-def _item_view(item: dict) -> dict:
+def _sources(conn: psycopg.Connection, uid: int) -> dict[int, dict]:
+    """The user's cards by id, as an item's `from_card_id` credits them: title, creator and platform."""
+    return {r["id"]: r for r in conn.execute("SELECT id, title, creator, platform FROM training_cards WHERE user_id = %s", (uid,))}
+
+
+def _item_view(item: dict, sources: dict[int, dict] | None = None) -> dict:
     name = plans._shown_name(item)
     out = {"exercise": item["slug"], "name": name, "sets_text": plans.format_sets_text(
                item["sets"], item["rep_low"], item["rep_high"], item["duration_sec"], None, item["note"]),
@@ -154,6 +186,10 @@ def _item_view(item: dict) -> dict:
         out["primary_muscles"] = item.get("primary_muscles") or []
     if item["status"] != "active":
         out["reason"] = item.get("reason")
+    out |= {k: item[k] for k in plans.CARD_ITEM_MARKS if item.get(k) is not None}
+    src = (sources or {}).get(item.get("from_card_id"))
+    if src:   # the combo it was taken from still exists: credit its creator
+        out["from"] = {"card_id": src["id"], "title": src["title"], "creator": src["creator"], "platform": src["platform"]}
     return out
 
 
@@ -193,7 +229,8 @@ def _view(conn: psycopg.Connection, uid: int, row: dict) -> dict:
     with catalog.lookup_scope():
         catalog.ensure_seeded(conn)
         phases = {ph: _resolve_phase(conn, uid, list(row[ph] or []), ph) for ph in P.CARD_PHASES}
-        return {"card": {**_head(row), **{ph: [_item_view(it) for it in phases[ph]] for ph in P.CARD_PHASES},
+        sources = _sources(conn, uid) if any(it.get("from_card_id") for ph in P.CARD_PHASES for it in phases[ph]) else {}
+        return {"card": {**_head(row), **{ph: [_item_view(it, sources) for it in phases[ph]] for ph in P.CARD_PHASES},
                          **({"created_by": row["created_by"]} if row.get("created_by") else {}),
                          **({"updated_at": row["updated_at"].isoformat()} if row.get("updated_at") else {})},
                 **_checks(conn, uid, phases)}
@@ -205,6 +242,11 @@ def _build(conn: psycopg.Connection, uid: int, a: dict) -> dict:
     raw = {ph: _items(a.get(ph), ph) for ph in P.CARD_PHASES}
     if not raw["main"]:
         raise ValueError(L("训练动作至少要一个（只有热身不算一张训练卡片）", "A card needs at least one training exercise (a warm-up alone is not a card)"))
+    taken = {it["from_card_id"] for ph in P.CARD_PHASES for it in raw[ph] if it.get("from_card_id")}
+    missing = sorted(taken - set(_sources(conn, uid))) if taken else []
+    if missing:   # someone else's card and a missing one answer the same way
+        raise ValueError(L(f"from_card_id 里没有这张训练卡片：{'、'.join(map(str, missing))}",
+                           f"from_card_id: no such training card: {', '.join(map(str, missing))}"))
     with catalog.lookup_scope():
         catalog.ensure_seeded(conn)
         with use_lang("zh"):   # resolved once to store slugs; the names are looked up again in the request's language when read
@@ -261,6 +303,7 @@ def list_cards(conn: psycopg.Connection, uid: int, creator: str | None = None, q
     """The user's cards, newest first: one short row each (exercise names, not the prescriptions)."""
     rows = conn.execute(f"SELECT {_COLS} FROM training_cards WHERE user_id = %s ORDER BY updated_at DESC, id DESC", (uid,)).fetchall()
     placed = in_plan(conn, uid) if rows else {}
+    by_id = {r["id"]: r for r in rows}
     want_creator, want = catalog.norm(creator or ""), catalog.norm(q or "")
     out = []
     with catalog.lookup_scope():
@@ -268,21 +311,29 @@ def list_cards(conn: psycopg.Connection, uid: int, creator: str | None = None, q
         for r in rows:
             if want_creator and want_creator not in catalog.norm(r["creator"] or ""):
                 continue
-            names = {ph: [_name(conn, uid, it["exercise"]) for it in r[ph] or []] for ph in P.CARD_PHASES}
+            items = {ph: _resolve_phase(conn, uid, list(r[ph] or []), ph) for ph in P.CARD_PHASES}
+            names = {ph: [plans._shown_name(it) for it in items[ph]] for ph in P.CARD_PHASES}
             hay = catalog.norm(" ".join([r["title"], r["focus"] or "", r["creator"] or "", *names["warmup"], *names["main"]]))
             if want and want not in hay:
                 continue
+            credits = []   # the creators whose combos the items were taken from, in order (the user's own combo)
+            for it in [*items["warmup"], *items["main"]]:
+                src = by_id.get(it.get("from_card_id"))
+                if src and src["creator"] and src["creator"] not in credits:
+                    credits.append(src["creator"])
             out.append({"id": r["id"], "title": r["title"], "focus": r["focus"], "creator": r["creator"], "platform": r["platform"],
                         "platform_name": _platform_name(r["platform"]), "source_kind": r["source_kind"],
                         "warmup_count": len(names["warmup"]), "main_count": len(names["main"]),
-                        "main_names": names["main"][:P.CARD_LIST_NAMES], "updated_at": r["updated_at"].isoformat(),
-                        "in_plan": placed.get(r["id"], [])})
+                        "main_names": names["main"][:P.CARD_LIST_NAMES], "groups": _groups(items["main"]),
+                        **({"from_creators": credits} if credits else {}),
+                        "updated_at": r["updated_at"].isoformat(), "in_plan": placed.get(r["id"], [])})
     return out
 
 
-def _name(conn: psycopg.Connection, uid: int, exercise: str) -> str:
-    ex = catalog.resolve(conn, exercise, user_id=uid)
-    return plans._shown_name(ex) if ex else exercise
+def _groups(main: list[dict]) -> list[str]:
+    """The major muscle groups the training phase works, most working sets first (the body-part filter of a creator's combos)."""
+    vol = plans.volume_summary([{"day_of_week": 1, "exercises": main}])
+    return [g for g, v in sorted(vol.items(), key=lambda kv: -kv[1]["direct_sets"]) if v["direct_sets"]]
 
 
 # ---------------------------------------------------------------- write
@@ -319,6 +370,8 @@ def delete(conn: psycopg.Connection, uid: int, card_id) -> dict:
     row = _row(conn, uid, card_id)
     still = in_plan(conn, uid).get(row["id"], [])
     conn.execute("DELETE FROM training_cards WHERE id = %s AND user_id = %s", (row["id"], uid))
+    from . import card_plans   # a creator's plan no longer lists the deleted combo (card_plans imports this module)
+    card_plans.forget_card(conn, uid, row["id"])
     return {"deleted": {"id": row["id"], "title": row["title"]},
             **({"still_in_plan": still,
                 "note": L("周计划里已经排进去的这次训练不受影响；要拿掉用 remove_card_from_plan。",
@@ -344,7 +397,8 @@ def _plan_items(conn: psycopg.Connection, uid: int, row: dict, auto_swap_banned:
                     continue
             items.append({"slug": it["slug"], "sets": it["sets"], "rep_low": it["rep_low"], "rep_high": it["rep_high"],
                           "rest_sec": it["rest_sec"], "duration_sec": it["duration_sec"], "weight_kg": None, "note": it["note"],
-                          **({"group": it["group"]} if it.get("group") else {}), "phase": ph, "card_id": row["id"]})
+                          **({"group": it["group"]} if it.get("group") else {}), "phase": ph, "card_id": row["id"],
+                          **({"from_card_id": it["from_card_id"]} if it.get("from_card_id") else {})})
     if blocked:
         zh = "；".join(f"「{it['name_zh']}」" + (f"（{it['reason']}）" if it.get("reason") else "")
                        + "，可换：" + ("、".join(a["name_zh"] for a in alts) or "无") for it, alts in blocked)

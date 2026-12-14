@@ -1,8 +1,9 @@
 import XCTest
 @testable import Watch2Whoop
 
-// Training cards on the phone (docs/training-cards.md section 8): what the list and a card take from the server's
-// answers, how the list groups, and what 排进周计划 sends. Fictional creators and exercises only.
+// Follow-along training on the phone (docs/training-cards.md section 8): what the follow page, a creator, a plan and a
+// combo take from the server's answers, what 跟练这套计划 and 排进周计划 send, and where the clips live. Fictional creators
+// and exercises only.
 
 private func json(_ s: String) -> [String: Any] { (try? JSONSerialization.jsonObject(with: Data(s.utf8))) as? [String: Any] ?? [:] }
 
@@ -11,24 +12,30 @@ final class TrainingCardTests: XCTestCase {
     XCTAssertEqual(TrainingCardAPI.list, "/v1/users/me/training/cards")
     XCTAssertEqual(TrainingCardAPI.card(7), "/v1/users/me/training/cards/7")
     XCTAssertEqual(TrainingCardAPI.plan(7), "/v1/users/me/training/cards/7/plan")
+    XCTAssertEqual(TrainingCardAPI.follow, "/v1/users/me/training/follow")
+    XCTAssertEqual(TrainingCardAPI.followPlan(4), "/v1/users/me/training/card-plans/4/follow")
   }
 
   func testListKeepsTheServersOrderAndSkipsRowsWithoutAnId() {
     let list = TrainingCardSummary.list(json("""
     {"cards": [
       {"id": 3, "title": "Push day", "creator": "Creator A", "platform": "douyin", "platform_name": "Douyin", "source_kind": "video",
-       "warmup_count": 4, "main_count": 8, "main_names": ["A", "B", "C", "D", "E", "F"],
+       "warmup_count": 4, "main_count": 8, "main_names": ["A", "B"], "groups": ["chest", "shoulders"],
        "in_plan": [{"day_of_week": 1, "weekday": "Mon", "session_name": "Push day"}, {"weekday": "no number"}]},
-      {"id": 2, "title": "Mine", "creator": "", "platform": "", "platform_name": "", "warmup_count": 0, "main_count": 2, "main_names": ["A", "B"], "in_plan": []},
+      {"id": 2, "title": "Mine", "creator": "", "platform": "", "platform_name": "", "warmup_count": 0, "main_count": 2, "in_plan": []},
+      {"id": 1, "title": "Mix", "warmup_count": 1, "main_count": 4, "from_creators": ["Creator A", "Creator B"]},
       {"title": "no id"}
     ]}
-    """))
-    XCTAssertEqual(list.map(\.id), [3, 2])
+    """)["cards"])
+    XCTAssertEqual(list.map(\.id), [3, 2, 1])
     XCTAssertEqual(list[0].inPlan, [CardPlacement(dayOfWeek: 1, weekday: "Mon")])
-    // six names of eight: the row says there are more
-    XCTAssertEqual(list[0].subtitle, tr("热身 4 · 训练 8", "Warm-up 4 · training 8") + " · " + ["A", "B", "C", "D", "E", "F"].joined(separator: tr("、", ", ")) + "…")
-    XCTAssertEqual(list[1].subtitle, tr("热身 0 · 训练 2", "Warm-up 0 · training 2") + " · " + ["A", "B"].joined(separator: tr("、", ", ")))
+    XCTAssertEqual(list[0].subtitle, [tr("胸", "Chest"), tr("肩", "Shoulders")].joined(separator: " · ") + " · " + tr("热身 4 · 训练 8", "Warm-up 4 · training 8"))
+    XCTAssertEqual(list[1].subtitle, tr("热身 0 · 训练 2", "Warm-up 0 · training 2"), "no body part known: the counts alone")
+    XCTAssertEqual(list[1].ownSubtitle, tr("自己建的", "My own") + " · " + tr("热身 0 · 训练 2", "Warm-up 0 · training 2"))
+    XCTAssertEqual(list[2].ownSubtitle,
+                   tr("来自 ", "From ") + ["Creator A", "Creator B"].joined(separator: tr("、", ", ")) + " · " + tr("热身 1 · 训练 4", "Warm-up 1 · training 4"))
     XCTAssertEqual(TrainingCardSummary.list(nil), [])
+    XCTAssertEqual(CardGroups.names(["chest", "zzz"]), tr("胸", "Chest") + " · zzz", "a group the app does not know keeps the server's key")
   }
 
   func testPlacementFallsBackToTheAppsWeekdayName() {
@@ -36,18 +43,170 @@ final class TrainingCardTests: XCTestCase {
     XCTAssertEqual(CardPlacement.list("x"), [])
   }
 
-  func testGroupsByCreatorWithTheUsersOwnLast() {
-    func card(_ id: Int, _ creator: String, _ platform: String) -> TrainingCardSummary {
-      TrainingCardSummary(id: id, title: "T\(id)", creator: creator, platformName: platform, warmupCount: 0, mainCount: 1, mainNames: [], inPlan: [])
+  func testOverviewKeepsCreatorsWithTheirPlansAndTheUsersOwnCombos() throws {
+    let f = try XCTUnwrap(FollowOverview.parse(json("""
+    {"creators": [
+      {"key": "creator a", "creator": "Creator A", "platform": "douyin", "platform_name": "Douyin", "card_count": 2,
+       "groups": ["chest", "legs"], "per_week": 2, "following": true,
+       "cards": [{"id": 3, "title": "Push day", "warmup_count": 3, "main_count": 5, "groups": ["chest", "shoulders"],
+                  "in_plan": [{"day_of_week": 1, "weekday": "Mon"}]},
+                 {"id": 4, "title": "Leg day", "warmup_count": 2, "main_count": 6, "groups": ["legs"], "in_plan": []}],
+       "plans": [{"id": 9, "name": "Two days", "notes": "", "per_week": 2, "following": true,
+                  "days": [{"card_id": 3, "title": "Push day", "day_of_week": 1, "weekday": "Mon"},
+                           {"card_id": 4, "title": "Leg day", "day_of_week": 4, "weekday": "Thu"}, {"title": "no card"}]},
+                 {"name": "no id"}]},
+      {"key": "creator b", "creator": "Creator B", "platform_name": "", "groups": ["back"], "per_week": null, "following": false,
+       "cards": [{"id": 5, "title": "Back", "warmup_count": 0, "main_count": 4}], "plans": []},
+      {"key": "x", "creator": ""}
+    ],
+    "mine": [{"id": 7, "title": "My mix", "warmup_count": 1, "main_count": 4, "from_creators": ["Creator A"], "in_plan": []}],
+    "platforms": []}
+    """)))
+    XCTAssertEqual(f.creators.map(\.key), ["creator a", "creator b"], "the server's order; a creator without a name is skipped")
+    XCTAssertEqual(f.followed?.name, "Creator A")
+    let a = try XCTUnwrap(f.creator("creator a"))
+    XCTAssertEqual(a.initial, "C")
+    XCTAssertEqual(a.subtitle, ["Douyin", tr("2 套组合", "2 combos"), tr("每周 2 练", "2 days a week")].joined(separator: " · "))
+    XCTAssertEqual(a.combos(group: "").map(\.id), [3, 4])
+    XCTAssertEqual(a.combos(group: "legs").map(\.id), [4])
+    XCTAssertEqual(a.plans.map(\.id), [9])
+    XCTAssertEqual(a.plans[0].days.map(\.cardId), [3, 4], "a plan day without a combo is skipped")
+    XCTAssertEqual(a.plans[0].perWeek, 2)
+    XCTAssertNil(a.plans[0].notes)
+    XCTAssertTrue(a.plans[0].following)
+    XCTAssertEqual(a.plans[0].subtitle, tr("每周 2 练", "2 days a week") + " · Push day / Leg day")
+    let b = f.creators[1]
+    XCTAssertNil(b.perWeek)
+    XCTAssertEqual(b.subtitle, tr("1 套组合", "1 combo"), "no platform, no plan: the number of combos alone")
+    XCTAssertEqual(f.creator(ofCard: 4)?.key, "creator a")
+    XCTAssertNil(f.creator(ofCard: 7), "the user's own combo belongs to no creator")
+    XCTAssertEqual(f.mine.map(\.id), [7])
+    XCTAssertNil(FollowOverview.parse(nil))
+    XCTAssertNil(FollowOverview.parse(["detail": "x"]), "an answer that is not the page")
+    XCTAssertEqual(FollowOverview.parse(["creators": [Any]()]), FollowOverview(creators: [], mine: []))
+  }
+
+  func testFollowingAPlanGivesEachComboItsOwnWeekday() throws {
+    func plan(_ days: [Int]) -> CreatorPlan {
+      CreatorPlan(id: 9, name: "P", notes: nil, days: days.enumerated().map { CreatorPlan.Day(cardId: $0.offset + 1, title: "C\($0.offset)", dayOfWeek: $0.element) },
+                  following: false)
     }
-    let groups = TrainingCardGroup.groups([card(5, "", ""), card(4, "Creator A", "Douyin"), card(3, "Creator B", "RedNote"),
-                                           card(2, "Creator A", "Douyin"), card(1, "", "Douyin")])
-    XCTAssertEqual(groups.map(\.creator), ["Creator A", "Creator B", ""])
-    XCTAssertEqual(groups.map { $0.cards.map(\.id) }, [[4, 2], [3], [5, 1]])
-    XCTAssertEqual(groups[0].platformName, "Douyin")
-    XCTAssertEqual(groups[2].title, tr("我自己的", "My own"))
-    XCTAssertEqual(groups[2].platformName, "", "a card without a creator is the user's own, whatever platform it names")
-    XCTAssertEqual(TrainingCardGroup.groups([]), [])
+    var f = FollowPlanForm(plan: plan([1, 3, 5]))
+    XCTAssertEqual(f.weekdays, [1, 3, 5], "opens on the weekdays the plan gives")
+    XCTAssertEqual(f.restDays, [2, 4, 6, 7])
+    XCTAssertEqual(f.index(on: 3), 1)
+    XCTAssertNil(f.index(on: 2))
+    f.put(0, on: 2)
+    XCTAssertEqual(f.weekdays, [2, 3, 5], "onto a rest day: its old day rests")
+    f.put(0, on: 3)
+    XCTAssertEqual(f.weekdays, [3, 2, 5], "onto a day that trains: the two combos swap days")
+    f.put(2, on: 5)
+    f.put(7, on: 1)
+    f.put(0, on: 9)
+    XCTAssertEqual(f.weekdays, [3, 2, 5], "the same day, an unknown combo or weekday change nothing")
+    XCTAssertTrue(f.canRest(5))
+    XCTAssertFalse(f.canRest(1), "a day that already rests")
+    f.rest(5)
+    XCTAssertEqual(f.weekdays, [3, 2, 1], "the combo moves to the first free weekday")
+    XCTAssertFalse(f.clash)
+    var body = try XCTUnwrap(f.request().body)
+    XCTAssertEqual(body["weekdays"] as? [Int], [3, 2, 1])
+    XCTAssertEqual(body["auto_swap_banned"] as? Bool, true)
+    XCTAssertEqual(Set(body.keys), ["weekdays", "auto_swap_banned"], "the server refuses fields it does not know")
+    f.swapBanned = false
+    body = try XCTUnwrap(f.request().body)
+    XCTAssertEqual(body["auto_swap_banned"] as? Bool, false)
+
+    f.weekdays = [1, 1, 2]
+    XCTAssertTrue(f.clash)
+    XCTAssertNil(f.request().body)
+    XCTAssertNotNil(f.request().error)
+    XCTAssertNil(FollowPlanForm(plan: plan([])).request().body, "a plan without combos is not followed")
+    XCTAssertFalse(FollowPlanForm(plan: plan([1, 2, 3, 4, 5, 6, 7])).canRest(1), "seven combos leave no day to move to")
+  }
+
+  func testAnExerciseKeepsTheCreatorsCueTheClipTimesAndWhereItCameFrom() throws {
+    let c = try XCTUnwrap(TrainingCardDetail.parse(json("""
+    {"card": {"id": 7, "title": "My mix", "creator": "", "warmup": [],
+              "main": [{"exercise": "bench", "name": "Bench press", "sets_text": "4 x 8-12", "sets": 4, "rest_sec": 90, "status": "active",
+                        "note": "Elbows at 45 degrees; pause at the bottom\\nDrive with the legs", "clip_start_sec": 72, "clip_end_sec": 131,
+                        "primary_muscles": ["chest"], "from_card_id": 3,
+                        "from": {"card_id": 3, "title": "Push day", "creator": "Creator A", "platform": "douyin"}},
+                       {"exercise": "row", "name": "Row", "sets_text": "", "sets": 3, "status": "active", "note": ""}]}}
+    """)))
+    let x = try XCTUnwrap(c.item(slug: "bench"))
+    XCTAssertEqual(x.cues, ["Elbows at 45 degrees", "pause at the bottom", "Drive with the legs"])
+    XCTAssertEqual(x.prescription, "4 x 8-12 · " + tr("组间休息 90 秒", "rest 90 s"))
+    XCTAssertEqual(x.clipStart, 72)
+    XCTAssertEqual(x.clipEnd, 131)
+    XCTAssertEqual(x.primaryMuscles, ["chest"])
+    XCTAssertEqual(x.from, TrainingCardDetail.Source(cardId: 3, title: "Push day", creator: "Creator A"))
+    XCTAssertEqual(c.credit(x), "Creator A", "in the user's own combo: the creator the exercise was taken from")
+    let y = try XCTUnwrap(c.item(slug: "row"))
+    XCTAssertNil(y.note)
+    XCTAssertEqual(y.cues, [])
+    XCTAssertEqual(y.prescription, "")
+    XCTAssertNil(y.from)
+    XCTAssertNil(c.credit(y), "the user's own exercise has no creator")
+    XCTAssertNil(c.item(slug: "nope"))
+  }
+
+  func testASessionExerciseKeepsItsCardMarks() throws {
+    let taken = try XCTUnwrap(PlannedExercise.parse(json("""
+    {"slug": "bench", "name_zh": "Bench", "target": {"sets": 4, "reps": 8}, "phase": "main", "card_id": 7, "from_card_id": 3, "note": "Elbows in"}
+    """)))
+    XCTAssertEqual(taken.phase, "main")
+    XCTAssertEqual(taken.cardId, 7)
+    XCTAssertEqual(taken.explainCardId, 3, "the explanation is the one of the combo it was taken from")
+    XCTAssertEqual(taken.note, "Elbows in")
+    let own = try XCTUnwrap(PlannedExercise.parse(json(#"{"slug": "bench", "name_zh": "Bench", "target": {"sets": 4, "reps": 8}, "phase": "warmup", "card_id": 7}"#)))
+    XCTAssertEqual(own.explainCardId, 7)
+    let plain = try XCTUnwrap(PlannedExercise.parse(json(#"{"slug": "row", "name_zh": "Row", "target": {"sets": 3, "reps": 10}, "note": ""}"#)))
+    XCTAssertNil(plain.explainCardId, "not from a combo: no explanation to open")
+    XCTAssertNil(plain.phase)
+    XCTAssertNil(plain.note)
+  }
+
+  func testClipsLiveUnderTheAccountByComboAndGoWithIt() throws {
+    let fm = FileManager.default
+    let dir = fm.temporaryDirectory.appendingPathComponent("w2w-clips-\(UUID().uuidString)", isDirectory: true)
+    try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? fm.removeItem(at: dir) }
+    let store = TrainingClipStore(account: dir)
+    XCTAssertEqual(store.root.lastPathComponent, "training-clips")
+    XCTAssertEqual(TrainingClipStore.fileName("bench_press-2"), "bench_press-2")
+    XCTAssertFalse(TrainingClipStore.fileName("a/b c").contains("/"), "a slug never leaves its combo's folder")
+    XCTAssertNil(store.clip(card: 3, slug: "bench"))
+    XCTAssertEqual(store.cards(), [])
+
+    let incoming = dir.appendingPathComponent("in.mp4")
+    try Data([1, 2, 3]).write(to: incoming)
+    try store.save(clip: incoming, still: Data([9]), card: 3, slug: "bench")
+    XCTAssertEqual(store.clip(card: 3, slug: "bench"), store.clipURL(card: 3, slug: "bench"))
+    XCTAssertNotNil(store.still(card: 3, slug: "bench"))
+    XCTAssertNil(store.still(card: 3, slug: TrainingClipStore.cover))
+    XCTAssertFalse(fm.fileExists(atPath: incoming.path), "the clip is moved, not copied")
+    try Data([4]).write(to: incoming)
+    try store.save(clip: incoming, still: nil, card: 3, slug: "bench")
+    XCTAssertEqual(try Data(contentsOf: store.clipURL(card: 3, slug: "bench")), Data([4]), "a new clip replaces the old one")
+    try Data([5]).write(to: incoming)
+    try store.save(clip: incoming, still: nil, card: 4, slug: "row")
+    XCTAssertEqual(store.cards().sorted(), [3, 4])
+
+    store.prune(keeping: [4])
+    XCTAssertEqual(store.cards(), [4], "a combo that is gone takes its clips with it")
+    XCTAssertNil(store.clip(card: 3, slug: "bench"))
+    store.remove(card: 4)
+    XCTAssertEqual(store.cards(), [])
+  }
+
+  func testDebugValuesOpenTheFollowSheets() {
+    XCTAssertEqual(TrainingSheet.dev("creator:creator a", muscle: nil)?.id, "creator:creator a")
+    XCTAssertEqual(TrainingSheet.dev("combo:7", muscle: nil)?.id, "combo:7")
+    XCTAssertEqual(TrainingSheet.dev("explain:3:bench_press", muscle: nil)?.id, "explain:3:bench_press")
+    XCTAssertNil(TrainingSheet.dev("combo:x", muscle: nil))
+    XCTAssertNil(TrainingSheet.dev("explain:3", muscle: nil))
+    XCTAssertNil(TrainingSheet.dev("cards", muscle: nil), "the old list of cards is gone")
   }
 
   func testCardKeepsBothPhasesAndTodaysRestrictions() throws {

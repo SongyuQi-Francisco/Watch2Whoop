@@ -93,8 +93,12 @@ final class TrainingStore: LocalPageStore {
   let muscleOn: Bool
   /// Flag `exercise_add_to_plan`: the exercise detail's 「加入训练计划」.
   let addToPlanOn: Bool
-  /// Flag `training_cards`: 动作库 → 训练卡片.
+  /// Flag `training_cards`: the third face of 记录 → 训练 is 跟练 (creators, combos, plans) instead of the library.
   let cardsOn: Bool
+  /// The follow-along page (`/training/follow`), kept like the other documents so the face and the page open offline.
+  @Published private(set) var follow: FollowOverview?
+  /// The creators' clips kept on this phone (never uploaded); nil when the account has no folder yet.
+  let clips: TrainingClipStore?
 
   init(session: AccountSession) {
     let t = session.db.userToday()
@@ -103,6 +107,7 @@ final class TrainingStore: LocalPageStore {
     muscleOn = session.flags.contains("muscle_load")
     addToPlanOn = session.flags.contains("exercise_add_to_plan")
     cardsOn = session.flags.contains("training_cards")
+    clips = session.config.userId.flatMap { try? AppDatabase.accountDirectory(server: session.config.server, userId: $0) }.map(TrainingClipStore.init(account:))
     super.init(api: session.api, db: session.db, queue: session.sync.queue)
     observeAll()
   }
@@ -114,6 +119,7 @@ final class TrainingStore: LocalPageStore {
                 RecordDocs.rules, TrainingLocal.calendarKey(month), TrainingLocal.calendarKey(String(monday.prefix(7))),
                 LocalCompute.stateDoc, RecordDocs.libraryCount]
     if muscleOn { keys.append(RecordDocs.muscle) }
+    if cardsOn { keys.append(RecordDocs.follow) }
     observe(keys: keys, kinds: RecordDocs.kinds)
   }
 
@@ -131,6 +137,7 @@ final class TrainingStore: LocalPageStore {
     pendingStars = ExerciseFavorites.pending(view.pending)
     muscle = muscleOn ? MuscleLoad.parse(view.json(RecordDocs.muscle)) : nil
     rules = ExerciseRule.parseList(view.list(RecordDocs.rules))
+    follow = cardsOn ? FollowOverview.parse(view.json(RecordDocs.follow)) : nil
   }
 
   /// A month's calendar: the server's, the phone's when the package `workouts` is primary (2.0.0 M1c, TrainingLocal).
@@ -161,6 +168,7 @@ final class TrainingStore: LocalPageStore {
       f.append(DocFetch(RecordDocs.calendar(String(monday.prefix(7))), RecordAPI.calendar(String(monday.prefix(7)))))
     }
     if muscleOn { f.append(DocFetch(RecordDocs.muscle, RecordAPI.muscle)) }
+    if cardsOn { f.append(DocFetch(RecordDocs.follow, RecordAPI.follow)) }
     await pull(f)
   }
 

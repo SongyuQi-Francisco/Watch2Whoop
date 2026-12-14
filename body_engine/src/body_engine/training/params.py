@@ -610,6 +610,18 @@ CARD_PLATFORMS = {"douyin": ("抖音", "Douyin"), "xiaohongshu": ("小红书", "
 # What the card was read from: a video (frames / screen recording), an image + text post, plain text, or typed in by hand.
 CARD_SOURCE_KINDS = ("video", "image_text", "text", "manual")
 CARD_LIST_NAMES = 6          # exercise names a list row shows per card
+# Where the creator explains one exercise (docs/training-cards.md section 3b): the part of the user's saved video that shows it
+# (seconds from its start; the phone cuts it, the server keeps only the two numbers) or the picture of an image post.
+CARD_MAX_CLIP_AT_SEC = 3 * 3600   # a position inside the saved video
+CARD_MAX_CLIP_SEC = 300           # one exercise's explanation; a longer range is the whole video, not a clip
+CARD_MAX_MEDIA = 18               # pictures of one image post (index 0..17)
+# A creator's plan (training/card_plans.py): the combos of a week in order. Product settings.
+CARD_PLAN_MAX_PER_USER = 60
+CARD_PLAN_MAX_DAYS = 7
+# The weekdays (1 = Monday) a plan of n days lands on until the user moves them: spread over the week with the rest days
+# between, the same shapes as the built-in splits' default training days.
+CARD_PLAN_WEEKDAYS = {1: (1,), 2: (1, 4), 3: (1, 3, 5), 4: (1, 2, 4, 5), 5: (1, 2, 3, 5, 6), 6: (1, 2, 3, 4, 5, 6),
+                      7: (1, 2, 3, 4, 5, 6, 7)}
 # What the AI settles with the user before save_training_card (returned by propose_training_card as ask_user_first).
 CARD_QUESTIONS = [
     "认出的动作、组数、次数对不对（看不清、没说的不要猜，问用户）",

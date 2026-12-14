@@ -1,14 +1,15 @@
 import SwiftUI
 
 /// The pages 记录 pushes (2.0.1): today's session (11), the weekly muscle map (13) and all its muscles, the history (14),
-/// the exercise library (15), the week's plan.
+/// the exercise library (15), the week's plan; with the flag `training_cards`, 跟练 (the creators the user trains along
+/// with and the user's own combos, docs/training-cards.md section 8).
 enum RecordRoute: Hashable {
-  case session, muscles, allMuscles, history, library, week
+  case session, muscles, allMuscles, history, library, week, follow
 }
 
 /// 记录 → 训练, the tab root (docs/design/2.0.1 `12-record`): the set ring with today's muscles inside (tap = today's
 /// session), two readings (the day's sets, the week's training days), three faces (肌肉 → weekly map, 历史 → month + cards,
-/// 动作库 → library). Below the joint (2.1.0, drilldown option A: one down chevron, the next block cut by the fold) the
+/// 动作库 → library; with the flag `training_cards` the third face is 跟练, and the library is a row of that page). Below the joint (2.1.0, drilldown option A: one down chevron, the next block cut by the fold) the
 /// rest of training stays one tap away: the week's plan (split, suggestions, restrictions), training settings and the log.
 /// The glance gives up just enough height (`FoldFit`: gaps, then the ring) so that block peeks above the key on every phone.
 struct TrainingRoot: View {
@@ -143,7 +144,7 @@ struct TrainingRoot: View {
     HStack(spacing: 8) {
       if let m = store.muscle { muscleFace(m) }
       historyFace
-      libraryFace
+      if store.cardsOn { followFace } else { libraryFace }
     }
   }
 
@@ -191,6 +192,30 @@ struct TrainingRoot: View {
     }
     .buttonStyle(PressScale())
     .zoomDoor("record.library")
+  }
+
+  /// 跟练 (flag `training_cards`): how many creators, and who the week follows now.
+  private var followFace: some View {
+    let f = store.follow
+    let name = f?.followed?.name
+    return Button { push(.follow, "record.follow") } label: {
+      Face(icon: .users, label: tr("跟练", "Follow"), number: f.map { "\($0.creators.count)" } ?? "—", unit: tr("位", "creators")) {
+        if let name {
+          HStack {
+            Text(name).font(.system(size: 12, weight: .medium)).foregroundColor(Palette.text2).lineLimit(1)
+            Spacer(minLength: 0)
+          }
+          .padding(.horizontal, 10)
+          .frame(height: 26)
+          .background(Capsule().fill(Palette.surface2))
+        } else {
+          Color.clear
+        }
+      }
+    }
+    .buttonStyle(PressScale())
+    .zoomDoor("record.follow")
+    .accessibilityLabel(name.map { tr("跟练，正在跟练 \($0)", "Follow along, following \($0)") } ?? tr("跟练", "Follow along"))
   }
 
   // MARK: below the fold
