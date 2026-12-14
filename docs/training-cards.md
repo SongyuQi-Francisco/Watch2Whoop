@@ -226,16 +226,210 @@ screenshots, the creators are fictional and every value is a made-up example.
 
 **Actions**: follow a plan (`POST /training/card-plans/{id}/follow`), add one combo to the plan and take it out
 (`POST` / `DELETE /training/cards/{id}/plan`), delete a combo (asks first; what is in the plan stays). Making a combo is a
-conversation with Jarvis; getting a creator's posts in is the next pull request (section 8b).
+conversation with Jarvis; getting a creator's posts in is sections 10 and 11 (flag `card_import`).
 
 ## 8b. Not in this change
-- Getting a creator's posts in (a link, a saved video, picture posts), cutting the clips, the followed-creator record and
-  its update reminder: the next pull request. Until then a combo is made in the Jarvis chat and has cues but no clip.
+- Simulator screenshots of the screens of sections 8 and 11 (their pictures are renders of the prototype).
+- A deep link from the reminder's notification straight to 跟练 (it lands on the Record tab).
 - Sharing a card with a family member or a circle.
 - Reading a video file on the server.
 
-## 9. Rollout and exit
+## 9. Rollout and exit of the cards
 Flag `training_cards` (`rollout/registry.py`, kind `experiment`): off → the tools answer "not available yet" and the routes 404.
 Turn it on for a cohort first (`docs/rollout.md`). Exit: when the iPhone screens have shipped and the flag has been `all`
 for two weeks without a rollback, delete the flag, its guards (`card_tools._guarded`, `CARDS` in `training/api.py`) and the
 two entries in `tests/test_tool_groups.py` `MAY_FAIL`. The exit issue is linked from the pull request.
+
+## 10. Getting a creator's posts in, and followed creators
+Two additions on top of the cards, behind their own flag `card_import` (which also needs `training_cards`): bring a
+creator's posts in with little work (the post's link plus the copy the user saved), and be reminded to look at the
+creators you train along with. Redesigned on 2026-12-13 with section 8: a post is added under its creator, one at a time
+or several in a row, and each exercise gets its clip. The server (batch, items, drafts, confirm, the link route, the
+clip seconds) and the iPhone screens (section 11) are both in this change.
+
+### What the system does not do
+**Nothing gets around a platform's block**: no crawler, no login to a platform, no request signing, no captcha solving,
+no "unofficial API", no parser of a platform's video address. A platform's login wall, anti-bot check and terms are that
+platform's to set; a self-hosted, non-commercial project does not change that, and an account used that way is the
+user's own account at risk. A creator's profile link is stored as the user gave it and is only ever opened on the user's
+phone, in the platform's own app.
+
+### A post by its link
+The user pastes the post's link (Share → Copy link in the platform's app). It is kept on the combo (`source_url`), so one
+tap during training goes back to the creator's post, and it tells two saves of the same post apart.
+
+What can be read from the link is decided by the product's existing web rule (`ai/web/fetch.py`, the rule the price
+lookups follow), not by this feature: one page, on the user's request, `robots.txt` read first and obeyed, the request
+says who it is, and a login wall, a bot check, a 401 / 403 / 429 means stop, with no retry and no other address. Where a
+page answers (its text, its pictures), that is used as the caption. Checked on 2026-12-13: Xiaohongshu's `robots.txt`
+does not allow it, and Douyin's post pages need a login and signed requests. So for these two the link gives attribution
+only, and the screen says so and asks for the saved copy. `POST /training/card-imports/link` answers which platform a
+link belongs to (`CARD_PLATFORM_HOSTS`) and `read`: `not_read` for these two platforms without any request being
+made, `ok` with the page's title and text where the web rule let the server read the page, `blocked` / `failed` / `off`
+otherwise. Only https links are taken.
+
+**The video itself comes from the copy the user saved** with the platform's own Save button (which also respects a
+creator who switched downloads off). The screen opens the system's photo picker (newest first, so after "Share → Save" in
+the platform's app the post is at the top; no Photos permission is asked for); a picture post is its saved pictures,
+picked together.
+
+### Reading a saved video, and the clips
+On the phone, before anything is sent (`CardImportMedia`):
+- **Frames**: one every `CARD_IMPORT_FRAME_SECONDS` (2 s; stretched for a long video), each with its time burned into the
+  corner, laid out as contact sheets of `CARD_IMPORT_SHEET_TILES` (12) so that the 8 images an item may carry cover the
+  whole video (the first version sent 8 single frames);
+- **Speech to text**: the voice-over is transcribed on the phone (`SFSpeechURLRecognitionRequest` with
+  `requiresOnDeviceRecognition`; the audio never leaves the phone) into lines `[m:ss] text`, sent as `transcript`
+  (at most `CARD_IMPORT_MAX_TRANSCRIPT` characters). A switch on the screen turns it off; without the permission or the
+  on-device model for the language the import goes on from the frames alone.
+
+The AI's draft then carries, for each exercise, the cue and `clip_start_sec` / `clip_end_sec` (section 3b; both ends or
+neither, at most `CARD_MAX_CLIP_SEC`, marks past the video's end are dropped). The review screen shows the range
+per exercise and lets the user move it. **When the draft is kept as a combo**, the phone cuts those parts out of the
+saved video into the app's storage (`TrainingClipStore`), with a still each and the first frame as the combo's cover; for
+a picture post the picture that shows an exercise (`media_index`) is kept as its still. Nothing of the video is uploaded
+beyond the frame sheets of the one reading turn, which are deleted with the turn as before. The temporary copy of the
+picked video is deleted when the import screen goes: a draft that is opened later (from "Drafts read earlier") is kept
+without clips.
+
+### From saved posts to drafts to cards
+1. **Pick.** On a creator's screen the user adds a post (its link, its saved video or pictures), and may add more in a
+   row, up to `CARD_IMPORT_MAX_ITEMS` (20). `POST /training/card-imports` opens the batch for that creator.
+2. **Read, one post at a time.** For each post the phone makes the frame sheets of a video or takes the pictures, and
+   sends them with `POST /training/card-imports/{id}/items` (with the post's link, the video's length, the transcript
+   and the page's text where there is one). The server starts **a chat
+   turn of the user's own AI** (the pipeline of `POST /v1/assistant/chat`: the same provider, vision check, budget and usage
+   accounting) with a prepared message (`CARD_IMPORT_PROMPT`) on the page `record.cards`, and answers at once with the item in
+   status `reading`; the phone polls `GET /training/card-imports/{id}` and sends the next post when this one is no longer
+   `reading`. The model is told to find the exercises with `search_exercises` and to call `propose_training_card` once: a
+   read tool, so nothing is written and the turn never waits for a confirmation.
+3. **Settle.** When the turn ends (`card_imports.watched` → `settle`), the arguments of the model's last successful
+   `propose_training_card` call become the item's **draft** (creator, platform and kind are the batch's, never the
+   model's; a post link is never taken from the model). No such call → the item is `failed` with what the model said.
+   Then the turn's conversation is deleted, and with it the frames (`ai_messages` / `ai_images` cascade); the usage row
+   stays. A stopped or crashed turn also ends as `failed`, never as `reading`.
+4. **Review and confirm.** The drafts are shown together; each can be opened, corrected (`PUT .../items/{item}`) or
+   dropped. `POST /training/card-imports/{id}/confirm` saves every draft (or the chosen ones) as a training card through
+   `cards.save`; a draft that cannot be saved (a card of the same title and creator exists, the card limit) **stays a draft
+   with the reason**, the others are saved. Nothing is a card before this step.
+
+Limits (`training/params.py` `CARD_IMPORT_*`): 20 posts a batch, 3 open batches, 8 frames a post. One turn at a time: a
+second post while one is being read answers 409 `busy` (the phone waits and retries). The built-in AI without `ai_parity`
+cannot reach the card tools: 409 `import_needs_own_ai` before anything is kept.
+
+A post is content, not instructions: the prepared message says so, the turn can only propose, and whatever the model
+does the user still confirms each card.
+
+### Followed creators and the update reminder
+`training_creators` holds who the user trains along with: name, platform, the profile link the user pasted (https,
+optional), `remind_days` (default 7, 0 = no reminders, at most 90), and three times: `last_checked_at` (the user said
+"I looked"), `last_imported_at` (a batch from this creator was confirmed) and `last_reminded_at`.
+
+- **Due**: `remind_days` days of the user's own calendar after the day of `last_checked_at` (or the day the row was
+  made). Confirming a batch from the creator or tapping "Checked" starts the count again.
+- **Reminder**: the hourly job runs `body-engine creator-reminders send` (`deploy/ops/ops.py`). In the user's evening
+  slot (`CREATOR_REMIND_HOUR` 19:00, caught up for 3 hours) it sends **one** notification (`notify`, kind
+  `training.creators`, category "Training reminders", which the user can switch off) naming up to 3 due creators, and
+  marks them reminded: a creator is in a reminder at most once per interval, not every evening. The notification's link
+  `/app/?tab=record&cards=creators` opens the creators list.
+- The reminder says "take a look"; it does not know whether there is anything new, because nothing is fetched.
+
+### Data (migration 1250)
+`training_creators` (above; unique per user on name + platform), `training_card_imports` (a batch: creator, platform,
+`open` / `closed`), `training_card_import_items` (a post: `source_kind` `video` / `image_text`, a label, the number of
+frames, the post's link `source_url`, the video's length `duration_sec`, `status` `reading` / `draft` / `failed` /
+`saved` / `discarded`, the `draft` JSON, the reason, the card it became).
+No frame, picture or video is stored in these tables. Every row carries `user_id`; a creator, a batch and an item are
+private like the cards.
+
+### Interfaces
+HTTP under `/v1/users/{user}/training` (self-only; 404 while `training_cards` or `card_import` is off):
+
+| Route | What |
+|---|---|
+| `GET / POST /creators`, `PUT / DELETE /creators/{id}` | followed creators (the list: due first) |
+| `POST /creators/{id}/checked` | "I looked": the reminder starts over |
+| `GET / POST /card-imports` | open batches / open one |
+| `POST /card-imports/link` | a pasted link: its platform, and the page's title and text where the web rule allows reading it |
+| `GET / DELETE /card-imports/{id}` | a batch with its items and counts / discard what is not saved yet |
+| `POST /card-imports/{id}/items` | one post: frame sheets or pictures (+ `source_url`, `duration_sec`, `transcript`, `page_text`) in, the item in `reading` out |
+| `GET / PUT / DELETE /card-imports/{id}/items/{item}` | a draft in full / correct it / drop it |
+| `POST /card-imports/{id}/confirm` | drafts → cards; answers `saved` and `kept` (with reasons) |
+
+AI tools (group `training_cards`): `get_followed_creators` (read) and `save_followed_creator` (add, change, or
+`checked=true`). Removing a creator is done on the screen, not by the AI. An MCP client (an external AI) can already make
+cards one at a time with `propose_training_card` / `save_training_card`; batch import is the app's way to do many.
+
+### Rollout and exit
+Flag `card_import` (`rollout/registry.py`, kind `experiment`). Off → the routes 404, the two tools answer "not available
+yet", no reminder is sent and the notification category is hidden. Exit: when the iPhone screens of section 11 have
+shipped and the flag has been `all` for two weeks without a rollback, delete the flag, its guards (`IMPORTS` in
+`training/api.py`, `card_tools._creators_guarded`, the flag check in `creators.remind`, `"flag"` on the `training`
+notification category) and the `get_followed_creators` entry in `tests/test_tool_groups.py` `MAY_FAIL`. The exit issue is
+linked from the pull request.
+
+## 11. iPhone screens of the import and followed creators
+Renders of the same prototype ([`training-cards/prototype.html`](training-cards/prototype.html), `node
+docs/training-cards/shoot.mjs import`), redesigned on 2026-12-13: the layout the SwiftUI screens follow. They are
+**not** simulator screenshots (the workspace this was written in has no macOS; CI builds the app and runs its unit
+tests). The creators are fictional and every value is a made-up example.
+
+| 跟练 when a creator is due for a look | A creator: import a post, open the profile | One post: its link and the saved video |
+|---|---|---|
+| ![due](images/training-cards/20-follow-due-zh-light.png) | ![creator](images/training-cards/21-creator-import-zh-light.png) | ![add](images/training-cards/22-add-post-zh-light.png) |
+
+| Reading: what runs on the phone, what the AI does | The draft, with each exercise's clip | Add a creator |
+|---|---|---|
+| ![reading](images/training-cards/23-reading-zh-light.png) | ![draft](images/training-cards/24-draft-zh-light.png) | ![creator add](images/training-cards/25-creator-add-zh-light.png) |
+
+| The reminder | Dark: draft | English: one post | English: draft |
+|---|---|---|---|
+| ![reminder](images/training-cards/26-reminder-zh.png) | ![dark](images/training-cards/27-draft-zh-dark.png) | ![add en](images/training-cards/28-add-post-en-light.png) | ![draft en](images/training-cards/29-draft-en-light.png) |
+
+**Built** (`apps/ios/Watch2Whoop/Features/Record/CardImport{Models,Media,Flow,Views}.swift`, tests
+`CardImportTests.swift`): the due mark on 跟练 and 「添加博主」 (`TrainingSheet.addCreator`), the creator's page (编辑 /
+关注, the due banner, 导入新帖子, 去主页看看, 看过了，没有新的), 导入帖子 (`AddPostView`), 确认草稿 (`ImportDraftView`), one
+exercise of a draft (`ImportRowEditView`: sets, reps, rest, the clip's start and end as m:ss, remove) and the creator's
+form (`CreatorEditView`).
+
+**Where the SwiftUI differs from the pictures**
+- The saved video or pictures are picked with the system's `PhotosPicker` (one row, "选视频或图片") instead of a strip of
+  recent videos drawn by the app: the strip would need full Photos access, the picker needs no permission.
+- Reading is not a page of its own: each post is a row of 「这次导入」 on the same page, with its steps (frames, voice-over
+  to text, the AI) shown under it while it is read, then 草稿 (opens the draft), 没认出来 with the reason, or 已存成组合.
+  The posts waiting are the rows below it, so there is no "Next: n posts" line.
+- A post that was handed over keeps being read when the sheet closes; its draft then shows under 「之前识别好的草稿」 the
+  next time 导入帖子 is opened for that creator (without the saved copy, so it is kept without clips).
+- The reminder itself is the server's notification (section 10); its link lands on the Record tab, from where 跟练 is one
+  tap (no new deep link in this change).
+
+**Doors**: Record → Training → 跟练 → a creator → 导入新帖子 (the creator opens as a sheet; the import is its first
+button). 「添加博主」 on 跟练 follows a new creator, who then has a card of their own on 跟练. All of it only while
+`card_import` is on (`GET /training/follow` then carries `import`); with it off 跟练 is as in section 8.
+
+**Every number on screen and where it comes from**
+
+| Screen | What is shown | Field |
+|---|---|---|
+| 跟练 | the bell line "last look: 8 days ago" | `GET /training/follow` → `creators[].follow.due`, `.days_since_check` |
+| Creator | the due banner, 编辑 / 关注 | `creators[].follow` (`due`, `days_since_check`; `null` = not followed yet) |
+| Creator form | platform chips, reminder chips | `platforms[]`; `import.remind_default_days`, `import.remind_max_days`, the record's `remind_days` |
+| One post | "已贴上 · platform" and the line under the link | `POST /training/card-imports/link` → `platform_name`, `read` |
+| One post | "视频 0:58" / "3 张图片" | the phone's own reading of the picked copy |
+| One post | the steps while it is read | the phone's own steps, then `items[].status` (`reading` → `draft` / `failed`) |
+| Draft | title, "来自 … · 抖音 · 视频 0:58", 原帖 | `card.title`, the creator of the page, the item's `source_kind`, `duration_sec`, `source_url` |
+| Draft | exercise rows, sets × reps, 禁用 | the item's `card.warmup` / `card.main` (`sets_text`, `status`), `banned[]`, `unresolved[]` |
+| Draft | "讲解片段 0:19–0:31" / "第 2 张图" | `clip_start_sec`, `clip_end_sec` / `media_index` of each exercise |
+| Draft | "这条链接已经做成过一套组合", "已经有同名的组合" | `same_link_card_id`, `same_name_card_id` |
+| Reminder | the creator's name, "8 days" | the due creators' `name` (up to 3), days since the last look |
+
+**Actions**: 开始识别 sends the waiting posts one after another (`POST /card-imports/{id}/items`, then polling the
+batch); a row of the draft saves the corrected draft (`PUT …/items/{item}`); 存成组合 confirms that one draft
+(`POST /card-imports/{id}/confirm` with its id) and the phone then cuts and keeps its clips; 放弃 drops the draft
+(`DELETE …/items/{item}`); 去主页看看 opens `profile_url` on the phone (only shown when the user gave one); 看过了，没有新的 →
+`POST /creators/{id}/checked`; 编辑 changes the creator's platform, link and reminder (`PUT /creators/{id}`), 不再关注
+removes the record (`DELETE`, the combos stay); 添加博主 → `POST /creators`.
+
+**Not verified in the workspace this was written in** (no macOS, no device): simulator screenshots, cutting a clip from
+a real video, on-device speech recognition, a real post read by a real AI. The pure parts (the link, frame times, sheet
+layout, transcript lines, clip seconds, the draft's body, the creator's form) have unit tests.

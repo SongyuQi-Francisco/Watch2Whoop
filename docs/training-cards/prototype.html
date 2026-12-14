@@ -6,7 +6,8 @@
   not the app: every value below is a made-up example, and the creators are fictional.
 
   Open it with ?s=<screen>&theme=light|dark&lang=zh|en
-  Screens: train, follow, empty, creator, followplan, combo, clip, session, mine, plan
+  Screens: train, follow, empty, creator, followplan, combo, clip, session, mine, plan          (follow-along)
+           followdue, creatorimport, addpost, reading, draft, creatoradd, reminder             (getting posts in, the reminder)
   Pictures: node docs/training-cards/shoot.mjs
 -->
 <html lang="zh">
@@ -146,6 +147,31 @@
   .help { font-size: 13px; color: var(--text2); margin-top: 12px; line-height: 1.45; }
   .pin { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 20px 28px; background: linear-gradient(to top, var(--sheet) 70%, transparent); }
   .pin .btn { margin-top: 0; }
+  /* ---- getting a creator's posts in, followed creators, the reminder ---- */
+  .state { margin-left: auto; font-size: 13px; color: var(--text2); display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .state.good { color: var(--good); } .state.bad { color: var(--bad); } .state .i { width: 16px; height: 16px; }
+  .bar { height: 6px; border-radius: 3px; background: var(--inSheet); margin-top: 12px; overflow: hidden; }
+  .bar div { height: 100%; background: var(--train); border-radius: 3px; }
+  .mini { display: flex; gap: 8px; margin-top: 10px; }
+  .mini div { height: 34px; padding: 0 12px; border-radius: 10px; background: var(--bg); font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
+  .sheet .mini div { background: var(--sheet); }
+  .mini div .i { width: 14px; height: 14px; }
+  .field { min-height: 48px; border-radius: 14px; background: var(--inSheet); display: flex; align-items: center; gap: 8px; padding: 0 14px; font-size: 15px; margin-top: 8px; }
+  .field span { color: var(--text3); } .field .i { width: 16px; height: 16px; color: var(--text2); flex: none; }
+  .recent { display: flex; gap: 8px; margin-top: 8px; }
+  .recent div { flex: 1; height: 132px; border-radius: 12px; position: relative; color: #fff; font-size: 12px; font-weight: 600; background: linear-gradient(160deg, #5E7480, #2C3A44); }
+  .recent div:nth-child(2) { background: linear-gradient(160deg, #8A7566, #473A31); } .recent div:nth-child(3) { background: linear-gradient(160deg, #6B7F6A, #2F3D30); }
+  .recent div b { position: absolute; left: 8px; bottom: 8px; font-weight: 600; }
+  .recent div.on { outline: 3px solid var(--train); outline-offset: -3px; }
+  .recent div.on::after { content: "✓"; position: absolute; right: 8px; top: 8px; width: 22px; height: 22px; border-radius: 50%; background: var(--train); display: grid; place-items: center; font-size: 13px; }
+  .recent div.more { background: var(--inSheet); color: var(--text2); display: grid; place-items: center; text-align: center; font-weight: 500; }
+  .lock { position: absolute; inset: 0; background: linear-gradient(160deg, #2B3A4A, #16202B 60%, #0D1319); color: #fff; }
+  .lock .clock { text-align: center; font-size: 86px; font-weight: 600; letter-spacing: -2px; }
+  .lock .date { text-align: center; font-size: 20px; font-weight: 500; opacity: .9; margin-top: 46px; }
+  .push { position: absolute; left: 12px; right: 12px; bottom: 150px; border-radius: 22px; background: rgba(255,255,255,.2); backdrop-filter: blur(20px); padding: 14px; display: flex; gap: 12px; }
+  .push .app { width: 38px; height: 38px; border-radius: 9px; background: #111113; flex: none; display: grid; place-items: center; font-weight: 700; font-size: 13px; }
+  .push .t { font-size: 15px; font-weight: 600; } .push .b { font-size: 15px; margin-top: 2px; line-height: 1.3; }
+  .push .w { margin-left: auto; font-size: 13px; opacity: .7; white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -338,6 +364,106 @@ const screens = {
     <div class="rows" style="margin-top:12px"><div class="row"><div><div class="n">${T("换掉禁用动作", "Swap banned exercises")}</div><div class="s">${T("直立划船 → 哑铃侧平举", "Upright row → Lateral raise")}</div></div><div class="toggle"></div></div></div>
     <div class="btn p">${T("排到周一", "Add to Mon")}</div>`, T("返回", "Back")),
 };
+// ---- getting a creator's posts in, followed creators, the reminder (docs/training-cards.md sections 10-11) ----
+Object.assign(I, {
+  inbox: '<svg class="i" viewBox="0 0 24 24"><path d="M12 3v11m0 0-4-4m4 4 4-4"/><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>',
+  loader: '<svg class="i" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9"/></svg>',
+  clock: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+});
+const C = T("示例博主 C", "Example creator C");
+const dueMini = `<div class="mini"><div>${I.out}${T("去主页看看", "Open profile")}</div><div>${I.tick}${T("看过了", "Checked")}</div><div>${I.inbox}${T("导入", "Import")}</div></div>`;
+const postRow = (label, tone = "", pic = false) => `<div class="row" style="padding:9px 0">${vthumb(tone, pic)}<div><div class="n"><b>${label}</b></div><div class="s">${A} · ${DY}</div></div>`;
+// a draft read from one saved video: [name, sets, clip range, tone, badge]
+const draft = {
+  warmup: [[T("肩胛环绕", "Scapular circles"), "1 × 15", "0:05–0:11"], [T("弹力带肩外旋", "Band external rotation"), "2 × 15", "0:11–0:19"]],
+  main: [[T("上斜哑铃卧推", "Incline dumbbell press"), "4 × 8–12", "0:19–0:31"], [T("龙门架夹胸", "Cable fly"), "3 × 12–15", "0:31–0:40"],
+    [T("坐姿哑铃推举", "Seated dumbbell press"), "3 × 10–12", "0:40–0:49"], [T("直立划船", "Upright row"), "3 × 12", "0:49–0:58", "bad", T("禁用", "Banned")]],
+};
+const draftRows = items => `<div class="rows">${items.map(([n, v, clip, bt, badge], i) =>
+  `<div class="row" style="padding:9px 0">${vthumb(i % 2 ? "b" : "")}<div><div class="n">${n}${badge ? ` <span class="badge ${bt}">${badge}</span>` : ""}</div><div class="cue">${T("讲解片段", "Clip")} ${clip}</div></div>
+   <div class="v">${v}</div><div class="chev">${I.chevR}</div></div>`).join("")}</div>`;
+
+Object.assign(screens, {
+  // 跟练 with a creator who is due for a look (the reminder's notification opens this)
+  followdue: () => `${status}<div class="page">
+    <div class="head">${I.chevL}<h1>${T("跟练", "Follow along")}</h1><div class="round">${I.plus}</div></div>
+    <div class="sec" style="margin-top:10px">${T("跟练博主", "Creators")}</div>
+    <div class="ccard"><div class="top"><div class="avatar">A</div><div><div class="nm">${A}</div>
+      <div class="meta" style="margin-top:1px">${DY} · ${T("6 套组合 · 上次看是 8 天前", "6 combos · checked 8 days ago")}</div></div><span class="badge mid" style="margin-left:auto">${T("该去看看了", "Due for a look")}</span></div>${dueMini}</div>
+    ${ccard(creators[1])}
+    <div class="ccard"><div class="top"><div class="avatar">C</div><div><div class="nm">${C}</div><div class="meta" style="margin-top:1px">${DY} · ${T("还没有组合", "No combos yet")}</div></div><div class="chev">${I.chevR}</div></div>
+      <div class="mini"><div>${I.inbox}${T("导入第一条帖子", "Import the first post")}</div></div></div>
+    <div class="sec" style="margin-top:20px">${T("我的组合", "My combos")}</div>
+    ${myrows}
+    </div>${tabbar}`,
+
+  // a creator's screen with the way in for new posts
+  creatorimport: () => sheetWrap(T("跟练博主", "Creator"), `
+    <div class="ccard" style="background:none;padding:6px 0 0;margin-top:0"><div class="top"><div class="avatar">A</div><div><div class="nm" style="font-size:20px">${A}</div>
+      <div class="meta" style="margin-top:1px">${DY} · ${T("6 套组合 · 每 7 天提醒", "6 combos · reminder every 7 days")}</div></div><span class="badge" style="margin-left:auto">${T("编辑", "Edit")}</span></div></div>
+    <div class="banner mid">${I.alert}<div>${T("上次看是 8 天前。去主页看看有没有新计划，有就导入。", "Checked 8 days ago. See whether there is a new plan on the profile, and import it.")}</div></div>
+    <div class="btns"><div class="btn p">${I.inbox}${T("导入新帖子", "Import a post")}</div><div class="btn s">${I.out}${T("去主页看看", "Open profile")}</div></div>
+    <div class="btn s" style="margin-top:8px">${I.tick}${T("看过了，没有新的", "Checked, nothing new")}</div>
+    <div class="sec">${T("训练计划", "Plans")}</div>
+    <div class="rows"><div class="row"><div><div class="n"><b>${T("四分化", "4-day split")}</b> <span class="badge good">${T("正在跟练", "Following")}</span></div><div class="s">${T("每周 4 练 · 推 / 拉 / 腿 / 肩臂", "4 days a week · push / pull / legs / shoulders and arms")}</div></div><div class="chev">${I.chevR}</div></div></div>
+    <div class="sec">${T("训练组合", "Combos")}</div>
+    <div class="rows">${combosA.slice(0, 3).map(c => `<div class="row" style="padding:9px 0">${vthumb(c.tone)}<div><div class="n"><b>${c.title}</b>${c.day ? ` <span class="badge good">${c.day}</span>` : ""}</div>
+      <div class="s">${c.parts.join(" · ")} · ${T(`热身 ${c.warm} · 训练 ${c.main}`, `warm-up ${c.warm} · training ${c.main}`)}</div></div><div class="chev">${I.chevR}</div></div>`).join("")}</div>`, T("跟练", "Follow")),
+
+  // one post in: its link, and the video the user saved with the platform's own button
+  addpost: () => sheetWrap(T("导入帖子", "Import a post"), `
+    <div class="sec">${T("帖子链接", "The post's link")}<span>${T("在平台里点「分享 → 复制链接」", "Share → Copy link in the platform's app")}</span></div>
+    <div class="field">${I.link}https://v.douyin.com/…<div class="state good">${I.tick}${T("已贴上", "Pasted")}</div></div>
+    <div class="help" style="margin-top:8px">${T("链接会留在组合上，训练时点一下就回到原帖。这个平台不让应用直接读视频，所以还要选一下你保存的那条。",
+      "The link stays on the combo and opens the post during training. This platform does not let an app read the video, so pick the copy you saved.")}</div>
+    <div class="sec">${T("这条帖子的视频", "The post's video")}<span>${T("刚保存到相册的排在前面", "just saved comes first")}</span></div>
+    <div class="recent"><div class="on"><b>0:58</b></div><div><b>1:12</b></div><div><b>0:41</b></div><div class="more">${T("相册", "Photos")}</div></div>
+    <div class="help">${T("在抖音 / 小红书里点「分享 → 保存」，回到这里它就在第一个。图文帖把图片存下来一起选。",
+      "In the platform's app use Share → Save; back here it is the first one. For a picture post, save the pictures and pick them together.")}</div>
+    <div class="btn p">${T("开始识别", "Read it")}</div>
+    <div class="btn s">${I.plus}${T("再加一条帖子", "Add another post")}</div>`, A),
+
+  // reading one post: what happens on the phone, what the AI does
+  reading: () => sheetWrap(T("正在识别", "Reading"), `
+    <div class="rows" style="margin-top:10px">${postRow(T("视频 0:58", "Video 0:58"))}</div></div>
+    <div class="bar"><div style="width:58%"></div></div>
+    <div class="rows" style="margin-top:14px">${[
+      [T("取画面", "Frames"), T("每 2 秒一帧，共 29 帧", "one every 2 s, 29 frames"), "good"],
+      [T("口播转文字", "Speech to text"), T("在这台手机上完成", "done on this phone"), "good"],
+      [T("认动作、组数和出现的时间", "Exercises, sets, and when each appears"), T("你自己的 AI 在看", "your own AI is reading"), "run"],
+      [T("截每个动作的讲解片段", "Cut each exercise's clip"), T("存在这台手机上，不上传", "kept on this phone, not uploaded"), "wait"]]
+      .map(([n, sub, st]) => `<div class="row"><div><div class="n">${n}</div><div class="s">${sub}</div></div>
+        ${st === "good" ? `<div class="state good">${I.tick}</div>` : st === "run" ? `<div class="state">${I.loader}</div>` : `<div class="state">${I.clock}</div>`}</div>`).join("")}</div>
+    <div class="sec">${T("排在后面", "Next")}<span>${T("2 条", "2 posts")}</span></div>
+    <div class="rows">${postRow(T("视频 1:12", "Video 1:12"), "b")}<div class="state">${I.clock}</div></div>${postRow(T("图文 6 张", "Post, 6 pictures"), "c", true)}<div class="state">${I.clock}</div></div></div>
+    <div class="help">${T("可以先去做别的，回到这里会接着认。认出来的只是草稿，你确认之前不会变成组合。", "You can leave: it picks up where it stopped. What it finds is a draft until you confirm it.")}</div>`, A),
+
+  // the draft of one post: exercises, sets, and the clip found for each
+  draft: () => sheetWrap(T("确认草稿", "Review the draft"), `
+    <div class="title">${T("胸肩三头 · 推日 2", "Chest, shoulders, triceps · push 2")}</div>
+    <div class="from">${T("来自", "From")} <u>${A}</u> · ${DY} · ${T("视频 0:58", "video 0:58")} <span class="badge">${I.link.replace('class="i"', 'class="i" style="width:11px;height:11px;vertical-align:-1px"')} ${T("原帖", "Post")}</span></div>
+    <div class="sec">${T("热身组合", "Warm-up")}<span>${T("2 个动作", "2 exercises")}</span></div>${draftRows(draft.warmup)}
+    <div class="sec">${T("训练组合", "Training")}<span>${T("4 个动作 · 13 组", "4 exercises · 13 sets")}</span></div>${draftRows(draft.main)}
+    <div class="help">${T("点一个动作可以改组数、调片段的起止时间，或删掉它。", "Open an exercise to change its sets, move the clip's start and end, or remove it.")}</div>
+    <div class="pin"><div class="btns"><div class="btn p">${T("存成组合", "Save the combo")}</div><div class="btn bad" style="flex:0 0 96px">${T("放弃", "Discard")}</div></div></div>`, A),
+
+  // add or change one followed creator
+  creatoradd: () => sheetWrap(T("添加博主", "Add a creator"), `
+    <div class="sec">${T("名字", "Name")}</div><div class="field">${C}</div>
+    <div class="sec">${T("平台", "Platform")}</div>
+    <div class="chips" style="margin-top:0">${[DY, XHS, "Bilibili", "YouTube"].map((c, i) => `<span class="chip s ${i ? "" : "on"}" style="background:${i ? "var(--inSheet)" : "var(--accent)"}">${c}</span>`).join("")}</div>
+    <div class="sec">${T("主页链接", "Profile link")}<span>${T("可不填", "optional")}</span></div><div class="field"><span>${T("在平台里点「分享 → 复制链接」再贴到这里", "Share → Copy link in the platform's app, paste here")}</span></div>
+    <div class="sec">${T("多久提醒我去看一次", "Remind me to take a look")}</div>
+    <div class="seg" style="margin-top:0">${[T("不提醒", "Never"), T("7 天", "7 days"), T("14 天", "14 days"), T("30 天", "30 days")].map((c, i) => `<div class="${i === 2 ? "on" : ""}">${c}</div>`).join("")}</div>
+    <div class="btn p">${T("保存", "Save")}</div>
+    <div class="help">${T("主页链接只在你点「去主页看看」时在手机上打开，服务器不会访问它。", "The profile link only opens on your phone when you tap Open profile; the server never visits it.")}</div>`, T("跟练", "Follow")),
+
+  // the reminder itself: one notification in the evening, however many creators are due
+  reminder: () => `<div class="lock"><div class="status" style="color:#fff"><span></span><div class="island"></div><div class="right"><div class="sig" style="background:#fff"></div><div class="bat" style="background:#fff"></div></div></div>
+    <div class="date">${T("12月14日 星期一", "Monday, 14 December")}</div><div class="clock">19:05</div>
+    <div class="push"><div class="app">W2W</div><div><div class="t">${T("看看跟练博主有没有新计划", "New plans from the creators you follow?")}</div>
+      <div class="b">${T(`「${A}」上次看是 8 天前。有新的就存一下，到跟练里导入。`, `It has been 8 days since you checked ${A}. Save what is new and import it under Follow along.`)}</div></div><div class="w">${T("现在", "now")}</div></div></div>`,
+});
 document.getElementById("phone").innerHTML = (screens[screen] || screens.follow)();
 </script>
 </body>

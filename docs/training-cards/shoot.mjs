@@ -28,7 +28,18 @@ const SETS = {
     "14-creator-en-light": ["creator", "light", "en"],
     "15-combo-en-light": ["combo", "light", "en"],
   },
-  import: {},
+  import: {
+    "20-follow-due-zh-light": ["followdue", "light", "zh"],
+    "21-creator-import-zh-light": ["creatorimport", "light", "zh"],
+    "22-add-post-zh-light": ["addpost", "light", "zh"],
+    "23-reading-zh-light": ["reading", "light", "zh"],
+    "24-draft-zh-light": ["draft", "light", "zh"],
+    "25-creator-add-zh-light": ["creatoradd", "light", "zh"],
+    "26-reminder-zh": ["reminder", "light", "zh"],
+    "27-draft-zh-dark": ["draft", "dark", "zh"],
+    "28-add-post-en-light": ["addpost", "light", "en"],
+    "29-draft-en-light": ["draft", "light", "en"],
+  },
 };
 
 const which = process.argv[2] || "cards";

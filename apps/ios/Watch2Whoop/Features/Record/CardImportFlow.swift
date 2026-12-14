@@ -1,0 +1,364 @@
+import SwiftUI
+import UIKit
+
+/// Adding posts and followed creators on the training store (flag `card_import`). Like the plan edits these are sent once
+/// and never queued: a post is read by the user's AI on the server, so the phone needs the server's answer.
+extension TrainingStore {
+  private func importCall(_ method: APIRequest.Method, _ path: String, _ body: [String: Any]? = nil, timeout: TimeInterval = 30) async throws -> [String: Any] {
+    let data = try body.map { try JSONSerialization.data(withJSONObject: $0) }
+    // Sent once: a retry belongs to the user (a post sent twice would be read twice).
+    return try await api.json(APIRequest(method: method, path: path, body: data, idempotent: false, timeout: timeout))
+  }
+
+  /// What the server makes of a pasted link: the platform, and the page's text where it may read that one page.
+  func readLink(_ link: String) async throws -> PostLinkAnswer? {
+    PostLinkAnswer.parse(try await importCall(.post, CardImportAPI.link, ["url": link]))
+  }
+
+  func openImports() async throws -> [ImportBatch] {
+    ImportBatch.list(try await api.json(.get(CardImportAPI.imports)))
+  }
+
+  /// A new import under a followed creator (`creatorId`), or under a name.
+  func startImport(creatorId: Int?, creator: String, platform: String) async throws -> ImportBatch? {
+    var body: [String: Any] = [:]
+    if let creatorId {
+      body["creator_id"] = creatorId
+    } else {
+      body["creator"] = creator
+      if !platform.isEmpty { body["platform"] = platform }
+    }
+    return ImportBatch.wrapped(try await importCall(.post, CardImportAPI.imports, body))
+  }
+
+  func importBatch(_ id: Int) async throws -> ImportBatch? {
+    ImportBatch.parse(try await api.json(.get(CardImportAPI.batch(id))))
+  }
+
+  /// One post goes to the user's AI; the answer is the item, being read.
+  func sendPost(_ batch: Int, body: [String: Any]) async throws -> ImportItem? {
+    let j = try await importCall(.post, CardImportAPI.items(batch), body, timeout: 120)
+    return (j["item"] as? [String: Any]).flatMap(ImportItem.parse)
+  }
+
+  func importDraft(_ batch: Int, _ item: Int) async throws -> ImportDraft? {
+    ImportDraft.parse(try await api.json(.get(CardImportAPI.item(batch, item))))
+  }
+
+  /// The corrected draft; the answer is the draft as the server now holds it.
+  func saveDraft(_ batch: Int, _ item: Int, body: [String: Any]) async throws -> ImportDraft? {
+    ImportDraft.parse(try await importCall(.put, CardImportAPI.item(batch, item), body))
+  }
+
+  func discardPost(_ batch: Int, _ item: Int) async throws -> ImportBatch? {
+    ImportBatch.parse(try await importCall(.delete, CardImportAPI.item(batch, item)))
+  }
+
+  /// Keeps one draft as a combo: the combo's id, or why the draft stays a draft.
+  func keepPost(_ batch: Int, _ item: Int) async throws -> (cardId: Int?, error: String?) {
+    let j = try await importCall(.post, CardImportAPI.confirm(batch), ["item_ids": [item]])
+    let saved = ((j["saved"] as? [[String: Any]]) ?? []).first { ($0["item_id"] as? NSNumber)?.intValue == item }
+    let kept = ((j["kept"] as? [[String: Any]]) ?? []).first { ($0["item_id"] as? NSNumber)?.intValue == item }
+    return ((saved?["card_id"] as? NSNumber)?.intValue, kept?["error"] as? String)
+  }
+
+  // MARK: followed creators (nil = done, else what to show)
+
+  /// Follows a creator (`id` nil) or changes the record.
+  func saveCreator(id: Int?, body: [String: Any]) async -> String? {
+    await creatorCall(id == nil ? .post : .put, id.map(CardImportAPI.creator) ?? CardImportAPI.creators, body)
+  }
+
+  /// The record goes (no more reminders); the creator's combos stay.
+  func deleteCreator(_ id: Int) async -> String? {
+    await creatorCall(.delete, CardImportAPI.creator(id), nil)
+  }
+
+  /// "Looked, nothing new": the reminder starts over.
+  func creatorChecked(_ id: Int) async -> String? {
+    await creatorCall(.post, CardImportAPI.checked(id), nil)
+  }
+
+  private func creatorCall(_ method: APIRequest.Method, _ path: String, _ body: [String: Any]?) async -> String? {
+    do {
+      _ = try await importCall(method, path, body)
+      await reloadFollow()
+      return nil
+    } catch {
+      return Self.message(error)
+    }
+  }
+}
+
+/// One import on the phone: the posts the user adds for a creator, each prepared here, read by the AI on the server,
+/// corrected as a draft and kept as a combo, whose explanation clips are then cut from the saved video. The posts go one
+/// after another (the server reads one at a time). Posts already handed over are still read when the sheet closes; their
+/// drafts wait in the creator's open import (without the saved copy, so without clips).
+@MainActor
+final class CardImportFlow: ObservableObject {
+  enum Stage: Equatable {
+    case waiting, frames, listening, reading, draft, saving
+    case saved(Int)
+    case failed(String)
+    case dropped
+
+    /// Still on its way to a draft.
+    var working: Bool { self == .frames || self == .listening || self == .reading }
+  }
+
+  /// The copy of the post the user saved in the platform's app.
+  enum Media {
+    case video(ImportedFile, seconds: Int?)
+    case pictures([UIImage])
+
+    var name: String {
+      switch self {
+      case .video(_, let s): return s.map { tr("视频 \(ClipClock.text($0))", "Video \(ClipClock.text($0))") } ?? tr("视频", "Video")
+      case .pictures(let p): return p.count == 1 ? tr("1 张图片", "1 picture") : tr("\(p.count) 张图片", "\(p.count) pictures")
+      }
+    }
+
+    var isVideo: Bool {
+      if case .video = self { return true }
+      return false
+    }
+  }
+
+  struct Post: Identifiable {
+    let id = UUID()
+    /// The post's link as pasted (https), kept as the combo's source.
+    var link: String?
+    /// The page's text, where the server could read it.
+    var pageText: String?
+    var media: Media
+    var stage: Stage = .waiting
+    /// The server's item once the post was sent.
+    var itemId: Int?
+    /// Stay on the phone: the cover, and the pictures of an image post.
+    var cover: Data?
+    var stills: [Data] = []
+
+    var name: String { link.map { PostLink.shown($0) } ?? media.name }
+  }
+
+  let store: TrainingStore
+  let creator: FollowCreator
+  let limits: ImportLimits
+
+  @Published private(set) var posts: [Post] = []
+  @Published private(set) var batch: ImportBatch?
+  /// The voice-over of a video is turned into text on this phone.
+  @Published var listen = true
+  private var task: Task<Void, Never>?
+
+  init(store: TrainingStore, creator: FollowCreator, limits: ImportLimits) {
+    self.store = store
+    self.creator = creator
+    self.limits = limits
+  }
+
+  var running: Bool { posts.contains { $0.stage == .waiting || $0.stage.working } }
+
+  /// Posts can still be added (the server's limit per import).
+  var room: Bool {
+    let mine = Set(posts.compactMap(\.itemId))
+    return posts.count + (batch?.items ?? []).filter { !mine.contains($0.id) }.count < limits.maxItems
+  }
+
+  /// Drafts of this creator's open import that were read earlier (their saved copy is no longer here).
+  var earlier: [ImportItem] {
+    let mine = Set(posts.compactMap(\.itemId))
+    return (batch?.items ?? []).filter { $0.status == "draft" && !mine.contains($0.id) }
+  }
+
+  func post(item: Int) -> Post? { posts.first { $0.itemId == item } }
+
+  private func set(_ id: UUID, _ change: (inout Post) -> Void) {
+    guard let i = posts.firstIndex(where: { $0.id == id }) else { return }
+    change(&posts[i])
+  }
+
+  private func mine(_ b: ImportBatch) -> Bool {
+    guard b.state == "open" else { return false }
+    if let id = creator.record?.id { return b.creatorId == id }
+    return b.creatorId == nil && b.creator == creator.name
+  }
+
+  static func message(_ error: Error) -> String {
+    if error is CocoaError { return tr("这份视频或图片读不出来，换一份试试", "This video or picture cannot be read; try another copy") }
+    if error is CancellationError { return tr("已停止", "Stopped") }
+    return TrainingStore.message(error)
+  }
+
+  // MARK: the import on the server
+
+  /// The creator's open import, when one is left from earlier (its drafts show again).
+  func resume() async {
+    guard batch == nil, let open = try? await store.openImports() else { return }
+    if batch == nil { batch = open.first { self.mine($0) } }
+  }
+
+  private func ensureBatch() async throws -> ImportBatch {
+    if let b = batch, b.state == "open" { return b }
+    if let b = try await store.openImports().first(where: { self.mine($0) }) {
+      batch = b
+      return b
+    }
+    guard let b = try await store.startImport(creatorId: creator.record?.id, creator: creator.name, platform: creator.platform) else {
+      throw APIError.decoding("import")
+    }
+    batch = b
+    return b
+  }
+
+  private func refresh() async {
+    guard let id = batch?.id, let b = try? await store.importBatch(id) else { return }
+    batch = b
+  }
+
+  // MARK: adding and reading posts
+
+  func add(link: String?, pageText: String?, media: Media) {
+    posts.append(Post(link: link, pageText: pageText, media: media))
+  }
+
+  /// A post that has not been sent yet leaves the list.
+  func remove(_ id: UUID) {
+    posts.removeAll { $0.id == id && $0.stage == .waiting }
+  }
+
+  /// Reads the waiting posts, one after another.
+  func run() {
+    guard task == nil else { return }
+    task = Task { [weak self] in
+      await self?.work()
+      self?.task = nil
+    }
+  }
+
+  private func work() async {
+    while let next = posts.first(where: { $0.stage == .waiting }) {
+      if Task.isCancelled { return }
+      await read(next)
+    }
+  }
+
+  private func read(_ p: Post) async {
+    set(p.id) { $0.stage = .frames }
+    do {
+      let b = try await ensureBatch()
+      let prepared: CardImportMedia.Prepared
+      var transcript: String?
+      switch p.media {
+      case .video(let file, _):
+        prepared = try await CardImportMedia.video(file.url, limits: limits)
+        if listen {
+          set(p.id) { $0.stage = .listening }
+          transcript = await CardImportMedia.transcript(file.url, lang: Lang.isZh ? "zh" : "en", limit: limits.maxTranscript)
+        }
+      case .pictures(let pictures):
+        guard let made = CardImportMedia.pictures(pictures, limits: limits) else { throw CocoaError(.fileReadCorruptFile) }
+        prepared = made
+      }
+      let cover = prepared.cover
+      let stills = prepared.stills
+      set(p.id) {
+        $0.cover = cover
+        $0.stills = stills
+        $0.stage = .reading
+      }
+      var body: [String: Any] = ["source_kind": prepared.kind, "images": prepared.images.map { ["media_type": $0.media_type, "data": $0.data] }]
+      if let link = p.link { body["source_url"] = link }
+      if let d = prepared.durationSec { body["duration_sec"] = d }
+      if let transcript { body["transcript"] = transcript }
+      if let text = p.pageText { body["page_text"] = text }
+      guard let item = try await store.sendPost(b.id, body: body) else { throw APIError.decoding("item") }
+      set(p.id) { $0.itemId = item.id }
+      // the AI reads on the server; a few minutes at most
+      var status = item.status
+      var why: String?
+      var tries = 0
+      while status == "reading", tries < 150 {
+        try await Task.sleep(nanoseconds: 2_000_000_000)
+        tries += 1
+        guard let now = try? await store.importBatch(b.id) else { continue }
+        batch = now
+        if let it = now.item(item.id) {
+          status = it.status
+          why = it.error
+        }
+      }
+      switch status {
+      case "draft": set(p.id) { $0.stage = .draft }
+      case "reading": set(p.id) { $0.stage = .failed(tr("识别还没完成，过一会儿回到这里再看", "Still being read; look again here in a while")) }
+      default:
+        let text = why ?? tr("没认出来", "Could not be read")
+        set(p.id) { $0.stage = .failed(text) }
+      }
+    } catch {
+      let text = Self.message(error)
+      set(p.id) { $0.stage = .failed(text) }
+    }
+  }
+
+  // MARK: drafts (nil = done, else what to show)
+
+  /// Keeps a draft as a combo; then the cover and the explanation clips are cut from the saved copy and stay here.
+  func keep(_ item: Int, draft: ImportDraft?) async -> String? {
+    guard let b = batch else { return tr("这次导入已经结束了", "This import is over") }
+    do {
+      let answer = try await store.keepPost(b.id, item)
+      guard let card = answer.cardId else { return answer.error ?? tr("没能存成组合", "Could not be kept as a combo") }
+      if let p = post(item: item) {
+        set(p.id) { $0.stage = .saving }
+        await keepMedia(p, card: card, draft: draft)
+        set(p.id) { $0.stage = .saved(card) }
+      }
+      await refresh()
+      // the server closes an import once nothing is left in it: the next post opens a new one
+      if batch?.state != "open" { batch = nil }
+      await store.reloadFollow()
+      return nil
+    } catch {
+      return Self.message(error)
+    }
+  }
+
+  private func keepMedia(_ p: Post, card: Int, draft: ImportDraft?) async {
+    guard let clips = store.clips else { return }
+    if let cover = p.cover { try? clips.save(still: cover, card: card, slug: TrainingClipStore.cover) }
+    switch p.media {
+    case .video(let file, _):
+      // the marks as the saved combo holds them (the server dropped the ones that did not fit the video)
+      guard let saved = try? await store.trainingCard(card) else { return }
+      for x in saved.warmup + saved.main {
+        guard let slug = x.slug, let a = x.clipStart, let z = x.clipEnd, z > a, clips.clip(card: card, slug: slug) == nil,
+              let out = await CardImportMedia.cut(file.url, start: a, end: z) else { continue }
+        let still = await CardImportMedia.still(file.url, at: a + min(2, (z - a) / 2))
+        do {
+          try clips.save(clip: out, still: still, card: card, slug: slug)
+        } catch {
+          try? FileManager.default.removeItem(at: out)
+        }
+      }
+    case .pictures:
+      for r in draft?.rows ?? [] where r.known {
+        guard let m = r.mediaIndex, p.stills.indices.contains(m), !p.stills[m].isEmpty else { continue }
+        try? clips.save(still: p.stills[m], card: card, slug: r.exercise)
+      }
+    }
+  }
+
+  /// A draft (or a post that failed) the user does not want.
+  func drop(_ item: Int) async -> String? {
+    guard let b = batch else { return nil }
+    do {
+      let now = try await store.discardPost(b.id, item)
+      if let p = post(item: item) { set(p.id) { $0.stage = .dropped } }
+      if let now { batch = now.state == "open" ? now : nil }
+      return nil
+    } catch {
+      return Self.message(error)
+    }
+  }
+}
