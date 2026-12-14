@@ -11,6 +11,7 @@ All names below are fictional examples (「示例」): no real creator, post or 
 """
 import json
 import os
+from datetime import timedelta
 from pathlib import Path
 
 import psycopg
@@ -25,7 +26,7 @@ from body_engine.assistant.tools import TOOLS, run_tool
 from body_engine.config import Settings
 from body_engine.db import migrate
 from body_engine.rollout import flags
-from body_engine.training import card_plans, card_tools, cards, params as P, plans
+from body_engine.training import card_plans, card_tools, cards, params as P, plans, session_log
 
 ROOT = Path(__file__).resolve().parents[2]
 TEST_DB = os.environ.get("BODY_TEST_DB_NAME_CARD_PLANS", "body_test_card_plans")
@@ -239,6 +240,10 @@ def test_follow_writes_the_weekly_plan_and_ends_with_it(conn, world):
     chest = week["days"][0]["exercises"]
     assert [x.get("phase") for x in chest] == ["warmup", "main", "main"] and {x["card_id"] for x in chest} == {cid["chest"]}
     assert out["volume_by_group"]["chest"]["direct_sets"] == 4   # the warm-up is not working volume
+    # the day's session (what the phone's training page reads) says which card each exercise came from
+    monday = plans._user_today(conn, a) + timedelta(days=(8 - plans._user_today(conn, a).isoweekday()) % 7 or 7)
+    rows = [x for p in session_log.view(conn, a, a, monday)["sessions"] for x in p["exercises"]]
+    assert rows and {x["card_id"] for x in rows} == {cid["chest"]} and [x["phase"] for x in rows] == ["warmup", "main", "main"]
     page = card_plans.overview(conn, a)
     creator = page["creators"][0]
     assert (creator["creator"], creator["following"], creator["per_week"], creator["card_count"]) == (CREATOR, True, 3, 3)
