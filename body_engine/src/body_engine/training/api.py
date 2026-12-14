@@ -779,8 +779,11 @@ class FollowPlanIn(BaseModel):
 @router.get("/follow", dependencies=CARDS)
 def follow_along(user: str, conn=Depends(get_conn), viewer=Depends(current_user)):
     """The follow-along page: the creators (their combos, plans, body parts, days a week, whether the week follows them) and
-    the user's own combos. Self-only."""
-    return card_plans.overview(conn, _own_cards(conn, viewer, user))
+    the user's own combos. With the rollout flag card_import also on: each creator's `follow` record (profile link, reminder,
+    due for a look), followed creators that have no combo yet, and `import` (the phone may add posts). Self-only."""
+    uid = _own_cards(conn, viewer, user)
+    page = card_plans.overview(conn, uid)
+    return creators.onto_follow(conn, uid, page) if flags.enabled(conn, uid, P.CARD_IMPORT_FLAG) else page
 
 
 @router.post("/card-plans", dependencies=CARDS)
@@ -842,7 +845,16 @@ class CardImportItemIn(BaseModel):
     source_kind: Literal["video", "image_text"]
     label: str | None = Field(default=None, max_length=P.CARD_IMPORT_MAX_LABEL)       # shown in the queue
     caption: str | None = Field(default=None, max_length=P.CARD_IMPORT_MAX_CAPTION)   # what the user adds in their own words
-    images: list[ImportImageIn] = Field(min_length=1, max_length=8)   # a video's frames in order, or the post's screenshots
+    images: list[ImportImageIn] = Field(min_length=1, max_length=8)   # a video's timestamped frame sheets in order, or the post's pictures
+    source_url: str | None = Field(default=None, max_length=P.CARD_MAX_URL)           # the post's link as the user pasted it (https)
+    duration_sec: int | None = Field(default=None, ge=1, le=P.CARD_MAX_CLIP_AT_SEC)   # a video's length, measured on the phone
+    transcript: str | None = Field(default=None, max_length=P.CARD_IMPORT_MAX_TRANSCRIPT)   # the voice-over as text with times (on-device)
+    page_text: str | None = Field(default=None, max_length=P.CARD_IMPORT_MAX_PAGE_TEXT)     # what POST .../card-imports/link read, if anything
+
+
+class CardImportLinkIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    url: str = Field(max_length=P.CARD_MAX_URL)
 
 
 class CardImportConfirmIn(BaseModel):
@@ -893,6 +905,23 @@ def start_card_import(user: str, body: CardImportIn, conn=Depends(get_conn), vie
     return _card_call(card_imports.create, conn, _self(viewer, user), body.model_dump())
 
 
+@router.post("/card-imports/link", dependencies=IMPORTS)
+def read_post_link(user: str, body: CardImportLinkIn, viewer=Depends(current_user)):
+    """What a pasted post link gives: the platform (by its host) and, only where the product's web rule lets the server read
+    one page (ai/web/fetch.py, rollout flag ai_web: robots.txt obeyed, a login wall or bot check is a stop), the page's
+    title and text. `read` is ok / not_read / blocked / failed / off; the link is attribution either way, and a video comes
+    from the copy the user saved. Nothing is stored."""
+    uid = _self(viewer, user)
+    from .. import api as app_api
+    from ..ai.web import params as web_params
+    with app_api.pool.connection() as conn:   # released before the page is read
+        web_on = flags.enabled(conn, uid, web_params.FLAG)
+    try:
+        return card_imports.read_link(body.url, web_on)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+
+
 @router.get("/card-imports/{iid}", dependencies=IMPORTS)
 def get_card_import(user: str, iid: int, conn=Depends(get_conn), viewer=Depends(current_user)):
     """The batch with each post's status (reading / draft / failed / saved / discarded) and a short row per draft."""
@@ -907,10 +936,11 @@ def discard_card_import(user: str, iid: int, conn=Depends(get_conn), viewer=Depe
 
 @router.post("/card-imports/{iid}/items", dependencies=IMPORTS)
 def add_card_import_item(user: str, iid: int, body: CardImportItemIn, viewer=Depends(current_user)):
-    """One picked post: starts a chat turn of the user's own AI that reads the frames and proposes a card; answers at once
-    with the item in status `reading` (poll GET .../card-imports/{id}). The turn runs in the background like a chat message
-    (ai/runs.py): 409 `busy` while another turn of the user runs, the provider / budget errors of POST /v1/assistant/chat, and
-    409 `import_needs_own_ai` when the user's AI cannot reach the card tools (the built-in AI without ai_parity).
+    """One post: its link (attribution), the frames of the video the user saved (timestamped sheets) or its pictures, and what
+    the phone heard in it. Starts a chat turn of the user's AI that reads them and proposes a card with a cue and the clip
+    seconds per exercise; answers at once with the item in status `reading` (poll GET .../card-imports/{id}). The turn runs in
+    the background like a chat message (ai/runs.py): 409 `busy` while another turn of the user runs, the provider / budget /
+    vision errors of POST /v1/assistant/chat, and 409 `import_needs_own_ai` when the user's AI cannot reach the card tools.
     The frames are deleted with the turn's conversation when it ends."""
     uid = _self(viewer, user)
     from .. import api as app_api
@@ -922,9 +952,11 @@ def add_card_import_item(user: str, iid: int, body: CardImportItemIn, viewer=Dep
             raise chat.ChatError("import_needs_own_ai", L("内置的 AI 还不能整理训练卡片：先在「我 → AI 设置」里接入你自己的 AI",
                                                          "The built-in AI can't build training cards yet: set up your own AI "
                                                          "in Me → AI settings first"), status=409)
-        batch, item = card_imports.add_item(conn, uid, iid, body.source_kind, body.label, len(body.images))
-        conv_id, events = chat.start_chat(conn, viewer, card_imports.prompt(batch, body.source_kind, body.caption),
-                                          [i.model_dump() for i in body.images], None, page=P.CARD_IMPORT_PAGE)
+        batch, item = card_imports.add_item(conn, uid, iid, body.source_kind, body.label, len(body.images),
+                                            source_url=body.source_url, duration_sec=body.duration_sec)
+        text = card_imports.prompt(batch, body.source_kind, body.caption, transcript=body.transcript, page_text=body.page_text,
+                                   duration_sec=item["duration_sec"])
+        conv_id, events = chat.start_chat(conn, viewer, text, [i.model_dump() for i in body.images], None, page=P.CARD_IMPORT_PAGE)
         card_imports.attach(conn, uid, item["id"], conv_id)
         runs.start(uid, conv_id, card_imports.watched(conn, uid, item["id"], conv_id, events), cm)   # owns cm from here on
     except chat.ChatError as e:
@@ -940,7 +972,8 @@ def add_card_import_item(user: str, iid: int, body: CardImportItemIn, viewer=Dep
         cm.__exit__(type(e), e, e.__traceback__)
         raise
     return {"item": {"id": item["id"], "position": item["position"], "source_kind": item["source_kind"], "label": item["label"],
-                     "frames": item["frames"], "status": "reading"}, "import_id": batch["id"]}
+                     "frames": item["frames"], "source_url": item["source_url"], "duration_sec": item["duration_sec"],
+                     "status": "reading"}, "import_id": batch["id"]}
 
 
 @router.get("/card-imports/{iid}/items/{item_id}", dependencies=IMPORTS)

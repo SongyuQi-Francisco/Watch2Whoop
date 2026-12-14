@@ -117,6 +117,31 @@ def list_creators(conn: psycopg.Connection, uid: int) -> list[dict]:
     return sorted(out, key=lambda c: (not c["due"], catalog.norm(c["name"]), c["id"]))
 
 
+def onto_follow(conn: psycopg.Connection, uid: int, page: dict) -> dict:
+    """The follow-along page (card_plans.overview) with the followed-creator records on it, for a user with card_import on:
+    a creator of the page that has a record gets `follow` (its id, the profile link the user pasted, the reminder interval,
+    whether it is due for a look); a followed creator with no combos yet is added with empty `cards` and `plans`, so a post
+    can be added under it. `import` tells the phone it may add posts, and the numbers it prepares a post by."""
+    left = {}
+    for c in list_creators(conn, uid):
+        left.setdefault(catalog.norm(c["name"]), c)
+    brief = lambda c: {k: c[k] for k in ("id", "profile_url", "remind_days", "due", "days_since_check", "next_check",   # noqa: E731
+                                         "last_checked_at", "last_imported_at")}
+    out = []
+    for c in page["creators"]:
+        rec = left.pop(c["key"], None)
+        out.append({**c, "follow": brief(rec) if rec else None})
+    for key, rec in left.items():
+        out.append({"key": key, "creator": rec["name"], "platform": rec["platform"], "platform_name": rec["platform_name"],
+                    "cards": [], "plans": [], "card_count": 0, "groups": [], "per_week": None, "following": False, "follow": brief(rec)})
+    return {**page, "creators": out,
+            "import": {"max_items": P.CARD_IMPORT_MAX_ITEMS, "max_images": 8, "frame_seconds": P.CARD_IMPORT_FRAME_SECONDS,
+                       "sheet_tiles": P.CARD_IMPORT_SHEET_TILES, "remind_default_days": P.CREATOR_REMIND_DEFAULT_DAYS,
+                       "remind_max_days": P.CREATOR_REMIND_MAX_DAYS, "max_transcript": P.CARD_IMPORT_MAX_TRANSCRIPT,
+                       "max_clip_sec": P.CARD_MAX_CLIP_SEC, "max_label": P.CARD_IMPORT_MAX_LABEL,
+                       "platform_hosts": {k: list(v) for k, v in P.CARD_PLATFORM_HOSTS.items()}}}
+
+
 def get(conn: psycopg.Connection, uid: int, creator_id) -> dict:
     row = _row(conn, uid, creator_id)
     return _view(row, queries.user_tz(conn, uid), queries.local_today(conn, uid),

@@ -1,27 +1,34 @@
-"""Batch import of training cards (docs/training-cards.md section 9, rollout flag card_import, migration 1250).
+"""Import of training cards from a creator's posts (docs/training-cards.md section 10, rollout flag card_import, migration 1250).
 
-The user saves a creator's posts with the platform's own button, picks several of them in the app, and confirms the cards in
-one go. The server never opens a platform and stores no media:
+The user pastes a post's link and picks the copy they saved with the platform's own button (a video or pictures), one post
+or several by the same creator, and confirms the combos in one go. The server never opens a closed platform and stores no media:
 
 - A batch (`training_card_imports`) is the posts picked in one go, all by one creator. An item
-  (`training_card_import_items`) is one post: up to 8 frames of a video the phone extracted, or the screenshots of an
-  image + text post.
+  (`training_card_import_items`) is one post: up to 8 contact sheets of timestamped frames the phone made from the saved
+  video (with the video's length and, when the phone transcribed it, what the creator said), or the pictures of an
+  image + text post, plus the link the user pasted.
+- The link (`read_link`) names the platform by its host and is kept as the combo's source. Its page is read only where the
+  project's web rule allows it (ai/web/fetch.py: public, no login, robots.txt, and only when the user's `ai_web` is on);
+  for the platforms that sit behind a login and request signing (params.CARD_LINK_NOT_READ) no request is made at all.
 - Each item is read by the user's own AI in a chat turn of its own (`start_item`): the same pipeline as a message typed
   to Jarvis (ai/chat.py: the user's provider, budget, scope guard, tool audit), with a prepared message
   (params.CARD_IMPORT_PROMPT) and the page `record.cards`, which carries the training-card tools. The turn runs in the
   background (ai/runs.py); the phone sends the next item when this one is done, so one import never takes more than one
   of the user's parallel turns.
 - The model only proposes. When the turn ends, `settle` takes the arguments of its last successful propose_training_card
-  call as the item's draft (attribution is overwritten with the batch's creator and platform, which the user chose), or
-  marks the item failed with the reason, and deletes the turn's conversation: the frames do not stay on the server.
+  call as the item's draft (`_card_args`: attribution is the batch's creator and platform and the link the user pasted;
+  a clip that runs past the video's end, or a picture index the post does not have, is dropped), or marks the item failed
+  with the reason, and deletes the turn's conversation: the frames and the transcript do not stay on the server.
 - Nothing is a training card until the user confirms (`confirm`): each draft is saved with cards.save, so the library's
   rules (same name, the per-user limit, banned exercises marked) hold; an item that cannot be saved stays a draft with the
-  reason. A draft can be edited (`edit_item`) or discarded first.
+  reason. A draft can be edited (`edit_item`) or discarded first. The phone then cuts each exercise's clip out of the
+  saved video by the draft's seconds and keeps it on the device.
 - Self-only: every query filters by user_id.
 """
 from __future__ import annotations
 
 import json
+import urllib.parse
 from datetime import datetime
 from typing import Iterator
 
@@ -30,7 +37,8 @@ import psycopg
 from ..i18n import L
 from . import cards, creators, params as P
 
-_ITEM_COLS = "id, import_id, user_id, position, source_kind, label, frames, conversation_id, status, draft, error, card_id, updated_at"
+_ITEM_COLS = ("id, import_id, user_id, position, source_kind, label, frames, source_url, duration_sec, conversation_id, status, draft, "
+              "error, card_id, updated_at")
 _CARD_KEYS = ("title", "focus", "creator", "platform", "source_url", "source_kind", "notes", "warmup", "main")
 PROPOSE, SAVE = "propose_training_card", "save_training_card"
 
@@ -63,7 +71,12 @@ def _clip(s: str | None, n: int) -> str | None:
 # ---------------------------------------------------------------- read
 def _item_view(conn: psycopg.Connection, uid: int, r: dict, full: bool) -> dict:
     out = {"id": r["id"], "position": r["position"], "source_kind": r["source_kind"], "label": r["label"], "frames": r["frames"],
+           "source_url": r["source_url"], "duration_sec": r["duration_sec"],
            "status": r["status"], "error": r["error"], "card_id": r["card_id"]}
+    if r["source_url"] and r["status"] in ("reading", "draft", "failed"):   # the same post was made a combo before
+        twin = conn.execute("SELECT id FROM training_cards WHERE user_id = %s AND source_url = %s ORDER BY id LIMIT 1",
+                            (uid, r["source_url"])).fetchone()
+        out["same_link_card_id"] = twin["id"] if twin else None
     draft = r["draft"] if r["status"] in ("draft", "saved") else None
     if not draft:
         return out
@@ -141,26 +154,69 @@ def discard(conn: psycopg.Connection, uid: int, import_id) -> dict:
 
 
 # ---------------------------------------------------------------- write: one item's turn
-def prompt(batch: dict, kind: str, caption: str | None) -> str:
+def link_platform(url: str | None) -> str | None:
+    """The platform a post link is from, by its host (params.CARD_PLATFORM_HOSTS); None for any other site."""
+    host = (urllib.parse.urlsplit(str(url or "")).hostname or "").lower()
+    return next((key for key, hosts in P.CARD_PLATFORM_HOSTS.items() if any(host == h or host.endswith("." + h) for h in hosts)), None)
+
+
+def read_link(url: str | None, web_on: bool, fetch=None) -> dict:
+    """What a pasted post link gives: always the platform (by its host); the page's title and text only where the product's
+    web rule lets the server read one page (ai/web/fetch.py: robots.txt obeyed, a login wall or a bot check is a stop, no
+    retry, no other address). `read`: `ok` (title / text follow), `not_read` (a platform whose post pages are closed to this:
+    no request is made), `blocked` (the site said no), `failed` (could not be opened), `off` (web reading is off for the user).
+    Whatever it is, the link is kept as attribution and the content comes from the copy the user saved."""
+    link = cards._url(url)
+    if link is None:
+        raise ValueError(L("先贴上帖子的链接", "Paste the post's link first"))
+    platform = link_platform(link)
+    out = {"url": link, "platform": platform, "platform_name": L(*P.CARD_PLATFORMS[platform]) if platform else None}
+    if platform in P.CARD_LINK_NOT_READ:
+        return {**out, "read": "not_read"}
+    if not web_on:
+        return {**out, "read": "off"}
+    from ..ai.web import fetch as web_fetch
+    try:
+        page = (fetch or web_fetch.fetch)(link)
+    except web_fetch.Blocked:
+        return {**out, "read": "blocked"}
+    except web_fetch.FetchError:
+        return {**out, "read": "failed"}
+    text = _clip(page.get("text"), P.CARD_IMPORT_MAX_PAGE_TEXT)
+    return {**out, "read": "ok" if text else "failed", "title": _clip(page.get("title"), P.CARD_IMPORT_MAX_LABEL), "text": text}
+
+
+def prompt(batch: dict, kind: str, caption: str | None, *, transcript: str | None = None, page_text: str | None = None,
+           duration_sec: int | None = None) -> str:
     platform = P.CARD_PLATFORMS[batch["platform"]][0] if batch["platform"] in P.CARD_PLATFORMS else P.CARD_IMPORT_NO_PLATFORM_ZH
     note = f"用户补充的说明：「{caption}」。" if caption else ""
+    if kind == "video" and duration_sec:
+        note += f"视频全长 {duration_sec} 秒。"
+    if page_text:
+        note += f"帖子页面上的文字：「{page_text}」。"
+    if transcript:
+        note += f"手机在本地把视频里的讲解转成的文字（方括号里是时间，可能有错字）：「{transcript}」。"
     return P.CARD_IMPORT_PROMPT.format(kind=P.CARD_IMPORT_KIND_ZH[kind], creator=batch["creator"] or P.CARD_IMPORT_NO_CREATOR_ZH,
-                                       platform=platform, caption=note)
+                                       platform=platform, caption=note, marks=P.CARD_IMPORT_MARKS_ZH[kind])
 
 
-def add_item(conn: psycopg.Connection, uid: int, import_id, kind: str, label: str | None, frames: int) -> tuple[dict, dict]:
-    """The row of a new item in status `reading` (its turn is started by the caller); returns (batch, item)."""
+def add_item(conn: psycopg.Connection, uid: int, import_id, kind: str, label: str | None, frames: int, *,
+             source_url: str | None = None, duration_sec: int | None = None) -> tuple[dict, dict]:
+    """The row of a new item in status `reading` (its turn is started by the caller); returns (batch, item). `source_url` is
+    the post's link as the user pasted it: it becomes the card's `source_url`, never what the model read."""
     b = _batch_row(conn, uid, import_id, open_only=True)
     if kind not in P.CARD_IMPORT_KINDS:
         raise ValueError(L(f"source_kind 只能是 {' / '.join(P.CARD_IMPORT_KINDS)}", f"source_kind must be one of {' / '.join(P.CARD_IMPORT_KINDS)}"))
+    link = cards._url(source_url)
     got = conn.execute("""SELECT count(*) AS n, COALESCE(max(position), 0) AS last FROM training_card_import_items
                           WHERE import_id = %s AND user_id = %s""", (b["id"], uid)).fetchone()
     if got["n"] >= P.CARD_IMPORT_MAX_ITEMS:
         raise ValueError(L(f"一次导入最多 {P.CARD_IMPORT_MAX_ITEMS} 条", f"At most {P.CARD_IMPORT_MAX_ITEMS} posts per import"))
     item = conn.execute(
-        f"""INSERT INTO training_card_import_items (import_id, user_id, position, source_kind, label, frames)
-            VALUES (%s, %s, %s, %s, %s, %s) RETURNING {_ITEM_COLS}""",
-        (b["id"], uid, got["last"] + 1, kind, _clip(label, P.CARD_IMPORT_MAX_LABEL), frames)).fetchone()
+        f"""INSERT INTO training_card_import_items (import_id, user_id, position, source_kind, label, frames, source_url, duration_sec)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING {_ITEM_COLS}""",
+        (b["id"], uid, got["last"] + 1, kind, _clip(label, P.CARD_IMPORT_MAX_LABEL), frames, link,
+         duration_sec if kind == "video" else None)).fetchone()
     return b, item
 
 
@@ -202,10 +258,25 @@ def watched(conn: psycopg.Connection, uid: int, item_id: int, conv_id: int, even
             conn.commit()
 
 
-def _card_args(args: dict, batch: dict, kind: str) -> dict:
-    """The proposed card with the attribution the user chose for the batch (not what the model read off the frames)."""
+def _card_args(args: dict, batch: dict, item: dict) -> dict:
+    """The proposed card with the attribution the user chose: the batch's creator and platform and the link the user pasted
+    for this post (not what the model read off the frames). Clip marks past the video's end are dropped, not kept wrong."""
     out = {k: args.get(k) for k in _CARD_KEYS}
-    return {**out, "creator": batch["creator"], "platform": batch["platform"], "source_kind": kind, "source_url": None}
+    kind, length = item["source_kind"], item["duration_sec"]
+    for phase in P.CARD_PHASES:
+        rows = [dict(x) if isinstance(x, dict) else x for x in (out.get(phase) or [])]
+        for x in rows:
+            if not isinstance(x, dict):
+                continue
+            a, b = x.get("clip_start_sec"), x.get("clip_end_sec")
+            ok = (kind == "video" and isinstance(a, int) and isinstance(b, int) and not isinstance(a, bool) and not isinstance(b, bool)
+                  and 0 <= a < b and (not length or b <= length) and b - a <= P.CARD_MAX_CLIP_SEC)
+            if not ok:
+                x.pop("clip_start_sec", None), x.pop("clip_end_sec", None)
+            if kind != "image_text" or not isinstance(x.get("media_index"), int) or not 0 <= x["media_index"] < item["frames"]:
+                x.pop("media_index", None)
+        out[phase] = rows
+    return {**out, "creator": batch["creator"], "platform": batch["platform"], "source_kind": kind, "source_url": item["source_url"]}
 
 
 def settle(conn: psycopg.Connection, uid: int, item_id: int, conv_id: int | None, said: str = "", failed: str | None = None) -> str:
@@ -227,7 +298,7 @@ def settle(conn: psycopg.Connection, uid: int, item_id: int, conv_id: int | None
             twin = cards._same_named(conn, uid, str(saved["args"].get("title") or ""), saved["args"].get("creator"))
             status, card_id, draft = "saved", twin["id"] if twin else None, {"title": saved["args"].get("title")}
         elif proposed:
-            draft = _card_args(proposed["args"], batch, item["source_kind"])
+            draft = _card_args(proposed["args"], batch, item)
             try:
                 cards.propose(conn, uid, draft)
                 status = "draft"
@@ -252,7 +323,7 @@ def edit_item(conn: psycopg.Connection, uid: int, import_id, item_id, a: dict) -
     item = _item_row(conn, uid, import_id, item_id)
     if item["status"] != "draft":
         raise ValueError(L("只有草稿可以修改", "Only a draft can be changed"))
-    draft = _card_args(a, batch, item["source_kind"])
+    draft = _card_args(a, batch, item)
     cards.propose(conn, uid, draft)   # ValueError when the card is not valid
     conn.execute("""UPDATE training_card_import_items SET draft = %s::jsonb, error = NULL, updated_at = now()
                     WHERE id = %s AND user_id = %s""", (json.dumps(draft, ensure_ascii=False), item["id"], uid))

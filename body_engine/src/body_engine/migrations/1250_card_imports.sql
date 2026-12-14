@@ -48,6 +48,8 @@ CREATE TABLE IF NOT EXISTS training_card_import_items (
   source_kind TEXT NOT NULL CHECK (source_kind IN ('video', 'image_text')),
   label TEXT CHECK (label IS NULL OR char_length(label) <= 120),      -- what the user sees in the queue ("视频 3", a file name)
   frames INT NOT NULL CHECK (frames BETWEEN 1 AND 8),
+  source_url TEXT CHECK (source_url IS NULL OR char_length(source_url) <= 500),   -- the post's link as the user pasted it (https)
+  duration_sec INT CHECK (duration_sec IS NULL OR duration_sec BETWEEN 1 AND 10800),   -- a video's length, as the phone measured it
   conversation_id BIGINT REFERENCES ai_conversations(id) ON DELETE SET NULL,
   status TEXT NOT NULL DEFAULT 'reading' CHECK (status IN ('reading', 'draft', 'failed', 'saved', 'discarded')),
   draft JSONB,

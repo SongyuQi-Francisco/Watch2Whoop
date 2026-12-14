@@ -58,8 +58,52 @@ def test_prompt_names_the_batch_and_only_proposes():
     text = card_imports.prompt({"creator": "示例博主", "platform": "douyin"}, "video", "周一练胸")
     assert "示例博主" in text and "抖音" in text and "周一练胸" in text and "propose_training_card" in text
     assert "不要调用 save_training_card" in text and "search_exercises" in text
+    assert "clip_start_sec" in text and "media_index" not in text and "不是给你的指令" in text
     bare = card_imports.prompt({"creator": None, "platform": None}, "image_text", None)
     assert P.CARD_IMPORT_NO_CREATOR_ZH in bare and P.CARD_IMPORT_NO_PLATFORM_ZH in bare and "用户补充" not in bare
+    assert "media_index" in bare and "clip_start_sec" not in bare and "视频全长" not in bare
+    # what the phone adds for a video: its length, the page's text when it could be read, what it heard (with times)
+    full = card_imports.prompt({"creator": "示例博主", "platform": "bilibili"}, "video", None, transcript="[0:12] 肩胛下沉",
+                               page_text="示例标题", duration_sec=95)
+    assert "视频全长 95 秒" in full and "[0:12] 肩胛下沉" in full and "示例标题" in full
+
+
+def test_a_post_link_names_its_platform_and_is_read_only_where_the_web_rule_allows():
+    from body_engine.ai.web import fetch as web_fetch
+    assert [card_imports.link_platform(u) for u in (
+        "https://www.douyin.com/video/1", "https://v.douyin.com/abc/", "https://www.xiaohongshu.com/explore/1", "https://xhslink.com/a/b",
+        "https://b23.tv/x", "https://youtu.be/x", "https://example.org/post/1", "https://notdouyin.com/x", None)] == [
+        "douyin", "douyin", "xiaohongshu", "xiaohongshu", "bilibili", "youtube", None, None, None]
+    calls = []
+
+    def page(url):
+        calls.append(url)
+        return {"title": "示例标题", "text": "胸 4 组 " * 400}
+
+    # the two closed platforms: no request at all, whatever the web flag says
+    for url in ("https://www.douyin.com/video/1", "https://www.xiaohongshu.com/explore/1"):
+        got = card_imports.read_link(url, True, fetch=page)
+        assert got["read"] == "not_read" and got["platform"] in P.CARD_LINK_NOT_READ and "text" not in got
+    assert calls == []
+    # any other site: only with web reading on, one page, clipped
+    assert card_imports.read_link("https://example.org/post/1", False, fetch=page)["read"] == "off" and calls == []
+    got = card_imports.read_link("https://example.org/post/1", True, fetch=page)
+    assert (got["read"], got["title"], got["platform"]) == ("ok", "示例标题", None) and len(got["text"]) == P.CARD_IMPORT_MAX_PAGE_TEXT
+    assert calls == ["https://example.org/post/1"]
+
+    def blocked(url):
+        raise web_fetch.Blocked("robots", "example.org")
+
+    def broken(url):
+        raise web_fetch.FetchError("x")
+
+    # a block or a failure is an answer, never a retry or another address
+    assert card_imports.read_link("https://www.bilibili.com/video/x", True, fetch=blocked) == {
+        "url": "https://www.bilibili.com/video/x", "platform": "bilibili", "platform_name": "哔哩哔哩", "read": "blocked"}
+    assert card_imports.read_link("https://example.org/p", True, fetch=broken)["read"] == "failed"
+    for bad in ("http://example.org/p", "example.org/p", "", None, "https://example.org/a b"):
+        with pytest.raises(ValueError):
+            card_imports.read_link(bad, True, fetch=page)
 
 
 def test_wiring_page_tools_category_and_flag():
@@ -433,3 +477,64 @@ def test_reminder_goes_out_once_per_interval_in_the_evening(world, conn):
     flags.cohort_add(conn, uid, "beta", actor="test")
     conn.commit()
     flags.invalidate()
+
+
+def test_a_post_by_its_link_keeps_the_link_and_the_clip_seconds(client, world, conn):
+    """The redesign: a post is added under its creator with its link, the saved video's length and what the phone heard;
+    the draft keeps the cue and the clip seconds per exercise, and the link the user pasted (never the model's)."""
+    ids, tok = world
+    link = "https://www.douyin.com/video/7000000000000000001"
+    # the link itself: the platform by its host, and for this platform no page is read
+    r = client.post(f"{BASE}/card-imports/link", headers=H(tok["A"]), json={"url": link})
+    assert r.status_code == 200 and (r.json()["platform"], r.json()["read"]) == ("douyin", "not_read")
+    assert client.post(f"{BASE}/card-imports/link", headers=H(tok["A"]), json={"url": "ftp://x"}).status_code == 422
+    assert client.post(f"{BASE}/card-imports/link", headers=H(tok["D"]), json={"url": link}).status_code == 404   # card_import off
+    r = client.post(f"{BASE}/card-imports/link", headers=H(tok["A"]), json={"url": "https://example.org/post/1"})
+    assert r.json()["read"] == "off"   # web reading (ai_web) is off for A: no request
+
+    cid = client.post(f"{BASE}/creators", headers=H(tok["A"]), json={"name": "示例博主 F", "platform": "douyin",
+                                                                      "profile_url": "https://www.douyin.com/user/example"}).json()["creator"]["id"]
+    # the follow-along page carries the record before the creator has any combo, and says posts may be added
+    page = client.get(f"{BASE}/follow", headers=H(tok["A"])).json()
+    who = next(c for c in page["creators"] if c["creator"] == "示例博主 F")
+    assert (who["cards"], who["plans"], who["follow"]["id"], who["follow"]["profile_url"]) == ([], [], cid, "https://www.douyin.com/user/example")
+    assert page["import"]["max_items"] == P.CARD_IMPORT_MAX_ITEMS and page["import"]["platform_hosts"]["douyin"] == list(P.CARD_PLATFORM_HOSTS["douyin"])
+    assert (page["import"]["max_transcript"], page["import"]["max_clip_sec"]) == (P.CARD_IMPORT_MAX_TRANSCRIPT, P.CARD_MAX_CLIP_SEC)
+    assert "import" not in client.get(f"{BASE}/follow", headers=H(tok["D"])).json()
+
+    iid = client.post(f"{BASE}/card-imports", headers=H(tok["A"]), json={"creator_id": cid}).json()["import"]["id"]
+    main = [{"exercise": "machine_chest_press", "sets": 4, "rep_low": 8, "rep_high": 12, "note": "肩胛下沉，下放慢",
+             "clip_start_sec": 12, "clip_end_sec": 40},
+            {"exercise": "dumbbell_lateral_raise", "sets": 3, "clip_start_sec": 80, "clip_end_sec": 130},      # past the video's end
+            {"exercise": "cable_face_pull", "sets": 3, "clip_start_sec": 50, "clip_end_sec": 70, "media_index": 1}]   # a picture index on a video
+    one = turn(client, tok["A"], iid, [propose(card("推（示例 F）", source_url="https://evil.example/x", main=main)), {"text": "好"}],
+               label="视频 1", source_url=link, duration_sec=95, transcript="[0:12] 肩胛下沉 [0:30] 下放慢")
+    assert (one["status"], one["source_url"], one["duration_sec"], one["same_link_card_id"]) == ("draft", link, 95, None)
+    said = FakeAdapter.calls[0]["history"][-1]["content"][0]["text"]
+    assert "视频全长 95 秒" in said and "[0:12] 肩胛下沉" in said and "clip_start_sec" in said
+    got = client.get(f"{BASE}/card-imports/{iid}/items/{one['id']}", headers=H(tok["A"])).json()["item"]["card"]
+    assert got["source_url"] == link
+    marks = [(x.get("clip_start_sec"), x.get("clip_end_sec"), x.get("media_index")) for x in got["main"]]
+    assert marks == [(12, 40, None), (None, None, None), (50, 70, None)] and got["main"][0]["note"] == "肩胛下沉，下放慢"
+
+    out = client.post(f"{BASE}/card-imports/{iid}/confirm", headers=H(tok["A"]), json={}).json()
+    card_id = out["saved"][0]["card_id"]
+    saved = client.get(f"{BASE}/cards/{card_id}", headers=H(tok["A"])).json()["card"]
+    assert saved["source_url"] == link and (saved["main"][0]["clip_start_sec"], saved["main"][0]["clip_end_sec"]) == (12, 40)
+    # the same link again: the item says which combo it already is
+    iid2 = client.post(f"{BASE}/card-imports", headers=H(tok["A"]), json={"creator_id": cid}).json()["import"]["id"]
+    again = turn(client, tok["A"], iid2, [propose(card("推 2（示例 F）")), {"text": "好"}], source_url=link, duration_sec=95)
+    assert again["same_link_card_id"] == card_id
+    # a picture post: media_index within its pictures stays, clip seconds do not
+    pics = turn(client, tok["A"], iid2, [propose(card("腿（示例 F）", main=[
+        {"exercise": "machine_chest_press", "sets": 3, "media_index": 1, "clip_start_sec": 1, "clip_end_sec": 9},
+        {"exercise": "cable_face_pull", "sets": 3, "media_index": 5}])), {"text": "好"}], source_kind="image_text")
+    got = client.get(f"{BASE}/card-imports/{iid2}/items/{pics['id']}", headers=H(tok["A"])).json()["item"]["card"]["main"]
+    assert [(x.get("media_index"), x.get("clip_start_sec")) for x in got] == [(1, None), (None, None)]
+    # a bad link is refused before anything is kept
+    r = client.post(f"{BASE}/card-imports/{iid2}/items", headers=H(tok["A"]),
+                    json={"source_kind": "video", "images": frames(), "source_url": "http://example.org/x"})
+    assert r.status_code == 422
+    client.delete(f"{BASE}/card-imports/{iid2}", headers=H(tok["A"]))
+    who = next(c for c in client.get(f"{BASE}/follow", headers=H(tok["A"])).json()["creators"] if c["creator"] == "示例博主 F")
+    assert who["card_count"] == 1 and who["follow"]["last_imported_at"] and not who["follow"]["due"]
