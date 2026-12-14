@@ -21,7 +21,7 @@ from .. import auth, deps, sparky_client
 from ..records.api import _owner, _self, current_user, get_conn
 from ..i18n import L
 from ..rollout import flags
-from . import cards, catalog, custom, favorites, goals, hevy_import, history, loads, manual, muscle_load, plan_add, plan_remove, plans, session_log
+from . import card_plans, cards, catalog, custom, favorites, goals, hevy_import, history, loads, manual, muscle_load, plan_add, plan_remove, plans, session_log
 from . import params as P
 
 router = APIRouter(prefix="/v1/users/{user}/training", tags=["training"])
@@ -670,6 +670,10 @@ class CardExerciseIn(BaseModel):
     rest_sec: int | None = Field(default=None, ge=0, le=600)
     duration_sec: int | None = Field(default=None, ge=1, le=7200)
     note: str | None = Field(default=None, max_length=P.CARD_MAX_ITEM_NOTE)
+    clip_start_sec: int | None = Field(default=None, ge=0, le=P.CARD_MAX_CLIP_AT_SEC)   # the creator's explanation: seconds in
+    clip_end_sec: int | None = Field(default=None, ge=0, le=P.CARD_MAX_CLIP_AT_SEC)     # the user's saved video (the phone cuts it)
+    media_index: int | None = Field(default=None, ge=0, lt=P.CARD_MAX_MEDIA)            # or the picture of an image post
+    from_card_id: int | None = Field(default=None, ge=1)                                # the card this item was taken from
 
 
 class CardIn(BaseModel):
@@ -748,6 +752,57 @@ def add_training_card_to_plan(user: str, cid: int, body: CardToPlanIn, conn=Depe
     """Put the card on a weekday of the weekly plan (every week) or on one date. A banned exercise is refused with 409."""
     return _card_call(cards.add_to_plan, conn, _self(viewer, user), cid, day_of_week=body.day_of_week, day=body.day, mode=body.mode,
                       auto_swap_banned=body.auto_swap_banned, sync_sparky=body.sync_sparky)
+
+
+class CardPlanDayIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    card_id: int = Field(ge=1)
+    day_of_week: int | None = Field(default=None, ge=1, le=7)
+
+
+class CardPlanIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=P.CARD_MAX_TITLE)
+    creator: str = Field(min_length=1, max_length=P.CARD_MAX_TEXT)
+    platform: str | None = None
+    notes: str | None = Field(default=None, max_length=P.CARD_MAX_NOTES)
+    days: list[CardPlanDayIn] = Field(min_length=1, max_length=P.CARD_PLAN_MAX_DAYS)
+
+
+class FollowPlanIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    weekdays: list[int] | None = Field(default=None, max_length=P.CARD_PLAN_MAX_DAYS)   # the user's weekdays, in the plan's order
+    auto_swap_banned: bool = False
+    sync_sparky: bool = True
+
+
+@router.get("/follow", dependencies=CARDS)
+def follow_along(user: str, conn=Depends(get_conn), viewer=Depends(current_user)):
+    """The follow-along page: the creators (their combos, plans, body parts, days a week, whether the week follows them) and
+    the user's own combos. Self-only."""
+    return card_plans.overview(conn, _own_cards(conn, viewer, user))
+
+
+@router.post("/card-plans", dependencies=CARDS)
+def create_card_plan(user: str, body: CardPlanIn, conn=Depends(get_conn), viewer=Depends(current_user)):
+    return _card_call(card_plans.save, conn, _self(viewer, user), body.model_dump(exclude_none=True), created_by="manual")
+
+
+@router.put("/card-plans/{pid}", dependencies=CARDS)
+def replace_card_plan(user: str, pid: int, body: CardPlanIn, conn=Depends(get_conn), viewer=Depends(current_user)):
+    return _card_call(card_plans.save, conn, _self(viewer, user), {**body.model_dump(exclude_none=True), "plan_id": pid}, created_by="manual")
+
+
+@router.delete("/card-plans/{pid}", dependencies=CARDS)
+def delete_card_plan(user: str, pid: int, conn=Depends(get_conn), viewer=Depends(current_user)):
+    return _card_call(card_plans.delete, conn, _self(viewer, user), pid)
+
+
+@router.post("/card-plans/{pid}/follow", dependencies=CARDS)
+def follow_card_plan(user: str, pid: int, body: FollowPlanIn, conn=Depends(get_conn), viewer=Depends(current_user)):
+    """Follow a creator's plan: a new weekly plan with its combos on their weekdays. A banned exercise is refused with 409."""
+    return _card_call(card_plans.follow, conn, _self(viewer, user), pid, on=body.weekdays, auto_swap_banned=body.auto_swap_banned,
+                      sync_sparky=body.sync_sparky)
 
 
 @router.delete("/cards/{cid}/plan", dependencies=CARDS)

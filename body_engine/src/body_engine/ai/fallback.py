@@ -114,9 +114,10 @@ def parity_names() -> tuple:
     return tuple(n for n in ALL_TOOLS if n not in CONSENT_EXCLUDED)
 
 
-@lru_cache(maxsize=4)
+@lru_cache(maxsize=8)
 def tools(extra: tuple = (), parity: bool = False) -> tuple:
-    """The whitelist as own-data-only tools; `extra`: names added behind a rollout flag (ai/web.fallback_extra).
+    """The whitelist as own-data-only tools; `extra`: names added behind a rollout flag (ai/web.fallback_extra, the training
+    card tools of training/card_tools.built_in_extra).
     parity (rollout flag ai_parity): parity_names() instead, `extra` is then already in it."""
     return APP.view_tools(PARITY_VIEW) if parity else APP.view_tools(VIEW, extra)
 

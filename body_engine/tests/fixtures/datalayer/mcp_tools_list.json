@@ -1964,6 +1964,26 @@
    }
   },
   {
+   "name": "delete_card_plan",
+   "description": "删除一套博主的训练计划（卡片还在，周计划里已经排好的训练不受影响）。",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "plan_id": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "plan_id"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "openWorldHint": false
+   }
+  },
+  {
    "name": "remove_card_from_plan",
    "description": "把一张训练卡片从训练计划里拿掉，卡片本身还在。date=那一天，day_of_week=周计划的那天，都不给=周计划里所有排了它的日子。",
    "inputSchema": {
@@ -4786,6 +4806,26 @@
    "annotations": {
     "readOnlyHint": true,
     "destructiveHint": false,
+    "openWorldHint": false
+   }
+  },
+  {
+   "name": "delete_card_plan",
+   "description": "删除一套博主的训练计划（卡片还在，周计划里已经排好的训练不受影响）。",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "plan_id": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "plan_id"
+    ]
+   },
+   "annotations": {
+    "readOnlyHint": false,
+    "destructiveHint": true,
     "openWorldHint": false
    }
   },

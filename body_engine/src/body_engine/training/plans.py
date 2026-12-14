@@ -155,8 +155,13 @@ def is_warmup(ex: dict) -> bool:
     return bool(ex.get("addon")) or ex.get("phase") == "warmup"
 
 
+CARD_ITEM_MARKS = ("from_card_id", "clip_start_sec", "clip_end_sec", "media_index")
+
+
 def card_marks(raw) -> dict:
-    """`phase` / `card_id` of a plan item that came from a training card (training/cards.py); nothing for any other item."""
+    """`phase` / `card_id` of a plan item that came from a training card (training/cards.py), and what a card item says about
+    the creator's explanation of the exercise (CARD_ITEM_MARKS: the card it was taken from, the clip's seconds in the user's
+    saved video, the picture of an image post); nothing for any other item."""
     if not isinstance(raw, dict):
         return {}
     out = {}
@@ -165,6 +170,10 @@ def card_marks(raw) -> dict:
     cid = raw.get("card_id")
     if isinstance(cid, int) and not isinstance(cid, bool) or isinstance(cid, str) and cid.isdigit():
         out["card_id"] = int(cid)
+    for k in CARD_ITEM_MARKS:
+        v = raw.get(k)
+        if isinstance(v, int) and not isinstance(v, bool):
+            out[k] = v
     return out
 
 

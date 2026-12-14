@@ -21,7 +21,9 @@ def _playbook(conn, uid: int, a: dict) -> dict:
     if parity.on(conn, a.get("_viewer_id", uid)):
         return playbooks.get(a["name"])
     from ..ai import web   # the fallback can plan shopping once ai_web gives it the web and grocery tools (#150)
-    return playbooks.get(a["name"], for_fallback=True, web=bool(web.fallback_extra(conn, uid)))
+    from ..training import card_tools   # and build training cards once training_cards gives it the card tools
+    return playbooks.get(a["name"], for_fallback=True, web=bool(web.fallback_extra(conn, uid)),
+                         cards=bool(card_tools.built_in_extra(conn, uid)))
 
 
 def _d(s: str | None) -> date | None:

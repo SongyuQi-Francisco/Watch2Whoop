@@ -8566,7 +8566,7 @@
   },
   "get_training_cards": {
    "name": "get_training_cards",
-   "description": "用户的训练卡片（动作库里存的一次训练：热身 + 训练两段，多半来自跟练的博主）。不给 card_id=列表（可按博主 / 关键词筛），给 card_id=整张卡片：每个动作的处方、禁用 / 小心、库里认不出的动作和候选、各肌群组数、排在周几。",
+   "description": "用户的训练卡片（界面上叫「训练组合」：一次训练的热身 + 训练两段，多半来自跟练的博主；没有博主的是用户自己拼的）。不给 card_id=列表（可按博主 / 关键词筛，每张带练的部位 groups）和博主的训练计划 plans（一周练几天、哪天哪张卡片、是否正在跟练），给 card_id=整张卡片：每个动作的处方、博主要点、禁用 / 小心、库里认不出的动作和候选、各肌群组数、排在周几。",
    "input_schema": {
     "type": "object",
     "properties": {
@@ -8601,7 +8601,7 @@
   },
   "propose_training_card": {
    "name": "propose_training_card",
-   "description": "训练卡片草案（不写库）：把从博主视频帧 / 图文 / 文字里认出的热身和训练动作对到动作库，返回 unresolved（库里没有，带候选）、banned（禁用，带替代）、cautions、各肌群组数和 ask_user_first。先给用户看，确认后再 save_training_card。",
+   "description": "训练卡片草案（不写库）：把从博主视频帧 / 图文 / 文字里认出的热身和训练动作对到动作库，返回 unresolved（库里没有，带候选）、banned（禁用，带替代）、cautions、各肌群组数和 ask_user_first。先给用户看，确认后再 save_training_card。用户要把几位博主的动作拼成自己的组合：先 get_training_cards 找到那些卡片，动作照抄并带 from_card_id，不填 creator。",
    "input_schema": {
     "type": "object",
     "properties": {
@@ -8714,7 +8714,35 @@
           "string",
           "null"
          ],
-         "description": "每侧、节奏、器械档位…"
+         "description": "博主对这个动作的要点（自己的话，一两句）、每侧、节奏、器械档位…"
+        },
+        "clip_start_sec": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "博主讲这个动作的片段在视频里从第几秒开始（看得出才给）"
+        },
+        "clip_end_sec": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "片段到第几秒结束"
+        },
+        "media_index": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "图文帖里讲这个动作的是第几张图（从 0 数）"
+        },
+        "from_card_id": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "用户自己拼的组合：这个动作取自哪张卡片（保留博主出处和讲解）"
         }
        },
        "required": [
@@ -8724,7 +8752,11 @@
         "rep_high",
         "rest_sec",
         "duration_sec",
-        "note"
+        "note",
+        "clip_start_sec",
+        "clip_end_sec",
+        "media_index",
+        "from_card_id"
        ],
        "additionalProperties": false
       },
@@ -8775,7 +8807,35 @@
           "string",
           "null"
          ],
-         "description": "每侧、节奏、器械档位…"
+         "description": "博主对这个动作的要点（自己的话，一两句）、每侧、节奏、器械档位…"
+        },
+        "clip_start_sec": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "博主讲这个动作的片段在视频里从第几秒开始（看得出才给）"
+        },
+        "clip_end_sec": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "片段到第几秒结束"
+        },
+        "media_index": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "图文帖里讲这个动作的是第几张图（从 0 数）"
+        },
+        "from_card_id": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "用户自己拼的组合：这个动作取自哪张卡片（保留博主出处和讲解）"
         }
        },
        "required": [
@@ -8785,7 +8845,11 @@
         "rep_high",
         "rest_sec",
         "duration_sec",
-        "note"
+        "note",
+        "clip_start_sec",
+        "clip_end_sec",
+        "media_index",
+        "from_card_id"
        ],
        "additionalProperties": false
       },
@@ -8930,7 +8994,35 @@
           "string",
           "null"
          ],
-         "description": "每侧、节奏、器械档位…"
+         "description": "博主对这个动作的要点（自己的话，一两句）、每侧、节奏、器械档位…"
+        },
+        "clip_start_sec": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "博主讲这个动作的片段在视频里从第几秒开始（看得出才给）"
+        },
+        "clip_end_sec": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "片段到第几秒结束"
+        },
+        "media_index": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "图文帖里讲这个动作的是第几张图（从 0 数）"
+        },
+        "from_card_id": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "用户自己拼的组合：这个动作取自哪张卡片（保留博主出处和讲解）"
         }
        },
        "required": [
@@ -8940,7 +9032,11 @@
         "rep_high",
         "rest_sec",
         "duration_sec",
-        "note"
+        "note",
+        "clip_start_sec",
+        "clip_end_sec",
+        "media_index",
+        "from_card_id"
        ],
        "additionalProperties": false
       },
@@ -8991,7 +9087,35 @@
           "string",
           "null"
          ],
-         "description": "每侧、节奏、器械档位…"
+         "description": "博主对这个动作的要点（自己的话，一两句）、每侧、节奏、器械档位…"
+        },
+        "clip_start_sec": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "博主讲这个动作的片段在视频里从第几秒开始（看得出才给）"
+        },
+        "clip_end_sec": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "片段到第几秒结束"
+        },
+        "media_index": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "图文帖里讲这个动作的是第几张图（从 0 数）"
+        },
+        "from_card_id": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "用户自己拼的组合：这个动作取自哪张卡片（保留博主出处和讲解）"
         }
        },
        "required": [
@@ -9001,7 +9125,11 @@
         "rep_high",
         "rest_sec",
         "duration_sec",
-        "note"
+        "note",
+        "clip_start_sec",
+        "clip_end_sec",
+        "media_index",
+        "from_card_id"
        ],
        "additionalProperties": false
       },
@@ -9077,6 +9205,135 @@
      "date",
      "mode",
      "auto_swap_banned"
+    ],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
+  "save_card_plan": {
+   "name": "save_card_plan",
+   "description": "保存一位博主的训练计划：一周练几天、按顺序每天练哪张训练卡片（days，卡片要先存好）。博主说了周几就给 day_of_week，没说不给。带 plan_id=整套替换。只是存下来，不动周计划；用户说要跟练再 follow_card_plan。",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "description": "计划名，如「推拉腿 一周四练」"
+     },
+     "creator": {
+      "type": "string",
+      "description": "博主名"
+     },
+     "platform": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "来源平台",
+      "enum": [
+       "douyin",
+       "xiaohongshu",
+       "bilibili",
+       "youtube",
+       "other",
+       null
+      ]
+     },
+     "notes": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "days": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "card_id": {
+         "type": "integer"
+        },
+        "day_of_week": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "1=周一…7=周日；博主没说就不给"
+        }
+       },
+       "required": [
+        "card_id",
+        "day_of_week"
+       ],
+       "additionalProperties": false
+      },
+      "description": "按顺序的训练日，1–7 个"
+     },
+     "plan_id": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "name",
+     "creator",
+     "platform",
+     "notes",
+     "days",
+     "plan_id"
+    ],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
+  "follow_card_plan": {
+   "name": "follow_card_plan",
+   "description": "用户明确说要跟练这套博主计划后才调：用它新建周训练计划（每张卡片排到它的周几，其余天休息），原来的周计划被换掉。weekdays=用户想要的周几（按计划里训练日的顺序，1=周一），不给就用计划记的或默认分布。有禁用动作会拒绝，auto_swap_banned=true 自动换成安全动作。",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "plan_id": {
+      "type": "integer"
+     },
+     "weekdays": {
+      "type": [
+       "array",
+       "null"
+      ],
+      "items": {
+       "type": "integer"
+      }
+     },
+     "auto_swap_banned": {
+      "type": [
+       "boolean",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "plan_id",
+     "weekdays",
+     "auto_swap_banned"
+    ],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
+  "delete_card_plan": {
+   "name": "delete_card_plan",
+   "description": "删除一套博主的训练计划（卡片还在，周计划里已经排好的训练不受影响）。",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "plan_id": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "plan_id"
     ],
     "additionalProperties": false
    },
@@ -16227,7 +16484,7 @@
   },
   "get_training_cards": {
    "name": "get_training_cards",
-   "description": "用户的训练卡片（动作库里存的一次训练：热身 + 训练两段，多半来自跟练的博主）。不给 card_id=列表（可按博主 / 关键词筛），给 card_id=整张卡片：每个动作的处方、禁用 / 小心、库里认不出的动作和候选、各肌群组数、排在周几。",
+   "description": "用户的训练卡片（界面上叫「训练组合」：一次训练的热身 + 训练两段，多半来自跟练的博主；没有博主的是用户自己拼的）。不给 card_id=列表（可按博主 / 关键词筛，每张带练的部位 groups）和博主的训练计划 plans（一周练几天、哪天哪张卡片、是否正在跟练），给 card_id=整张卡片：每个动作的处方、博主要点、禁用 / 小心、库里认不出的动作和候选、各肌群组数、排在周几。",
    "input_schema": {
     "type": "object",
     "properties": {
@@ -16262,7 +16519,7 @@
   },
   "propose_training_card": {
    "name": "propose_training_card",
-   "description": "训练卡片草案（不写库）：把从博主视频帧 / 图文 / 文字里认出的热身和训练动作对到动作库，返回 unresolved（库里没有，带候选）、banned（禁用，带替代）、cautions、各肌群组数和 ask_user_first。先给用户看，确认后再 save_training_card。",
+   "description": "训练卡片草案（不写库）：把从博主视频帧 / 图文 / 文字里认出的热身和训练动作对到动作库，返回 unresolved（库里没有，带候选）、banned（禁用，带替代）、cautions、各肌群组数和 ask_user_first。先给用户看，确认后再 save_training_card。用户要把几位博主的动作拼成自己的组合：先 get_training_cards 找到那些卡片，动作照抄并带 from_card_id，不填 creator。",
    "input_schema": {
     "type": "object",
     "properties": {
@@ -16375,7 +16632,35 @@
           "string",
           "null"
          ],
-         "description": "每侧、节奏、器械档位…"
+         "description": "博主对这个动作的要点（自己的话，一两句）、每侧、节奏、器械档位…"
+        },
+        "clip_start_sec": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "博主讲这个动作的片段在视频里从第几秒开始（看得出才给）"
+        },
+        "clip_end_sec": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "片段到第几秒结束"
+        },
+        "media_index": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "图文帖里讲这个动作的是第几张图（从 0 数）"
+        },
+        "from_card_id": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "用户自己拼的组合：这个动作取自哪张卡片（保留博主出处和讲解）"
         }
        },
        "required": [
@@ -16385,7 +16670,11 @@
         "rep_high",
         "rest_sec",
         "duration_sec",
-        "note"
+        "note",
+        "clip_start_sec",
+        "clip_end_sec",
+        "media_index",
+        "from_card_id"
        ],
        "additionalProperties": false
       },
@@ -16436,7 +16725,35 @@
           "string",
           "null"
          ],
-         "description": "每侧、节奏、器械档位…"
+         "description": "博主对这个动作的要点（自己的话，一两句）、每侧、节奏、器械档位…"
+        },
+        "clip_start_sec": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "博主讲这个动作的片段在视频里从第几秒开始（看得出才给）"
+        },
+        "clip_end_sec": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "片段到第几秒结束"
+        },
+        "media_index": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "图文帖里讲这个动作的是第几张图（从 0 数）"
+        },
+        "from_card_id": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "用户自己拼的组合：这个动作取自哪张卡片（保留博主出处和讲解）"
         }
        },
        "required": [
@@ -16446,7 +16763,11 @@
         "rep_high",
         "rest_sec",
         "duration_sec",
-        "note"
+        "note",
+        "clip_start_sec",
+        "clip_end_sec",
+        "media_index",
+        "from_card_id"
        ],
        "additionalProperties": false
       },
@@ -16591,7 +16912,35 @@
           "string",
           "null"
          ],
-         "description": "每侧、节奏、器械档位…"
+         "description": "博主对这个动作的要点（自己的话，一两句）、每侧、节奏、器械档位…"
+        },
+        "clip_start_sec": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "博主讲这个动作的片段在视频里从第几秒开始（看得出才给）"
+        },
+        "clip_end_sec": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "片段到第几秒结束"
+        },
+        "media_index": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "图文帖里讲这个动作的是第几张图（从 0 数）"
+        },
+        "from_card_id": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "用户自己拼的组合：这个动作取自哪张卡片（保留博主出处和讲解）"
         }
        },
        "required": [
@@ -16601,7 +16950,11 @@
         "rep_high",
         "rest_sec",
         "duration_sec",
-        "note"
+        "note",
+        "clip_start_sec",
+        "clip_end_sec",
+        "media_index",
+        "from_card_id"
        ],
        "additionalProperties": false
       },
@@ -16652,7 +17005,35 @@
           "string",
           "null"
          ],
-         "description": "每侧、节奏、器械档位…"
+         "description": "博主对这个动作的要点（自己的话，一两句）、每侧、节奏、器械档位…"
+        },
+        "clip_start_sec": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "博主讲这个动作的片段在视频里从第几秒开始（看得出才给）"
+        },
+        "clip_end_sec": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "片段到第几秒结束"
+        },
+        "media_index": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "图文帖里讲这个动作的是第几张图（从 0 数）"
+        },
+        "from_card_id": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "用户自己拼的组合：这个动作取自哪张卡片（保留博主出处和讲解）"
         }
        },
        "required": [
@@ -16662,7 +17043,11 @@
         "rep_high",
         "rest_sec",
         "duration_sec",
-        "note"
+        "note",
+        "clip_start_sec",
+        "clip_end_sec",
+        "media_index",
+        "from_card_id"
        ],
        "additionalProperties": false
       },
@@ -16738,6 +17123,135 @@
      "date",
      "mode",
      "auto_swap_banned"
+    ],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
+  "save_card_plan": {
+   "name": "save_card_plan",
+   "description": "保存一位博主的训练计划：一周练几天、按顺序每天练哪张训练卡片（days，卡片要先存好）。博主说了周几就给 day_of_week，没说不给。带 plan_id=整套替换。只是存下来，不动周计划；用户说要跟练再 follow_card_plan。",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "name": {
+      "type": "string",
+      "description": "计划名，如「推拉腿 一周四练」"
+     },
+     "creator": {
+      "type": "string",
+      "description": "博主名"
+     },
+     "platform": {
+      "type": [
+       "string",
+       "null"
+      ],
+      "description": "来源平台",
+      "enum": [
+       "douyin",
+       "xiaohongshu",
+       "bilibili",
+       "youtube",
+       "other",
+       null
+      ]
+     },
+     "notes": {
+      "type": [
+       "string",
+       "null"
+      ]
+     },
+     "days": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "card_id": {
+         "type": "integer"
+        },
+        "day_of_week": {
+         "type": [
+          "integer",
+          "null"
+         ],
+         "description": "1=周一…7=周日；博主没说就不给"
+        }
+       },
+       "required": [
+        "card_id",
+        "day_of_week"
+       ],
+       "additionalProperties": false
+      },
+      "description": "按顺序的训练日，1–7 个"
+     },
+     "plan_id": {
+      "type": [
+       "integer",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "name",
+     "creator",
+     "platform",
+     "notes",
+     "days",
+     "plan_id"
+    ],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
+  "follow_card_plan": {
+   "name": "follow_card_plan",
+   "description": "用户明确说要跟练这套博主计划后才调：用它新建周训练计划（每张卡片排到它的周几，其余天休息），原来的周计划被换掉。weekdays=用户想要的周几（按计划里训练日的顺序，1=周一），不给就用计划记的或默认分布。有禁用动作会拒绝，auto_swap_banned=true 自动换成安全动作。",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "plan_id": {
+      "type": "integer"
+     },
+     "weekdays": {
+      "type": [
+       "array",
+       "null"
+      ],
+      "items": {
+       "type": "integer"
+      }
+     },
+     "auto_swap_banned": {
+      "type": [
+       "boolean",
+       "null"
+      ]
+     }
+    },
+    "required": [
+     "plan_id",
+     "weekdays",
+     "auto_swap_banned"
+    ],
+    "additionalProperties": false
+   },
+   "strict": true
+  },
+  "delete_card_plan": {
+   "name": "delete_card_plan",
+   "description": "删除一套博主的训练计划（卡片还在，周计划里已经排好的训练不受影响）。",
+   "input_schema": {
+    "type": "object",
+    "properties": {
+     "plan_id": {
+      "type": "integer"
+     }
+    },
+    "required": [
+     "plan_id"
     ],
     "additionalProperties": false
    },
