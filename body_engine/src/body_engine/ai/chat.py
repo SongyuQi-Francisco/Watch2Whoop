@@ -58,6 +58,7 @@ from ..assistant.tools import _audit as run_audit
 from ..dl_app import APP
 from ..i18n import L, is_en
 from ..toolspec import fill_defaults
+from ..training import card_tools
 from . import adapters, cards, catalog, choice, context, crypto, fallback, naming, parity, posture, prompt, providers, scope_guard, web
 from . import watch
 from .choice import owner_assistant_url  # noqa: F401  (web/api.py and older callers import it from here)
@@ -440,14 +441,15 @@ def _shared_with(conn, user_id: int) -> bool:
 
 def _tool_sets(conn, user_id: int, provider: dict, own_only: bool = False) -> tuple[tuple, list]:
     """(the tools this chat may reach, the server web tools): the fallback only ever reaches its own whitelist (+ the
-    grocery tools behind ai_web; with ai_parity everything but fallback.CONSENT_EXCLUDED), also through the meta tools.
+    grocery tools behind ai_web and the training card tools behind training_cards, card_tools.BUILT_IN_AI; with ai_parity
+    everything but fallback.CONSENT_EXCLUDED), also through the meta tools.
     own_only (ai_conversations.own_only, fixed when the conversation starts): the tools without their `user` parameter."""
     if not fallback.is_fallback(provider):
         allowed = _own_tools() if own_only else TOOLS
     elif parity.on(conn, user_id):
         allowed = fallback.tools(parity=True)
     else:
-        allowed = fallback.tools(web.fallback_extra(conn, user_id))
+        allowed = fallback.tools(web.fallback_extra(conn, user_id) + card_tools.built_in_extra(conn, user_id))
     return tuple(allowed), web.server_tools(conn, user_id, provider)
 
 

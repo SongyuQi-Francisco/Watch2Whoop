@@ -325,7 +325,8 @@ def test_logging_runs_directly_only_delete_asks(client, world, setup, dsn):
     assert evs[-1][0] == "confirm" and evs[-1][1]["calls"][0]["tool"] == "delete_observation"
     assert chat_mod.ALWAYS_CONFIRM == {"undo_sparky_entry", "undo_meal_log", "undo_day_changes", "delete_journal_entry", "delete_lab_results", "delete_observation",
                                        "delete_supplement", "remove_product", "remove_shopping_items", "remove_staple", "delete_workout",
-                                       "rollback_write", "delete_custom_exercise", "apply_memory_changes"}
+                                       "rollback_write", "delete_custom_exercise", "apply_memory_changes",
+                                       "remove_card_from_plan", "delete_training_card", "delete_card_plan"}
 
 
 def test_memory_writes_without_confirmation(client, world, setup, dsn):

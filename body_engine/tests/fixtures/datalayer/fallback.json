@@ -252,12 +252,15 @@
  ],
  "ALWAYS_CONFIRM": [
   "apply_memory_changes",
+  "delete_card_plan",
   "delete_custom_exercise",
   "delete_journal_entry",
   "delete_lab_results",
   "delete_observation",
   "delete_supplement",
+  "delete_training_card",
   "delete_workout",
+  "remove_card_from_plan",
   "remove_product",
   "remove_shopping_items",
   "remove_staple",
@@ -1157,6 +1160,69 @@
    "scope": "profile",
    "writes": false,
    "strict": true
+  },
+  {
+   "name": "get_training_cards",
+   "group": "training_cards",
+   "scope": "training",
+   "writes": false,
+   "strict": true
+  },
+  {
+   "name": "propose_training_card",
+   "group": "training_cards",
+   "scope": "training",
+   "writes": false,
+   "strict": true
+  },
+  {
+   "name": "save_training_card",
+   "group": "training_cards",
+   "scope": "training",
+   "writes": true,
+   "strict": true
+  },
+  {
+   "name": "add_card_to_plan",
+   "group": "training_cards",
+   "scope": "training",
+   "writes": true,
+   "strict": true
+  },
+  {
+   "name": "save_card_plan",
+   "group": "training_cards",
+   "scope": "training",
+   "writes": true,
+   "strict": true
+  },
+  {
+   "name": "follow_card_plan",
+   "group": "training_cards",
+   "scope": "training",
+   "writes": true,
+   "strict": true
+  },
+  {
+   "name": "delete_card_plan",
+   "group": "training_cards",
+   "scope": "training",
+   "writes": true,
+   "strict": true
+  },
+  {
+   "name": "remove_card_from_plan",
+   "group": "training_cards",
+   "scope": "training",
+   "writes": true,
+   "strict": true
+  },
+  {
+   "name": "delete_training_card",
+   "group": "training_cards",
+   "scope": "training",
+   "writes": true,
+   "strict": true
   }
  ],
  "tools_ai_parity": [
@@ -1278,7 +1344,16 @@
   "list_feedback",
   "get_training_context",
   "get_week_review_context",
-  "get_playbook"
+  "get_playbook",
+  "get_training_cards",
+  "propose_training_card",
+  "save_training_card",
+  "add_card_to_plan",
+  "save_card_plan",
+  "follow_card_plan",
+  "delete_card_plan",
+  "remove_card_from_plan",
+  "delete_training_card"
  ],
  "CONSENT_EXCLUDED": [
   "get_cardio",

@@ -295,11 +295,13 @@ EXPLICIT_ARGS = {
     "lookup_barcode": {"barcode": "9300633000000"},
     "get_report": {"period": "month"},
     "search_exercises": {"q": "卧推"},
+    "propose_training_card": {"title": "示例卡片", "main": [{"exercise": "bench_press"}]},
 }
 # Read tools that need what the test database does not have (SparkyFitness, a saved recipe): they may fail here with
 # their own error, and read tools behind a rollout flag that is off in the test database (FlagOff); everything else must run.
 MAY_FAIL = {"get_training_log", "get_nutrition", "get_weight", "suggest_meals", "get_recipe", "get_friends_overview",
-            "get_muscle_load"}   # get_friends_overview / get_muscle_load: their rollout flag is off in this test database
+            "get_muscle_load", "get_training_cards", "propose_training_card"}
+# get_friends_overview / get_muscle_load / the two training card tools: their rollout flag is off in this test database
 
 
 def _args_for(tool, today: date) -> dict:
