@@ -86,7 +86,8 @@ def test_tools_and_confirm_wiring():
         undo = name == "delete_card_plan"
         assert (name in ai_params.ALWAYS_CONFIRM) is undo and (f"mcp__body-engine__{name}" in asks) is undo
     # the built-in AI: every card tool, none of them in its own whitelist (they come only with the flag)
-    assert set(card_tools.BUILT_IN_AI) == {t.name for t in TOOLS if t.group == "training_cards"}
+    group = {t.name for t in TOOLS if t.group == "training_cards"}
+    assert set(card_tools.BUILT_IN_AI) == group - set(card_tools.CREATOR_TOOLS) and set(card_tools.CREATOR_TOOLS) <= group
     assert not set(card_tools.BUILT_IN_AI) & set(fallback.TOOL_NAMES)
     reach = {t.name for t in fallback.tools(card_tools.BUILT_IN_AI)}
     assert reach == set(fallback.TOOL_NAMES) | set(card_tools.BUILT_IN_AI)

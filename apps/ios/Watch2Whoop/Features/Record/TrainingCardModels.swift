@@ -122,6 +122,10 @@ struct FollowCreator: Equatable, Identifiable {
   var perWeek: Int?
   /// The weekly plan follows one of their plans.
   var following: Bool
+  /// The platform's key (`douyin`, …); "" when the server knows none.
+  var platform = ""
+  /// The followed-creator record (flag `card_import`): profile link, reminder, whether it is time to look for new posts.
+  var record: FollowRecord? = nil
   var id: String { key }
 
   /// The avatar's letter.
@@ -142,7 +146,8 @@ struct FollowCreator: Equatable, Identifiable {
     guard let key = c["key"] as? String, let name = c["creator"] as? String, !name.isEmpty else { return nil }
     return FollowCreator(key: key, name: name, platformName: c["platform_name"] as? String ?? "", cards: TrainingCardSummary.list(c["cards"]),
                          plans: ((c["plans"] as? [[String: Any]]) ?? []).compactMap(CreatorPlan.parse), groups: (c["groups"] as? [String]) ?? [],
-                         perWeek: (c["per_week"] as? NSNumber)?.intValue, following: (c["following"] as? Bool) ?? false)
+                         perWeek: (c["per_week"] as? NSNumber)?.intValue, following: (c["following"] as? Bool) ?? false,
+                         platform: c["platform"] as? String ?? "", record: FollowRecord.parse(c["follow"]))
   }
 }
 
@@ -150,16 +155,24 @@ struct FollowCreator: Equatable, Identifiable {
 struct FollowOverview: Equatable {
   var creators: [FollowCreator]
   var mine: [TrainingCardSummary]
+  /// With `card_import` on: the numbers a post is prepared by. nil = this account cannot add posts on the phone.
+  var importing: ImportLimits? = nil
+  /// The platforms a creator can be filed under.
+  var platforms: [PlatformOption] = []
 
   var followed: FollowCreator? { creators.first { $0.following } }
   func creator(_ key: String) -> FollowCreator? { creators.first { $0.key == key } }
+
+  /// The creators it is time to look at for new posts.
+  var due: [FollowCreator] { creators.filter { $0.record?.due == true } }
 
   /// The creator a combo belongs to; nil for the user's own.
   func creator(ofCard id: Int) -> FollowCreator? { creators.first { $0.cards.contains { $0.id == id } } }
 
   static func parse(_ j: [String: Any]?) -> FollowOverview? {
     guard let j, j["creators"] != nil || j["mine"] != nil else { return nil }
-    return FollowOverview(creators: ((j["creators"] as? [[String: Any]]) ?? []).compactMap(FollowCreator.parse), mine: TrainingCardSummary.list(j["mine"]))
+    return FollowOverview(creators: ((j["creators"] as? [[String: Any]]) ?? []).compactMap(FollowCreator.parse), mine: TrainingCardSummary.list(j["mine"]),
+                          importing: ImportLimits.parse(j["import"]), platforms: PlatformOption.list(j["platforms"]))
   }
 }
 

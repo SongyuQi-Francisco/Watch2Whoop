@@ -453,6 +453,11 @@ def _tool_sets(conn, user_id: int, provider: dict, own_only: bool = False) -> tu
     return tuple(allowed), web.server_tools(conn, user_id, provider)
 
 
+def reaches(conn, user_id: int, provider: dict, tool_name: str) -> bool:
+    """Can this user's chat call the tool at all (the fallback AI only reaches its whitelist, _tool_sets)."""
+    return any(t.name == tool_name for t in _tool_sets(conn, user_id, provider)[0])
+
+
 def _card(conn, user_id: int, args: dict, v2: bool = False, auto: bool = False,
           extended_pages: bool = False) -> tuple[dict | None, str, str]:
     """(card, status, text for the model) for show_card. A failure only costs the card: the savepoint keeps the turn's transaction."""

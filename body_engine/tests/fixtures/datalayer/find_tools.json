@@ -191,7 +191,7 @@
     ],
     [
      "training_cards",
-     "训练卡片 / 跟练：把跟练博主的视频 / 图文整理成一次训练（热身 + 训练两段，带讲解要点），博主的训练计划和跟练，用户自己拼的组合，排进 / 移出周计划、删除",
+     "训练卡片 / 跟练：把跟练博主的视频 / 图文整理成一次训练（热身 + 训练两段，带讲解要点），博主的训练计划和跟练，用户自己拼的组合，排进 / 移出周计划、删除；关注的跟练博主和更新提醒",
      [
       "get_training_cards",
       "propose_training_card",
@@ -201,7 +201,9 @@
       "follow_card_plan",
       "delete_card_plan",
       "remove_card_from_plan",
-      "delete_training_card"
+      "delete_training_card",
+      "get_followed_creators",
+      "save_followed_creator"
      ]
     ]
    ]
@@ -336,10 +338,11 @@
     ],
     [
      "training_cards",
-     "训练卡片 / 跟练：把跟练博主的视频 / 图文整理成一次训练（热身 + 训练两段，带讲解要点），博主的训练计划和跟练，用户自己拼的组合，排进 / 移出周计划、删除",
+     "训练卡片 / 跟练：把跟练博主的视频 / 图文整理成一次训练（热身 + 训练两段，带讲解要点），博主的训练计划和跟练，用户自己拼的组合，排进 / 移出周计划、删除；关注的跟练博主和更新提醒",
      [
       "get_training_cards",
-      "propose_training_card"
+      "propose_training_card",
+      "get_followed_creators"
      ]
     ]
    ]
@@ -484,7 +487,7 @@
    },
    {
     "group": "training_cards",
-    "about": "训练卡片 / 跟练：把跟练博主的视频 / 图文整理成一次训练（热身 + 训练两段，带讲解要点），博主的训练计划和跟练，用户自己拼的组合，排进 / 移出周计划、删除",
+    "about": "训练卡片 / 跟练：把跟练博主的视频 / 图文整理成一次训练（热身 + 训练两段，带讲解要点），博主的训练计划和跟练，用户自己拼的组合，排进 / 移出周计划、删除；关注的跟练博主和更新提醒",
     "tools": []
    }
   ],
@@ -682,7 +685,7 @@
     ],
     [
      "training_cards",
-     "训练卡片 / 跟练：把跟练博主的视频 / 图文整理成一次训练（热身 + 训练两段，带讲解要点），博主的训练计划和跟练，用户自己拼的组合，排进 / 移出周计划、删除",
+     "训练卡片 / 跟练：把跟练博主的视频 / 图文整理成一次训练（热身 + 训练两段，带讲解要点），博主的训练计划和跟练，用户自己拼的组合，排进 / 移出周计划、删除；关注的跟练博主和更新提醒",
      [
       "get_training_cards",
       "propose_training_card",
@@ -692,7 +695,9 @@
       "follow_card_plan",
       "delete_card_plan",
       "remove_card_from_plan",
-      "delete_training_card"
+      "delete_training_card",
+      "get_followed_creators",
+      "save_followed_creator"
      ]
     ]
    ]
@@ -882,7 +887,7 @@
    },
    {
     "group": "training_cards",
-    "about": "训练卡片 / 跟练：把跟练博主的视频 / 图文整理成一次训练（热身 + 训练两段，带讲解要点），博主的训练计划和跟练，用户自己拼的组合，排进 / 移出周计划、删除",
+    "about": "训练卡片 / 跟练：把跟练博主的视频 / 图文整理成一次训练（热身 + 训练两段，带讲解要点），博主的训练计划和跟练，用户自己拼的组合，排进 / 移出周计划、删除；关注的跟练博主和更新提醒",
     "tools": [
      "get_training_cards",
      "propose_training_card",
@@ -892,7 +897,9 @@
      "follow_card_plan",
      "delete_card_plan",
      "remove_card_from_plan",
-     "delete_training_card"
+     "delete_training_card",
+     "get_followed_creators",
+     "save_followed_creator"
     ]
    }
   ],

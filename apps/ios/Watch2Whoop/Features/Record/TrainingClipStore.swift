@@ -50,6 +50,13 @@ struct TrainingClipStore {
     if let still { try still.write(to: stillURL(card: card, slug: slug), options: .atomic) }
   }
 
+  /// Keeps a still alone (the combo's cover, or the picture of an image post that shows an exercise).
+  func save(still: Data, card: Int, slug: String) throws {
+    try fm.createDirectory(at: folder(card), withIntermediateDirectories: true,
+                           attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+    try still.write(to: stillURL(card: card, slug: slug), options: .atomic)
+  }
+
   /// A combo went: so do its clips.
   func remove(card: Int) {
     try? fm.removeItem(at: folder(card))

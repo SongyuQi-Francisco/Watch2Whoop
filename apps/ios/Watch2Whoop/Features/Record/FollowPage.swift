@@ -3,7 +3,8 @@ import SwiftUI
 /// 跟练 (docs/training-cards.md section 8, flag `training_cards`), pushed from the third face of 记录 → 训练: the creators
 /// the user trains along with (name, platform, combos, days a week, body parts, who the week follows), then the user's
 /// own combos, then the question that builds a new one with Jarvis. The exercise library stays reachable from the last
-/// row (restrictions and custom exercises are managed there). A creator and a combo open as sheets.
+/// row (restrictions and custom exercises are managed there). A creator and a combo open as sheets. With `card_import`
+/// on, a creator whose reminder is due says so, and 「添加博主」 follows a new one (posts are added on the creator's page).
 struct FollowPage: View {
   @ObservedObject var store: TrainingStore
   @Binding var toast: Toast?
@@ -47,6 +48,7 @@ struct FollowPage: View {
       SectionHeader(title: tr("跟练博主", "Creators")).padding(.leading, 4)
       ForEach(f.creators) { c in creatorCard(c) }
     }
+    if f.importing != nil { addCreator }
     if !f.mine.isEmpty {
       RowGroup(title: tr("我的组合", "My combos")) {
         ForEach(Array(f.mine.enumerated()), id: \.element.id) { i, c in
@@ -70,6 +72,14 @@ struct FollowPage: View {
           }
           Spacer(minLength: 4)
           if c.following { Badge(label: tr("正在跟练", "Following"), tone: .good) } else { Icon(.chevronRight, size: 14).foregroundColor(Palette.text3) }
+        }
+        if let r = c.record, r.due {
+          // time to look for new posts (the reminder of a followed creator)
+          HStack(spacing: 6) {
+            Icon(.bell, size: 13)
+            Text(r.lastLook.map { tr("\($0)，看看有没有新帖子", "\($0). Look for new posts") } ?? tr("看看有没有新帖子", "Look for new posts")).font(Typo.caption).lineLimit(1)
+          }
+          .foregroundColor(Palette.mid)
         }
         if !c.groups.isEmpty {
           WrapLayout(spacing: 6) {
@@ -106,11 +116,17 @@ struct FollowPage: View {
     .buttonStyle(PressScale())
   }
 
+  /// Follows a new creator (flag `card_import`).
+  private var addCreator: some View {
+    SecondaryButton(icon: .userPlus, title: tr("添加博主", "Add a creator")) { sheet = .addCreator }
+  }
+
   // MARK: nobody followed yet
 
   @ViewBuilder private var empty: some View {
     EmptyNote(text: tr("还没有跟练的博主。把跟练视频或图文交给 Jarvis，它会认出热身和训练两段的动作与组数，按博主归好。", "No creators yet. Give Jarvis a follow-along video or post: it reads the warm-up and the training, with sets, and files them under the creator."))
       .padding(.top, 40).padding(.bottom, 8)
+    if store.follow?.importing != nil { addCreator }
     AskJarvisButton(title: tr("从一条视频或图文开始", "Start from a video or post"), prompt: Self.postPrompt, background: Palette.surface)
     AskJarvisButton(title: tr("让 Jarvis 拼一套新组合", "Ask Jarvis to build a combo"), prompt: Self.comboPrompt, background: Palette.surface)
   }
