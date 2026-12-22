@@ -12,7 +12,7 @@ Code names found in code comments and documents, in plain words. (A name that is
 |---|---|
 | **2.0.0** | The first native SwiftUI release (TestFlight, build 11). It replaced the Flutter app (up to 1.0.8). |
 | **2.1.0** | The release in progress: the phone UI redesign plus the Apple Watch app. `Config/Watch2Whoop.xcconfig` still says 2.0.0 while it is in development; its notes are the `## 2.1.0` section of `apps/ios/CHANGELOG.md`. |
-| **2.0.1**, `docs/design/2.0.1/…`, "2.0.1 座舱" | The working number of the 2.1.0 redesign before it was renamed. The design folder `docs/design/2.0.1` (HTML mockups) is the design of release **2.1.0**; "座舱" is the Jarvis cockpit (the Jarvis key and the screens behind it). The folder is not in `main`. |
+| **2.0.1**, `docs/design/2.0.1/…`, "2.0.1 座舱" | The working number of the 2.1.0 redesign before it was renamed. The design folder `docs/design/2.0.1` (HTML mockups) is the design of release **2.1.0**; "座舱" is the Jarvis cockpit (the Jarvis key and the screens behind it), removed in 2.2.0: the key opens the conversation. The folder is not in `main`. |
 | **N0–N9** | Work packages of the native migration (#340), the pages and layers of 2.0.0: N0 architecture and project skeleton, N1 algorithm bundle (JavaScriptCore), N2 sync layer and server endpoints (N2b: scoring on the phone), N3 Today, N4 Trends and reports, N5 Record / Food / health records, N6 Jarvis, N7 Circles, N8 Me / onboarding / sync center, N9 release regression and rollout. Section 9 lists N3–N8. |
 | **M1, M1c, M2–M6**, R1, R2, S9 | The 2.0.0 on-phone compute packages ([`ios-native-2.0.md`](ios-native-2.0.md) §4): M1 daily values and sleep, M1c workouts / TRIMP / zones / heart-rate recovery, M2 stress / resilience / body battery, M3 Trends series, M4 coaches / body age / health-monitor ranges / Today composition, M5 reports and journal analysis, M6 rules / nutrition targets / explain texts; R1 Open Wearables and Shortcut retirement, R2 forced upgrade, S9 the server stops computing for app-mode users. |
 | **M1–M5, T1–T10, J1–J4, S1–S7, D1–D2** in the watch app | A different "M": screen codes of the Apple Watch mockups (T training, M meal / voice and quick log, J a question to Jarvis, S sync states, D the home dial), see [`apps/ios/Watch2WhoopWatch/README.md`](../apps/ios/Watch2WhoopWatch/README.md). The mockups (`docs/design/watch/`) and the plan the README calls "plan 2.x" (`docs/watch-app-plan.md`) are not in `main`. No "M7" or "M8" is defined anywhere in `main`. |
@@ -696,45 +696,47 @@ Jarvis / AI 对话、圈子的写操作（邀请、建圈、加入等；点赞�
 
 | 用户选的 AI（`/ai-choice` → `ai.mode`） | `ask` 做什么 |
 |---|---|
-| `api`（自己的 API key）、`fallback`（托底 Jarvis） | 打开对话，问题放进输入框，由用户发送；托底 AI 没同意过时先弹同意 |
+| `api`（自己的 API key）、`fallback`（托底 Jarvis）、还没读到（`unknown`） | 打开对话，问题放进输入框，由用户发送；托底 AI 没同意过时，发送后先弹同意 |
 | `butler`（身体管家链接） | 复制问题，打开管家链接 |
-| `mcp`（订阅类，在它自己的 app 里用）、`none` | 复制问题，提示去哪里粘贴 |
+| `mcp`（订阅类，在它自己的 app 里用） | 复制问题，提示去哪里粘贴 |
+| `none` | 打开对话，问题在输入框里，上面一行带「AI 设置」 |
 
 `MainTabView` 已经把 N3 的环境值 `\.askAI` 设成交给 `JarvisRouter.ask(prompt:)` 的 `AskAIAction`，讲解弹层的「问 AI」直接走这里。页面想让快捷问题更准，可以设 `JarvisRouter.current?.page = "record.training"`（默认是当前 tab）。
 
-**Jarvis 键**（`JarvisLayer.swift`）
+**Jarvis 键**（`JarvisKey.swift`、`JarvisLayer.swift`）
 
-- 点一下（AI 在 app 内对话时）：菜单像 Mission 仪表盘那样展开。四个键（对话 / 语音 / 拍照 / 快记）在 Jarvis 键边缘外出现，先向两边滑出，再升到弧上、放大到略小于 Jarvis 键（58 / 50 pt）。弧的圆心在键中心下方 22 pt。没有刻度线和连接线。
-- 收起（2.0.1）：四个键同时往 Jarvis 键方向收三分之一、缩小并在 0.16 秒内淡出，然后移出视图树。2.0.0 是把它们全部滑进 Jarvis 键，玻璃融合在一起，中途会有一瞬间全挤在一起。每一步、每一步之间，子键都不碰 Jarvis 键、也不互相重叠（`JarvisLayer.pose`，`JarvisTests.testDialKeysNeverOverlap`）。
-- 颜色只用一种墨色（`Palette.text`），动画只改 transform 和 opacity，弹簧曲线；系统打开「减弱动态效果」时直接出现。
-- 玻璃（2.0.1）：只有 Jarvis 键是系统 Liquid Glass（iOS 26，不用 `.interactive()`：按下反馈只有键自己的缩放，一次、干脆）；iOS 16–25 是 `.ultraThinMaterial` 圆片加一条细描边。四个菜单键是页面底色的实心圆片加细描边，不再是玻璃，也没有 `GlassEffectContainer`：遮罩下面没有东西需要模糊，移动时也不用每帧重算玻璃。
-  - 菜单收起时，四个键不在视图树里。
-  - 录音时 Jarvis 键是实心墨色，不用着色玻璃：着色玻璃会把面板上的文字折射到键边上。
-  - 遮罩是纯色，不用全屏模糊：键移动时，全屏模糊会掉帧。
-  - 系统自己的玻璃：底部 tab 栏在 iOS 26 上一直是系统 Liquid Glass，没有不改样子的替换办法（`UIDesignRequiresCompatibility` 会把整个 app 退回旧样式，Apple 也说以后会去掉），保持不变；各页面的导航栏本来就隐藏；弹层的背景用 `.presentationBackground` 换成页面的弹层色（`sheetSurface()`，内容本来就铺满这个颜色，看起来不变），不再在后面多算一层玻璃。
-- 按住 0.35 秒：开始说话。往左上滑是取消，往右上滑是锁定（之后可以松手，点「完成」或「发送」）。直接松开就是结束。
-  - 识别：`JarvisVoice` 用系统的本机识别（`requiresOnDeviceRecognition`，声音不发给 Apple）。中文另外在内存里留一份 16 kHz 录音，交给服务器的 `/transcribe?fix=1` 定稿；英文用手机自己的文字，再经 `/voice-fix` 按用户自己的词纠正。录音不落盘。
-  - 点「完成」/ 松开之后（2.0.1，`JarvisVoice.finish` → `JarvisChat.insertVoice` / `sendVoice`）：本机已经识别出的文字立刻进输入框（或立刻作为消息出现），不等任何东西；同时开始服务器的转写 / 纠错（中文的录音这时已经完整，不用等本机识别的最终结果）。本机识别的最终结果最多再等 1 秒（文字 0.4 秒没变就算最终）。纠错回来时，只有那段文字还原样在输入框里才原地替换，用户改过就不动；纠错进行中输入框右边有一个小转圈，4 秒没回来就保留本机文字，不报错。直接发送（`jarvis_voice_direct`）时消息立刻出现在对话里，最多等 2.5 秒用服务器的版本发出，超时就用本机文字发，气泡显示的就是发出去的文字。2.0.0 是先等最终结果（最多 2.5 秒）再等服务器（2–3 秒），约 5 秒后文字才出现。
-  - 发出去：flag `jarvis_voice_direct` 打开时直接发（消息带 ［语音］ 标记）；没打开时放进输入框，用户确认后再发（同意书的约定）。
-  - 音频会话和 AVAudioEngine 在专用串行队列上启停。第一次碰麦克风输入要几百毫秒，放在主线程会卡住动画。
-- AI 不在 app 内（管家链接 / 订阅 / 没设置）：点一下和今天页的键一样（`JarvisRouter.tapKey`），没有菜单，也不能按住说话。
+- 只做一件事（2.2.0）：点一下，整屏对话在下一帧就在（`JarvisRouter.tapKey` → `fullScreenCover`，不带滑入动画），键盘跟着弹出。没有菜单、长按、双击，所以手指抬起时不用等任何手势判断。2.1.0 的座舱（卫星键、说话、回复小卡和后面的画面）已删。
+- 之前不问任何东西：不等网络、`/ai-choice`、本机数据、同意书。AI 还没读到时 `JarvisAI.mode` 是 `.unknown`，不是「没设置」：能打字、能发，由服务器说缺什么（`fallback_consent`、`no_provider`、`subscription`）。
+- 连点只开一次；还在收起时又点，收完再开；万一系统没把对话显示出来（被别的弹层挡住），1 秒后再点会重来，不会变成点不动的键。
+- 关掉（左上角的箭头，或旁白的「返回」手势）回到原来的 tab 和那一层，没发的字留在输入框里。
+- `/ai-choice` 同一时间只有一个请求在途（`JarvisChat.loadChoices`：启动和打开对话共用）；用户换了 AI、同意了条款或在「AI 设置」里改过之后，之前发出的读取回来也不算数；失败了，下次打开对话或回到前台会再读。
+- 图标没变：刻度圈、三段弧、倒三角（`JarvisCore`），画一次，不动。可点范围是直径 68 pt 的圆。
+
+**对话里的说话**（`JarvisVoice.swift`，输入框右边的麦克风）
+
+- 识别：`JarvisVoice` 用系统的本机识别（`requiresOnDeviceRecognition`，声音不发给 Apple）。中文另外在内存里留一份 16 kHz 录音，交给服务器的 `/transcribe?fix=1` 定稿；英文用手机自己的文字，再经 `/voice-fix` 按用户自己的词纠正。录音不落盘。
+- 点「完成」之后（`JarvisVoice.finish` → `JarvisChat.insertVoice`）：本机已经识别出的文字立刻进输入框，不等任何东西；同时开始服务器的转写 / 纠错。本机识别的最终结果最多再等 1 秒（文字 0.4 秒没变就算最终）。纠错回来时，只有那段文字还原样在输入框里才原地替换，用户改过就不动；4 秒没回来就保留本机文字，不报错。
+- 文字总是先进输入框，由用户发送。`jarvis_voice_direct` 现在只管手表上的说话。
+- 退到后台、关掉对话、来电打断：录音停掉，不识别。
+- 音频会话和 AVAudioEngine 在专用串行队列上启停。第一次碰麦克风输入要几百毫秒，放在主线程会卡住动画。
 
 **对话**（`JarvisChat.swift` 模型，`JarvisChatView.swift` 界面）
 
 - 接口：`POST /v1/assistant/chat`（`{message, images, conversation_id, page}`）和 `/chat/confirm`，都用 `APIClient.eventStream` 按字节读 SSE（`SSEParser`：`URLSession.AsyncBytes.lines` 会吞掉空行，而空行正是事件的分隔）。
 - 文字最多每秒重画 30 次。Markdown 由 `MDBlock` 分块：标题、段落、列表、引用、代码、表格；行内格式用 `AttributedString(markdown:)`。
 - 断线：已经收到事件的一轮，回到前台或者断开时，用 `GET /chat/{id}/events?after=<seq>` 接着读；服务器回 `resync` 时重新读会话。
-- 新消息遇到 502–504（部署重启）时，等 3 秒、6 秒各重发一次；连不上时消息下面有「重试」。
+- **一条消息只发一次**：发出去没收到回应（超时、断开、502–504）时不知道服务器收没收到，它可能已经记了一餐，所以不自动重发，也不猜。字和图回到输入框，写明「不确定有没有发到」；会话 id 已知时只读地重新读一次会话，服务器有什么就显示什么。只有肯定没离开手机的（没网、找不到服务器）才留在对话里带「重试」，点了才发。
+- 确认删除 / 撤销之后没收到回应：读会话的 `pending`，服务器还在等就把问题重新打开，否则读回结果（服务器每个调用最多执行一次）。
 - 写操作：只有删除 / 撤销会等确认（`confirm` 事件）。确认卡片上有「不要 / 确认」，确认后同一个流接着回答。
 - 多轮对话靠 `conversation_id`。历史对话来自 `/conversations`，可以打开、删除。
 - 顶部 AI 切换：选项来自 `/ai-choice`，选了立即生效。
-  - 选托底 AI 但还没同意过：先弹同意书（`/ai-fallback`，要点由服务器给），同意后接着做刚才的事。
-  - 改成链接 / 订阅类：关掉对话，键改走那边。
-- 快捷问题按当前页面给（`JarvisRouter.quick(for:)`，和 `ai.js quickList` 同一套）。第一条消息之前排在问候下面，之后变成输入框上方的一行。
+  - 选托底 AI 但还没同意过：先弹同意书（`/ai-fallback`，要点由服务器给），同意后接着做刚才的事；不同意的话，写的字回到输入框。
+  - 改成链接 / 订阅类：对话留着，输入框上面一行说明它在自己的 app 里用，发送会复制问题；没有 AI 时那一行带「AI 设置」。
+- 快捷问题按当前页面给（`JarvisRouter.quick(for:)`，和 `ai.js quickList` 同一套）。第一条消息之前排在问候下面。
 - 照片：拍照用 `UIImagePickerController`；相册用 `PhotosPicker`（照片和视频都可以）。
   - 照片长边 ≤ 1600 px，JPEG 0.85。
   - 视频抽 ≤ 8 帧（长边 1024），给模型的消息前加 ［视频 n 帧，约 s 秒］。临时文件读完就删。
-- 拍照键：拍完连同「拍照记一餐」一起发。快记键：常用的 3 个快捷记餐、喝水（flag `water`）、训练按计划完成、体重，点一下就发一句话给 Jarvis。
+- 拍照记餐（卡片的按钮，`JarvisRouter.scanMeal`）：拍完连同「拍照记一餐」一起发。
 - **一键小票**（#400，`JarvisRouter.scanPrices`）：采购页的「拍小票 / 价签」一点就开相机，拍完照片带着预填的问题进对话，等用户发送；用户选的那个 AI 逐行读价格，用 `record_store_prices` 记下（用量记在那个 AI 上，别的什么都不离开手机）。按用户的 AI 分流（`ScanRoute`）：自己的 key 或托底（托底先弹条款）直接拍；AI 不能看图、托底暂停或额度用完时给提示；订阅类 / 管家链接只复制问题，照片留在用户手里；没有 AI 的提示去 AI 设置。
 - **体态分析**（开关 `posture_photos`，#401，`JarvisPosture.swift`，设计和实际差别见 `posture-photos-plan.md` 第 10 节）：照片菜单里的「体态分析」只在 `ai.posture`（`/v1/web/me` 和 `/ai-choice` 的 `ai`）不是 `off` 时出现。`photos`：引导拍正面 / 侧面 / 背面 3 张（拍照或相册，每张有站位提示），预填一个问题，发送时带 `purpose = "posture"`，照片只放在内存里，服务器回答完就把原图换成占位；每个账号、每个 AI 第一次用先显示一条「照片只发给你选的 AI」的提示。`guide`：只给拍照指南和「用文字描述」，不发照片（托底、不在 app 里对话的 AI、不能看图的 AI）。回答前服务器发 `notice` 事件，对话里显示固定的准确度提示。
 
@@ -744,23 +746,29 @@ Jarvis / AI 对话、圈子的写操作（邀请、建圈、加入等；点赞�
 - `GenericCard` 只用于这个版本不认识的新类型（服务器会继续加）：通用标题、日期，只显示有翻译标签的顶层字段，加上按钮；从不显示原始字段名。
 - 按钮：`send` 发 app 自己的一句话（`JarvisCards.send`，和 `ai.js SEND` 一致）；`open` 按页面键走 `JarvisRouter.route(page:card:circles:)`：一部分盖在对话上面（`JarvisDetail`：`lab`、`supplements`、`data_status`、`profile`、`sleep`、`healthspan`，和卡片标题带的 `explain.<指标>`），其余切到对应的 tab 并打开子页（`JarvisPageLink`：`today`、`trends`、`trends.report`、`record.training`、`food`、`food.shopping`、`food.recipes`、`recipe`；别的页面键回记录 tab；饮食在朋友开关打开时并进记录 tab）。卡片里从不渲染模型写的标记。
 
+**卡片的 `do` 按钮**（`JarvisActionExecutor.swift`，协议见 [`jarvis-actions-design.md`](jarvis-actions-design.md) §3）
+
+- 结果照实说：做了、没做（只打开了页面算没做）、失败、不确定，四种分开。「立即同步」用 `HealthSyncService.syncNowOutcome()` 的结果（`ManualSync`：没权限、没开启、没同意、在进行中、断网、锁屏、传了一部分都各有说法），不是一律「同步完成」。
+- 别人看得到的（点赞、评论）一定先问，不管卡片带没带 `confirm`：先读动态，确认框里写清是谁的、哪天的、哪一条，评论给全文（和服务器存的一样）。已经赞过不会取消；自己已经有同样的评论就不发；一次确认只有一个 `client_id`。只有服务器明确说成了才算成功。
+- 一次只问一件事：从点下去、读动态，到回答为止，别的按钮不生效。关掉对话、换对话、打开盖在上面的页面，都等于「不」，还没弹出来的问题也作废。
+- 以前对话里的卡片（重新打开的历史）：点赞和评论不发，只打开那条动态；改自己数据的先问；「开始训练」不计时。
+
 **测试和演示**
 
-- 单元测试 `JarvisTests`：SSE 分帧，以及一轮对话的各种情况（文字、卡片、额度、语音和视频标记、确认、托底同意后重发、502 重试、断线续读、重开会话），还有 AI 选项、`ask`、快捷问题、Markdown、卡片、媒体、帧率统计。服务器全部用 `StubProtocol` 假的 SSE 回答，不调付费 AI。
+- 单元测试：`JarvisTests`（SSE 分帧、一轮对话的各种情况、AI 选项、快捷问题、Markdown、卡片、媒体、帧率统计）、`JarvisKeyTests`（单键、连点、AI 选项挂起 / 失败 / 旧响应、消息只发一次、确认没回应）、`JarvisActionTests`（卡片动作、确认互斥和作废、服务器的动作和页面清单 app 都认识）。服务器全部是假的，不调付费 AI，不碰真实圈子。
 - 模拟器演示：`python3 apps/ios/scripts/fake_jarvis_server.py` 是一个假的 Body Engine（只有 Jarvis 用到的接口，数字都是编的）。配合第 3 节的 Debug 登录，再加上 `SIMCTL_CHILD_W2W_JARVIS_DEMO`：
-  - `dial`：展开 / 收起各 5 次，再按住说话 3 次，打印帧率汇总；
-  - `open`、`hold`、`chat`：停在对应的画面；
+  - `key`：点键、关掉，10 次，打印从点下到各步的时间；
+  - `open`、`chat`：停在对应的画面；
   - `script`：只用脚本化的识别器，给 UI 测试用。
   - `cards`：对话里发一句「cards」，假服务器回每种 `show_card` 类型各一张（内容来自单元测试的 `jarvis_cards.json`）；再加 `SIMCTL_CHILD_W2W_JARVIS_OPEN=<页面键>`，4 秒后按下那个页面键的按钮，看落在哪。假服务器的环境变量 `W2W_FAKE_FLAGS=friends,…` 给 `/v1/web/me` 的 `flags` 再加开关（比如 `friends`：饮食并进记录）。
   - `posture`：打开体态分析；`posture-filled`：里面放好 3 张纯色假照片；`posture-send`：直接把 3 张假照片和预填的问题发出去。
-  - `W2W_JARVIS_MATERIAL=1`：在 iOS 26 上也画毛玻璃键，方便对比。
-- 帧率：`W2W_PERF=1` 时 `JarvisPerf` 用 CADisplayLink 统计每次展开 / 收起 / 开始说话，写日志 `W2W_PERF jarvis-open fps=… worst=…ms dropped=…`。看结果用 `log stream --predicate 'category == "perf"'`。
-- 语音时间（2.0.1）：`W2W_JARVIS_DEMO=voice` 用 Jarvis 键说三次（按住、松开）、再用对话里的麦克风说三次（「完成」），记 `voice-key-done-to-text` / `voice-chat-done-to-text`（点完成到文字出现）。脚本化的识别器这时和手机上的一样：不给最终结果，中文给一段录音去 `/transcribe`；假服务器的 `W2W_FAKE_ASR_DELAY=2.5` 模拟服务器识别的时间。
+  - `voice`：用对话里的麦克风说三次，记 `voice-chat-done-to-text`（点完成到文字出现）；`W2W_FAKE_ASR_DELAY=2.5` 模拟服务器识别的时间。
+- **点击耗时**：`W2W_PERF=1` 时每次点 Jarvis 键都写日志 `W2W_PERF <名字> ms=…`（`log stream --predicate 'category == "perf"'`）：
+  - `jarvis-key-to-chat`：点下到对话出现后的第一帧；
+  - `jarvis-key-to-focus`：SwiftUI 的焦点状态变了，只是状态，不能证明能打字；
+  - `jarvis-key-to-typing`：输入框真的拿到键盘（UIKit 的 `textDidBeginEditing`），从这里起打的字进得去。
+- **慢网、挂起、断开**：假服务器的 `W2W_FAKE_HOLD=ai-choice,chat` 让路径以这些词结尾的请求一直不回；运行中也能改：`curl -X POST 'http://127.0.0.1:18766/fake/hold?paths=ai-choice'`，`/fake/release` 放行（留空 = 全部）。`GET /fake/requests` 列出收到的每个请求（方法、路径、次数），看有没有重复发送。`W2W_FAKE_STATUS=chat:503` 让它回错误码。
 - 假服务器的 `W2W_FAKE_ECHO=1`：每个回答都带上它的问题，并且先有几轮工具调用（`report_feedback`、`show_card`），连续两问能分清是哪一问的回答；`W2W_FAKE_CUT=<n>`：下一条对话的流发到第 n 个事件就断开（不发最后一个事件），app 用 `GET /chat/{id}/events?after=` 续读，假服务器和真服务器一样只保留每个会话最新一轮的事件。
-- 2026-10-29 实测：iPhone 17 Pro Max 模拟器，iOS 26.2，60 Hz，Liquid Glass。
-  - 展开 / 收起：稳定后都是 60 fps，0 掉帧。冷启动后第一次展开 55–57 fps，掉 2–3 帧。
-  - 按住说话：开始的那一下 51–60 fps，最差 66 ms。
-  - 毛玻璃键：展开 / 收起 60 fps，偶尔掉 1–2 帧。
 
 ### 9.3 N5 饮食 / 记录 / 健康档案：数据从哪来、写怎么走
 
@@ -873,7 +881,7 @@ N8 的登录、同意书、我、同步中心（iPhone 17 模拟器，合成数�
 
 <img src="images/ios-native/n8-signin.png" width="200" alt="N8 登录"> <img src="images/ios-native/n8-consent.png" width="200" alt="N8 同意书"> <img src="images/ios-native/n8-me.png" width="200" alt="N8 我"> <img src="images/ios-native/n8-sync-center.png" width="200" alt="N8 同步中心">
 
-N6 的 Jarvis：菜单（浅色 / 深色）、按住说话、对话（浅色 / 深色）（iPhone 17 Pro Max 模拟器，iOS 26，假服务器，合成数据）：
+N6 的 Jarvis（2.0.0 的样子；菜单和按住说话在 2.2.0 已去掉）：菜单（浅色 / 深色）、按住说话、对话（浅色 / 深色）（iPhone 17 Pro Max 模拟器，iOS 26，假服务器，合成数据）：
 
 <img src="images/ios-native/n6-dial-light.png" width="180" alt="N6 Jarvis 菜单，浅色"> <img src="images/ios-native/n6-dial-dark.png" width="180" alt="N6 Jarvis 菜单，深色"> <img src="images/ios-native/n6-hold-light.png" width="180" alt="N6 按住说话"> <img src="images/ios-native/n6-chat-light.png" width="180" alt="N6 对话，浅色"> <img src="images/ios-native/n6-chat-dark.png" width="180" alt="N6 对话，深色">
 

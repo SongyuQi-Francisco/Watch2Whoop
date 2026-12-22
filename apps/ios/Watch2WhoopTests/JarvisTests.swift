@@ -76,7 +76,7 @@ final class JarvisTests: XCTestCase {
     await wait(!c.busy && c.items.count == 3)
     XCTAssertEqual(c.conversationId, 12)
     XCTAssertEqual(c.quotaPct, 50)
-    XCTAssertEqual(c.items.map(\.kind).first, .user("Should I train", images: 0, voiceSeconds: nil))
+    XCTAssertEqual(c.items.map(\.kind).first, .user("Should I train", images: 0))
     XCTAssertEqual(c.items[1].kind, .assistant("**Good** to go"))
     guard case .card(let v) = c.items[2].kind else { return XCTFail() }
     XCTAssertEqual(v["type"]?.string, "metric")
@@ -93,13 +93,13 @@ final class JarvisTests: XCTestCase {
     StubProtocol.reset([.init(status: 200, body: sse([("done", "{}")]))])
     let c = chat()
     let frames = [ChatImage(media_type: "image/jpeg", data: "AA=="), ChatImage(media_type: "image/jpeg", data: "AA==")]
-    c.send("legs", attachments: [ChatAttachment(kind: .video(seconds: 12), images: frames)], voiceSeconds: 3)
+    c.send("legs", attachments: [ChatAttachment(kind: .video(seconds: 12), images: frames)])
     await wait(!c.busy && StubProtocol.requests.count == 1)
     let b = body(StubProtocol.requests[0])
     let msg = b["message"] as? String ?? ""
     XCTAssertTrue(msg.hasSuffix("legs"))
     XCTAssertEqual((b["images"] as? [[String: Any]])?.count, 2)
-    XCTAssertEqual(c.items.first?.kind, .user("legs\n" + tr("［视频 2 帧，约 12 秒］", "[video, 2 frames, about 12 s]"), images: 2, voiceSeconds: 3))
+    XCTAssertEqual(c.items.first?.kind, .user("legs\n" + tr("［视频 2 帧，约 12 秒］", "[video, 2 frames, about 12 s]"), images: 2))
   }
 
   func testConfirmWaitsForTheUser() async {
@@ -144,20 +144,18 @@ final class JarvisTests: XCTestCase {
     XCTAssertEqual(StubProtocol.requests[4].url?.path, "/v1/assistant/chat")
   }
 
-  func testRestartingServerIsRetriedThenErrorsShowARetry() async {
-    StubProtocol.reset([.init(status: 503), .init(status: 200, body: sse([("text", #"{"delta":"ok"}"#), ("done", "{}")]))])
-    let c = chat()
-    c.send("a")
-    await wait(!c.busy && c.items.count == 2)
-    XCTAssertEqual(c.items[1].kind, .assistant("ok"))
-
+  /// A message that never left the phone stays on screen and goes out when the user taps 重试.
+  func testOfflineOffersARetryOfTheSameMessage() async {
     StubProtocol.reset([.init(status: 0, error: .notConnectedToInternet)])
+    let c = chat()
     c.send("b")
-    await wait(!c.busy && c.items.count == 4)
-    guard case .note(_, true, true) = c.items[3].kind else { return XCTFail("\(c.items[3])") }
+    await wait(!c.busy && c.items.count == 2)
+    guard case .note(_, true, true) = c.items[1].kind else { return XCTFail("\(c.items[1])") }
     StubProtocol.reset([.init(status: 200, body: sse([("text", #"{"delta":"again"}"#), ("done", "{}")]))])
-    c.retry(c.items[3])
+    c.retry(c.items[1])
     await wait(!c.busy && c.items.last?.kind == .assistant("again"))
+    XCTAssertEqual(c.items.map(\.kind), [.user("b", images: 0), .assistant("again")])
+    XCTAssertEqual(StubProtocol.requests.count, 1)
   }
 
   func testADroppedStreamIsPickedUpFromItsLastEvent() async {
@@ -227,7 +225,7 @@ final class JarvisTests: XCTestCase {
     XCTAssertEqual(count(c, .assistant("Answer two")), 1, "\(c.items.map(\.kind))")
     XCTAssertEqual(cards(c), 1, "\(c.items.map(\.kind))")
     XCTAssertFalse(StubProtocol.requests.contains { $0.url?.path == "/v1/assistant/chat/7/events" })
-    XCTAssertEqual(c.items.map(\.kind).prefix(2), [.user("Q1", images: 0, voiceSeconds: nil), .assistant("Answer one")])
+    XCTAssertEqual(c.items.map(\.kind).prefix(2), [.user("Q1", images: 0), .assistant("Answer one")])
   }
 
   /// The same while active: the second try to resume Q1 waits a moment (1.5 s); a message sent meanwhile ends that try.
@@ -251,7 +249,7 @@ final class JarvisTests: XCTestCase {
     XCTAssertEqual(count(c, .assistant("Answer two")), 1, "\(c.items.map(\.kind))")
     XCTAssertEqual(cards(c), 1, "\(c.items.map(\.kind))")
     XCTAssertFalse(StubProtocol.requests.dropFirst(2).contains { $0.url?.path == "/v1/assistant/chat/7/events" })
-    XCTAssertEqual(c.items.map(\.kind).prefix(2), [.user("Q1", images: 0, voiceSeconds: nil), .assistant("Answer one")])
+    XCTAssertEqual(c.items.map(\.kind).prefix(2), [.user("Q1", images: 0), .assistant("Answer one")])
   }
 
   /// A resume answered `resync` (the turn is only in the database now): what the server stored replaces what had been
@@ -308,21 +306,6 @@ final class JarvisTests: XCTestCase {
     XCTAssertEqual(c.draft, "legs fourty minutes")
     XCTAssertEqual(JarvisChat.replacing(in: "早上 跑步3公里 晚上", at: 3, old: "跑步3公里", new: "跑步 3 公里"), "早上 跑步 3 公里 晚上")
     XCTAssertNil(JarvisChat.replacing(in: "早上 跑步", at: 3, old: "跑步3公里", new: "x"))
-  }
-
-  func testADirectVoiceMessageShowsAtOnceAndGoesOutCorrected() async {
-    StubProtocol.reset([.init(status: 200, body: sse([("conversation", #"{"id":3}"#), ("text", #"{"delta":"ok"}"#), ("done", "{}")]))])
-    let c = chat()
-    c.sleep = { _ in try? await Task.sleep(nanoseconds: 30_000_000_000) }
-    let gate = Gate()
-    c.sendVoice("legs fourty minutes", seconds: 3, correction: Task { await gate.wait(); return "legs forty minutes" })
-    XCTAssertEqual(c.items.first?.kind, .user("legs fourty minutes", images: 0, voiceSeconds: 3))   // on screen at once
-    XCTAssertTrue(c.busy)
-    XCTAssertTrue(StubProtocol.requests.isEmpty)
-    gate.open()
-    await wait(!c.busy && c.items.count == 2)
-    XCTAssertEqual(c.items.first?.kind, .user("legs forty minutes", images: 0, voiceSeconds: 3))
-    XCTAssertEqual(body(StubProtocol.requests[0])["message"] as? String, tr("［语音］", "[voice] ") + "legs forty minutes")
   }
 
   func testAVoiceCorrectionFallsBackToThePhone() async {
@@ -450,7 +433,7 @@ final class JarvisTests: XCTestCase {
     StubProtocol.reset([.init(status: 200, body: #"{"id":2,"messages":[{"id":1,"role":"user","text":"Posture","images":3,"notice":"Limited"},{"id":2,"role":"assistant","text":"Fine."}],"pending":[]}"#)])
     let c = chat()
     await c.open(2)
-    XCTAssertEqual(c.items.map(\.kind), [.user("Posture", images: 3, voiceSeconds: nil), .note("Limited", warn: true, retry: false), .assistant("Fine.")])
+    XCTAssertEqual(c.items.map(\.kind), [.user("Posture", images: 3), .note("Limited", warn: true, retry: false), .assistant("Fine.")])
   }
 
   // MARK: - router, Markdown, cards, media

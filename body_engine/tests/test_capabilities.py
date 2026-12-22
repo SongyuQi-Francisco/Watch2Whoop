@@ -443,6 +443,7 @@ def test_new_tool_handlers_enforce_self_only_and_permissions(monkeypatch):
 
     monkeypatch.setattr(friends_tools.feed, "like", _no_post)
     monkeypatch.setattr(friends_tools.feed, "add_comment", _no_post)
+    monkeypatch.setattr(friends_tools.feed, "same_comment", lambda *a, **kw: None)
     with pytest.raises(ValueError, match="没有这条动态"):
         friends_tools._like_post(None, 1, {"_viewer_id": 1, "post_id": 999})
     with pytest.raises(ValueError, match="没有这条动态"):

@@ -2,13 +2,16 @@ import Combine
 import SwiftUI
 import UIKit
 
-/// The one way into Jarvis from anywhere in the app (#340 N6).
+/// The one way into Jarvis from anywhere in the app (#340 N6). The key (JarvisKey) opens the conversation, and nothing else:
+/// `openChat` puts it on screen in the same frame, whatever the AI in use, the network or the account's data are doing.
 ///
 /// Other pages call `JarvisRouter.ask(prompt:)` (an explain sheet's 「问 AI」, a detail page): the question goes to the
 /// AI the user picked, the same way as on the Today page (app.js askAI):
-/// - in-app AI (own API key, or the fallback Jarvis): the chat opens with the question in the box, for the user to send;
+/// - in-app AI (own API key, or the fallback Jarvis), or not known yet: the chat opens with the question in the box, for
+///   the user to send;
 /// - the body butler (a link): the question is copied and the link opens (the Claude app);
-/// - a subscription AI used in its own app, or none yet: the question is copied, a short note says where to paste it.
+/// - a subscription AI used in its own app: the question is copied, a short note says where to paste it;
+/// - none yet: the chat, with the question in the box and the way to the AI settings.
 ///
 /// MainTabView hands N3's environment hook `\.askAI` (explain sheets) to it.
 @MainActor
@@ -24,7 +27,7 @@ final class JarvisRouter: ObservableObject {
   /// The Apple Watch's 「在手机上继续」 (watch-app-plan 2.3, mockup J4): that conversation opens in the chat, now when the
   /// tabs exist, else at the next start (kept for `continueKeepSec`; an old one is not opened by surprise).
   static func continueFromWatch(_ conversation: Int, now: Date = Date()) {
-    if let r = current, r.ai.inApp {
+    if let r = current, r.chat != nil {
       r.openWatchConversation(conversation)
     } else {
       UserDefaults.standard.set(["id": conversation, "at": now.timeIntervalSince1970], forKey: watchContinueKey)
@@ -55,17 +58,26 @@ final class JarvisRouter: ObservableObject {
   /// Posted after Jarvis changed the user's records: pages showing server views refresh.
   static let wroteNotification = Notification.Name("w2w.jarvis.wrote")
 
+  /// What covers the tabs: the conversation (full screen), or the camera of 一键小票 on its way to it.
   enum Sheet: Identifiable, Equatable {
-    case chat, quick, camera
-    /// The cockpit's screens (2.0.1): 记一餐 → 拍照 / 更多, 记训练 → 计划 / 补记.
-    case mealPhoto, templates, plan
-    case backfill
+    case chat, camera
     var id: Self { self }
   }
 
-  @Published var sheet: Sheet?
-  /// The chat opens with the keyboard up (the cockpit's 提问).
+  @Published var sheet: Sheet? {
+    didSet {
+      if sheet != nil && oldValue == nil { shownAt = now() }
+      if sheet == nil && oldValue != nil { leftAt = now() }
+    }
+  }
+  /// The camera over the open conversation (a card's 「拍照记餐」), which stays where it is underneath.
+  @Published var cameraOverChat = false
+  /// The conversation opens with the keyboard up (the key, on an empty conversation).
   var focusComposer = false
+  /// The clock, and when something last came up / went away (`tapKey`).
+  var now: () -> Date = Date.init
+  private var shownAt = Date.distantPast
+  private var leftAt = Date.distantPast
   /// A page a card opened over the chat (closing it comes back to the conversation).
   @Published var detail: JarvisDetail?
   /// A short message over the tab bar (copied, needs a connection, …); clears itself.
@@ -82,7 +94,7 @@ final class JarvisRouter: ObservableObject {
   /// Opens an app-level route (journal, circles, sync center, inbox, what's new); set by the layer.
   var openAppRoute: ((AppModel.Route) -> Void)?
   private var toastTask: Task<Void, Never>?
-  /// The question a camera photo goes into the chat with, for the user to send (一键小票); nil = the 拍照 key's way.
+  /// The question a camera photo goes into the chat with, for the user to send (一键小票); nil = 拍照记一餐, sent at once.
   private var photoPrompt: String?
   private var executorSub: AnyCancellable?
 
@@ -104,29 +116,72 @@ final class JarvisRouter: ObservableObject {
       Task { await s?.sync.refresh(.changes) }
     }
     c.onAIChange = { [weak self] _ in self?.objectWillChange.send() }
+    c.onLeave = { [weak self] in self?.executor.leave() }
     chat = c
-    Task {
-      await c.loadChoices()
-      if c.ai.inApp { takeWatchConversation() }
+    Task { await c.loadChoices() }
+    takeWatchConversation()
+    // asking the recognisers what they can do takes a while the first time: done before the chat is ever opened
+    Task { [weak self] in
+      let langs = await Task.detached(priority: .utility) { JarvisVoice.supportedLangs }.value
+      self?.canTalk = !langs.isEmpty
     }
   }
 
-  /// Flag `jarvis_voice_direct`: a recognised voice message goes out at once; otherwise it is put in the box first.
-  var voiceDirect: Bool { session?.flags.contains("jarvis_voice_direct") ?? false }
+  /// This phone can turn speech into text by itself (the chat's microphone).
+  @Published private(set) var canTalk = false
+
+  // MARK: - the key
+
+  /// How long a closing conversation takes to be gone: UIKit drops what is presented meanwhile.
+  static let leaving: TimeInterval = 0.5
+
+  /// The Jarvis key: the conversation, now. No question about the AI, the network or the account comes before it, a second
+  /// tap does nothing, and closing it is back on the page it was opened from (the tabs stay as they are underneath).
+  func tapKey() {
+    guard chat != nil else { return }
+    if sheet == nil { JarvisPerf.shared.start("jarvis-key-to-chat", "jarvis-key-to-focus", "jarvis-key-to-typing") }
+    if sheet != nil || detail != nil {
+      // The key cannot be reached while something covers it. Still set after a second = it never came up (UIKit refused it
+      // behind another sheet): start over, so the key never goes dead.
+      guard now().timeIntervalSince(shownAt) > 1 else { return }
+      sheet = nil
+      detail = nil
+      leftAt = .distantPast
+    }
+    let left = Self.leaving - now().timeIntervalSince(leftAt)
+    guard left <= 0 else {   // tapped while the last one is still sliding away: right after that
+      reopen?.cancel()
+      let w = DispatchWorkItem { [weak self] in
+        guard let self, self.sheet == nil else { return }
+        self.leftAt = .distantPast
+        self.tapKey()
+      }
+      reopen = w
+      DispatchQueue.main.asyncAfter(deadline: .now() + left, execute: w)
+      return
+    }
+    focusComposer = chat?.started == false
+    presentOverOthers(.chat, animated: false)
+  }
+  private var reopen: DispatchWorkItem?
+
+  /// The cover is gone: the next tap need not wait.
+  func chatLeft() {
+    guard sheet == nil else { return }
+    leftAt = .distantPast
+  }
 
   // MARK: - entry points
 
   func ask(prompt: String) {
-    let ai = self.ai
-    if ai.inApp, let chat {
-      if ai.mode == .fallback && !ai.consent {
-        Task { await chat.askConsent { [weak self] in self?.ask(prompt: prompt) } ; presentOverOthers(.chat) }
-        return
-      }
-      chat.draft = prompt
-      presentOverOthers(.chat)
-      return
-    }
+    guard let chat, ai.sendsHere || ai.mode == .none else { handOver(prompt); return }
+    chat.putInBox(prompt)
+    detail = nil
+    presentOverOthers(.chat)
+  }
+
+  /// A question for an AI used outside the app (the butler's link, a subscription): copied, and its link opened.
+  func handOver(_ prompt: String) {
     UIPasteboard.general.string = prompt
     if let url = ai.assistantURL {
       UIApplication.shared.open(url)
@@ -136,17 +191,22 @@ final class JarvisRouter: ObservableObject {
     }
   }
 
-  /// A question the user tapped or typed on the AI-first Today (flag `ui_ai_first`): sent at once in an in-app AI, as on the web
-  /// page (ui-ai-first.js ask); any other AI goes the way `ask` goes.
-  func send(prompt: String) {
-    let ai = self.ai
-    guard ai.inApp, let chat else { ask(prompt: prompt); return }
-    if ai.mode == .fallback && !ai.consent {
-      Task { await chat.askConsent { [weak self] in self?.send(prompt: prompt) } ; presentOverOthers(.chat) }
+  /// The composer's send button. An AI used outside the app gets a copy, and the words stay in the box.
+  func sendDraft() {
+    guard let chat else { return }
+    if ai.sendsHere { chat.sendDraft(); return }
+    let text = chat.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard ai.mode != .none, !text.isEmpty else {
+      show(tr("先在 AI 设置里选一个 AI，写的字会留着", "Pick an AI in AI settings first; your words stay here"))
       return
     }
-    presentOverOthers(.chat)
-    chat.send(prompt)
+    handOver(text)
+  }
+
+  /// A quick question or a card's button that sends its words.
+  func say(_ text: String) {
+    guard let chat else { return }
+    if ai.sendsHere { chat.tapSend(text) } else { chat.putInBox(text); sendDraft() }
   }
 
   /// How 一键小票 goes for the AI in use (#292).
@@ -168,6 +228,7 @@ final class JarvisRouter: ObservableObject {
   static func scanRoute(_ ai: JarvisAI) -> ScanRoute {
     switch ai.mode {
     case .none: return .none
+    case .unknown: return .camera   // the server says what is missing when the picture is sent
     case .butler, .mcp: return .elsewhere
     case .api, .fallback:
       // The server's order (ai/fallback.py summary): paused, main consent, allowance, then the fallback's own terms.
@@ -179,101 +240,98 @@ final class JarvisRouter: ObservableObject {
 
   /// 一键小票 (#292): one tap to the camera; the photo goes to the chat with `Self.receiptPrompt` in the box, and the AI the user
   /// picked records the prices (`record_store_prices`). Its usage counts against that AI, nothing else leaves the phone.
-  func scanPrices() {
+  /// Returns why it did not start (shown already), nil when the camera or the AI's terms came up.
+  @discardableResult
+  func scanPrices() -> String? {
     page = "food.shopping"
+    return startCamera(prompt: Self.receiptPrompt)
+  }
+
+  /// 拍照记餐 (a card's button): the camera, then the photo goes to Jarvis at once with 「拍照记一餐」.
+  @discardableResult
+  func scanMeal() -> String? { startCamera(prompt: nil) }
+
+  private func startCamera(prompt: String?) -> String? {
+    var why: String?
     switch Self.scanRoute(ai) {
     case .camera:
-      photoPrompt = Self.receiptPrompt
-      present(.camera)
+      why = openCamera(prompt: prompt)
     case .consent:
-      guard let chat else { return }
+      guard let chat else { return tr("Jarvis 暂时不可用", "Jarvis is not available right now") }
       Task {
-        await chat.askConsent { [weak self] in
-          self?.photoPrompt = Self.receiptPrompt
-          self?.present(.camera)
-        }
-        present(.chat)
+        await chat.askConsent(then: { [weak self] in
+          // the terms' sheet goes first: two sheets cannot change places at once
+          DispatchQueue.main.asyncAfter(deadline: .now() + Self.leaving) { self?.openCamera(prompt: prompt) }
+        })
+        presentOverOthers(.chat)
       }
     case .noVision:
-      show(tr("这个 AI 看不了图片", "This AI can't read pictures"))
+      why = tr("这个 AI 看不了图片", "This AI can't read pictures")
     case .unavailable(let m):
-      show(m ?? tr("Jarvis 暂时不可用", "Jarvis is not available right now"))
+      why = m ?? tr("Jarvis 暂时不可用", "Jarvis is not available right now")
     case .elsewhere:
-      ask(prompt: Self.receiptPrompt)
+      handOver(prompt ?? Self.mealPrompt)
+      return tr("这个 AI 在它自己的 app 里用，照片在那边发", "This AI runs in its own app; send the photo there")
     case .none:
-      show(tr("还没设置 AI：「我」→ AI 设置", "No AI yet: Me → AI settings"))
+      why = tr("还没设置 AI：「我」→ AI 设置", "No AI yet: Me → AI settings")
     }
+    if let why { show(why) }
+    return why
   }
+
+  /// A seam for the tests.
+  var cameraBlocked: () -> Bool = { JarvisMedia.cameraBlocked() }
+
+  @discardableResult
+  private func openCamera(prompt: String?) -> String? {
+    guard !cameraBlocked() else {
+      let why = JarvisMedia.cameraBlockedText
+      show(why)
+      return why
+    }
+    photoPrompt = prompt
+    chat?.page = page
+    if sheet == .chat { cameraOverChat = true } else { presentOverOthers(.camera) }
+    return nil
+  }
+
+  static var mealPrompt: String { tr("拍照记一餐", "Log this meal from the photo") }
 
   /// What goes with the picture. Plain words: the tool is the AI's business (its description says the same).
   static var receiptPrompt: String {
     tr("记下这张小票 / 价签的价格：逐行读商品、规格、价格、特价和原价，超市和日期也记上，一次记完。小票上的算我买了；读不准的行问我，别猜。", "Record the prices on this receipt / price tag: each line's product, size, price, special and original price, plus store and date, in one go. Receipt items count as bought; ask me about lines you can't read, don't guess.")
   }
 
-  /// A tap on the Jarvis key where the chat does not run in the app: what the Today page's key does (open the butler link,
-  /// or say where this AI is used). In the app's own AI the key is the cockpit (CockpitController).
-  func tapKey() {
-    switch ai.mode {
-    case .api, .fallback:
-      break
-    case .butler:
-      if let u = ai.assistantURL { UIApplication.shared.open(u) }
-    case .mcp:
-      let name = ai.displayName ?? "AI"
-      show(tr("\(name) · 在它自己的 app 里问", "\(name) · ask it in its own app"))
-    case .none:
-      show(tr("还没设置 AI：「我」→ AI 设置", "No AI yet: Me → AI settings"))
-    }
-  }
-
-  /// A cockpit key that opens one of the existing entries (the chat, 快记, the camera).
-  func run(_ key: JarvisMenuKey) {
-    guard let chat else { return }
-    let go: () -> Void = { [weak self] in
-      guard let self else { return }
-      switch key {
-      case .chat: self.present(.chat)
-      case .quick: self.present(.quick)
-      case .photo:
-        if !self.ai.vision { self.show(tr("这个 AI 看不了图片", "This AI can't read pictures")); return }
-        self.photoPrompt = nil
-        self.present(.camera)
-      }
-    }
-    if ai.mode == .fallback && !ai.consent {
-      Task { await chat.askConsent(then: go); present(.chat) }
-      return
-    }
-    go()
-  }
-
   /// Asked from inside another sheet (an explain sheet): that one goes first, then the chat comes up.
-  private func presentOverOthers(_ s: Sheet) {
+  private func presentOverOthers(_ s: Sheet, animated: Bool = true) {
     let root = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.rootViewController
     if sheet == nil, let root, root.presentedViewController != nil {
-      root.dismiss(animated: true) { [weak self] in self?.present(s) }
+      root.dismiss(animated: animated) { [weak self] in self?.present(s, animated: animated) }
     } else {
-      present(s)
+      present(s, animated: animated)
     }
   }
 
-  func present(_ s: Sheet) {
+  func present(_ s: Sheet, animated: Bool = true) {
     chat?.page = page
-    sheet = s
+    if animated { sheet = s; return }
+    var t = Transaction()
+    t.disablesAnimations = true   // the key's conversation is there in the next frame, it does not slide up first
+    withTransaction(t) { sheet = s }
   }
 
-  /// A photo from the 拍照 key goes to Jarvis with the photo quick task's text; one from 一键小票 waits in the box with its
-  /// question, for the user to add to or send.
+  /// A photo of a meal goes to Jarvis at once with its text; one from 一键小票 waits in the box with its question, for the
+  /// user to add to or send.
   func sendPhoto(_ image: UIImage) {
     guard let chat, let a = JarvisMedia.photo(image) else { return }
-    present(.chat)
+    if sheet != .chat { present(.chat) }
     if let prompt = photoPrompt {
       photoPrompt = nil
       if chat.imageCount + a.images.count <= JarvisMedia.maxImages { chat.attachments.append(a) }
-      chat.draft = chat.draft.isEmpty ? prompt : "\(chat.draft)\n\(prompt)"
+      chat.putInBox(prompt)
       return
     }
-    chat.send(tr("拍照记一餐", "Log this meal from the photo"), attachments: [a])
+    chat.send(Self.mealPrompt, attachments: [a])
   }
 
   /// The camera was closed without a photo.
@@ -283,8 +341,9 @@ final class JarvisRouter: ObservableObject {
 
   #if DEBUG
   /// Unit tests: the state `scanPrices` and `attach` leave, without a camera or a session.
-  func prepareForTesting(chat: JarvisChat, photoPrompt: String?) {
+  func prepareForTesting(chat: JarvisChat, photoPrompt: String? = nil) {
     self.chat = chat
+    chat.onLeave = { [weak self] in self?.executor.leave() }
     self.photoPrompt = photoPrompt
   }
 
@@ -298,18 +357,7 @@ final class JarvisRouter: ObservableObject {
   }
   #endif
 
-  /// A recognised voice message: sent, or put in the box for checking (flag `jarvis_voice_direct`).
-  /// The words of a hold on the key, at once: sent (flag jarvis_voice_direct) or put in the box, each with its correction
-  /// (`correction` nil = the usual one; the key passes an empty one when the words already are the server's).
-  func deliverVoice(_ take: JarvisVoice.Take, correction given: Task<String?, Never>? = nil) {
-    guard let chat else { return }
-    present(.chat)
-    let correction = given ?? chat.voiceCorrection(take)
-    if voiceDirect { chat.sendVoice(take.text, seconds: take.seconds, correction: correction) }
-    else { chat.insertVoice(take.text, correction: correction) }
-  }
-
-  /// Where a card's button goes: the sheets over the chat/cockpit, a tab with its link request, or an app-level route.
+  /// Where a card's button goes: the sheets over the chat, a tab with its link request, or an app-level route.
   enum Route: Equatable {
     case detail(JarvisDetail)
     case tab(AppTab, JarvisPageLink.Request?)
@@ -389,7 +437,7 @@ final class JarvisRouter: ObservableObject {
     case "page.training_history": return "training.history"
     case "page.exercise_library": return "training.library"
     case "page.training_settings": return "training.settings"
-    case "page.food": return "food"
+    case "page.food", "page.water": return "food"   // water has no page of its own: it is logged on 饮食
     case "page.food_templates": return "food.templates"
     case "page.food_recipes": return "food.recipes"
     case "page.recipe_detail": return "recipe"
@@ -401,6 +449,7 @@ final class JarvisRouter: ObservableObject {
     case "page.events": return "events"
     case "page.bedtime_goal": return "bedtime_goal"
     case "page.circles": return "circles"
+    case "page.me": return "me"
     case "page.circle_invite": return "circle_invite"
     case "page.profile": return "profile"
     case "page.appearance": return "appearance"
@@ -501,6 +550,7 @@ final class JarvisRouter: ObservableObject {
     switch Self.route(page: p, card: card, circles: session?.circlesTab ?? false) {
     case .detail(let d):
       if sheet != .chat { sheet = nil }
+      executor.leave()   // a question cannot be answered under the page, nor come up after it
       detail = d
     case .tab(let tab, let request):
       openTab(tab, request: request)
@@ -542,10 +592,10 @@ final class JarvisRouter: ObservableObject {
     }
   }
 
-  /// Runs a card or cockpit `do` action through `executor`.
+  /// Runs a card's `do` action through `executor`. `replayed`: the card is from an earlier conversation.
   @discardableResult
-  func perform(_ action: JarvisDoAction, card: JSONValue? = nil, source: JarvisActionExecutor.ActionSource = .chatCard) async -> JarvisActionExecutor.Outcome {
-    await executor.run(action, card: card, source: source)
+  func perform(_ action: JarvisDoAction, card: JSONValue? = nil, replayed: Bool = false) async -> JarvisActionExecutor.Outcome {
+    await executor.run(action, card: card, replayed: replayed)
   }
 
   func show(_ text: String) {
@@ -587,10 +637,4 @@ final class JarvisRouter: ObservableObject {
     let tab = page.split(separator: ".").first.map(String.init) ?? page
     return (lists[page] ?? lists[tab] ?? []).filter { vision || !$0.photo }
   }
-}
-
-/// The existing entries the cockpit's keys open (until their own screens are designed).
-enum JarvisMenuKey: String, CaseIterable, Identifiable {
-  case chat, photo, quick
-  var id: String { rawValue }
 }

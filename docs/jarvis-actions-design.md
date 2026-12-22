@@ -28,7 +28,7 @@
 | **D2** | AI 权限三档（原 Q2） | **`direct`**（个人记录/目标/开始训练/开始同步/跳转直接做）；**`confirm`**（对他人可见的圈子互动 + 删除/撤销类先确认）；**`navigate_only`**（账号、共享授权、AI 设置与密钥、导出/导入永远不做，只带去页面） | 已定稿 |
 | **D3** | 主动推卡范围与上限（原 Q3） | 回答自动附卡 + **第一批纯规则主动推卡**（今日首次同步完成、训练结束入库、规则提醒到期）；默认每天上限 **3 张**、同类合并、设置页可一键关闭；**零 LLM 成本**。调模型的「晨报」放阶段 3（上线前需核对同意书） | 已定稿 |
 | **D4** | 外部订阅 AI / MCP 通道（原 Q4） | 远程 `/mcp` 新增工具 `push_card_to_app`，经服务端校验写入卡片收件箱；外部 AI 客户端内嵌卡片渲染（如 MCP Apps 扩展）留阶段 3 调研 | 已定稿 |
-| **D5** | 卡片收件箱 UI 方案 | **已选定方案 1（座舱 5 颗卫星 + 上方原版 `CockpitCardFrame` 悬浮卡同屏）**；**已锁定约束**：Jarvis 原版倒三角弧形核心与 5 颗卫星键造型保持当前 2.1.0 不变，仅在原核心右上角叠加轻量数字未读微标 | 已定稿（2026-12-02） |
+| **D5** | 卡片收件箱 UI 方案 | **已选定方案 1（座舱 5 颗卫星 + 上方原版 `CockpitCardFrame` 悬浮卡同屏）**；**已锁定约束**：Jarvis 原版倒三角弧形核心与 5 颗卫星键造型保持当前 2.1.0 不变，仅在原核心右上角叠加轻量数字未读微标 | **已改（2026-12-22）**：座舱整个去掉，Jarvis 只有一个键，点一下直接进整屏对话（图标不变）；收件箱要有新的承载方式，做到 2c 时另定，不加回键旁的入口 |
 | **D6** | 灰度开关与退出约定 | 拆分为两个开关：`jarvis_actions`（能力清单 + `do`/`navigate`）与 `card_inbox`（收件箱 + 规则主动卡 + MCP 推卡），每个开关开立对应退出 issue | 遵循仓库规范 |
 
 ---
@@ -180,14 +180,14 @@ class Capability:
 | `action` | 参数 `params` | `confirm` | 客户端执行行为 | 降级 `fallback_page` |
 |---|---|---|---|---|
 | `workout.start` | `{date?, plan_day_id?}` | `false` | 切换到 `记录 → 训练`，打开 `RecordRoute.session` 并启动当日会话计时器 | `record.training` |
-| `sync.start` | `{reason?}` | `false` | 调用 `HealthSyncService.shared.syncNow()` 并刷新 `session.sync.refresh(.changes)`，显示同步进度 toast | `sync_center` |
+| `sync.start` | `{reason?}` | `false` | 调用 `HealthSyncService.shared.syncNowOutcome()`，按真实结果提示（完成 / 传了一部分 / 没开启 / 没权限 / 断网 …），完成后刷新 `session.sync.refresh(.changes)` | `data_status` |
 | `circle.open` | `{circle_id?, post_id?}` | `false` | 路由到 `AppModel.Route.circles(post: post_id)` 并定位对应圈子/动态 | `circles` |
-| `circle.like` | `{post_id}` | **`true`** | 弹确认框后调用点赞 API，回写按钮状态为「已点赞 ✓」 | `circles` |
-| `circle.comment` | `{post_id, text}` | **`true`** | 弹确认框（展示将公开发布的评论正文）后提交评论 API | `circles` |
+| `circle.like` | `{post_id}` | **`true`** | 先读动态，确认框写明是谁、哪天、哪一条；同意后 `PUT …/like`。已赞过不动（不会取消）；服务器回 `mine: true` 才算成功 | `circles` |
+| `circle.comment` | `{post_id, text}` | **`true`** | 同上，确认框再给评论全文（和服务器存的一样）；自己已有同样的评论就不发；一次确认一个 `client_id` | `circles` |
 | `metric.open` | `{metric, end?, days?}` | `false` | 切至 `身体` tab 并直接 push `LevelRoute.metric(metric)`（携带截止日期） | `trends` |
-| `bedtime_goal.set` | `{target_bedtime, target_wake?}` | `false` | 调用 `PUT /v1/users/me/sleep-goal`（若由收件箱触发），刷新本地缓存并弹出「已更新入睡目标」提示 | `today` |
+| `bedtime_goal.set` | `{target_bedtime, target_wake?}` | `false` | 本机先改、经离线队列 `PUT` 目标；卡片没写的起床时间和调整步长保持用户原来的 | `today` |
 | `reminder.dismiss` | `{reminder_id}` | `false` | 调用关闭提醒 API 并同步更新今日详情列表 | `today` |
-| `food.scan_photo` | `{}` | `false` | 调用 `JarvisRouter.present(.mealPhoto)` 打开拍照记餐 | `food` |
+| `food.scan_photo` | `{}` | `false` | 调用 `JarvisRouter.scanMeal()`：相机盖在对话上，拍完在同一段对话里记 | `food` |
 | `grocery.scan_receipt` | `{}` | `false` | 调用 `JarvisRouter.scanPrices()` 打开一键小票 | `food.shopping` |
 
 > **规则**：模型永远不能手写任意 URL、Shell 指令或任意 HTTP 路径；`action` 必须命中 `capabilities.py` 中 `kind="action"` 的已注册项，且 `params` 由服务端按 `params_schema` 严格校验后才下发。
@@ -226,10 +226,9 @@ data: {"target":"page.metric_detail","params":{"metric":"hrv","days":30},"label_
 
 | 场景 | 行为策略 |
 |---|---|
-| **用户正在输入 / 语音录制中**（`composerFocused \|\| !chat.draft.isEmpty \|\| cockpit.mode == .listen`） | **禁止自动跳走**；把 `navigate` 渲染为一条可点胶囊条（`已准备好前往 HRV 趋势 · [立即打开]`） |
+| **用户正在输入 / 语音录制中**（`composerFocused \|\| !chat.draft.isEmpty \|\| recording`） | **禁止自动跳走**；把 `navigate` 渲染为一条可点胶囊条（`已准备好前往 HRV 趋势 · [立即打开]`） |
 | **存在待确认卡（`confirm`）** | 禁止自动跳走；等待用户确认完成后再展示跳转按钮 |
 | **完整对话页流式阅读中** | 等到本轮 `done` 事件后，弹出 **2.5 秒可取消的顶部过渡条**（`正在前往同步中心 · [留在这里]`），用户点击「留在这里」或滚动消息列表立即取消自动跳转，只保留内联按钮 |
-| **座舱语音/快捷指令触发**（如按住说「带我去同步中心」） | 收到 `done` 后立即关闭座舱并执行导航（无干扰直达） |
 | **断线重连 / 历史对话重播（`resync` / `conversation_view`）** | 强制把 `auto` 视为 `false`，**绝不**在重开旧对话时突然跳页，仅渲染为普通可点按钮 |
 | **单轮频次上限** | 服务端硬上限 `MAX_NAVIGATES_PER_TURN = 1`，防止模型单轮连续发多个跳转事件 |
 
@@ -241,12 +240,14 @@ final class JarvisActionExecutor {
   enum Outcome: Equatable {
     case succeeded(toast: String?)
     case cancelled
+    case notRun(message: String)              // nothing was carried out (a page may have been opened instead)
     case unsupported(fallbackOpened: Bool)
     case failed(message: String)
   }
 
-  /// Executed by chat cards, cockpit cards, Card Inbox items, and SSE navigate events.
-  func run(_ action: JarvisDoAction, source: ActionSource) async -> Outcome
+  /// `replayed`: the card is from an earlier conversation.
+  func run(_ action: JarvisDoAction, card: JSONValue?, replayed: Bool) async -> Outcome
+  func leave()                                // the conversation is gone: what was not answered with a yes is off
   func navigate(_ event: JarvisNavigateEvent, allowAuto: Bool) -> Outcome
 }
 ```
@@ -254,13 +255,16 @@ final class JarvisActionExecutor {
 #### 执行生命周期
 
 1. **校验与分发**：按 `action.action` 查找强类型处理器枚举 `JarvisActionKind`；校验必填参数。
-2. **二次确认拦截**：若 `action.confirm == true`（或本地安全表强制要求确认），先弹出原生确认 Sheet/Alert（展示操作摘要与影响对象），用户取消则返回 `.cancelled` 且不发起任何写请求。
+2. **二次确认拦截**：若 `action.confirm == true`，先弹出原生确认 Alert（展示操作摘要与影响对象），用户取消则返回 `.cancelled` 且不发起任何写请求。点赞和评论不管卡片带没带 `confirm` 都要确认，且确认前先读到目标动态，读不到就不执行。
+   - **一次一个**：需要确认的动作从点下到回答（包括确认前的查询）独占名额，期间别的动作不执行，问题不会互相顶掉。
+   - **离开即作废**：关掉对话、换对话、打开盖在上面的页面，都算「不」；还在查询、没弹出来的问题也不会晚些时候再弹。
+   - **重播的卡片**：重新打开的历史对话里，点赞 / 评论不执行，只打开动态；改自己数据的先确认；开始训练不计时。
 3. **执行与状态刷新**：
    - 调用目标 Store（`TrainingStore` / `HealthSyncService` / `CirclesStore` / `GoalStore`）或路由（`JarvisRouter` / `AppModel.route` / `LevelRoute`）。
    - 成功后触发轻触觉反馈（`JarvisHaptics`）并广播 `JarvisRouter.wroteNotification` 刷新页面数据。
 4. **回执上报**：
    - 来自卡片收件箱的动作，异步回传 `POST /v1/users/me/cards/inbox/{id}/act`，标记卡片状态为 `acted` 并记录执行结果；
-   - 来自对话卡片的动作，原地将按钮置为已完成态（如 `已开始 ✓`）防止重复误触。
+   - 来自对话卡片的动作，用一条短提示说真实结果；同一个动作还在跑时再点不生效。
 5. **未知动作降级（零静默丢弃）**：
    - 若遇到本地尚未实现的 `action`（例如服务端灰度先于本地构建）：
      1. 通过 `os.Logger(subsystem: "org.watch2whoop.native", category: "JarvisActions")` 记录结构化 debug/warning 日志（不含个人健康数值）；
@@ -531,7 +535,7 @@ emit_proactive_card(conn, user_id, source, source_ref, dedupe_key, card_spec, pr
 flowchart LR
   P1["阶段 1: 架构协议与 UI 定稿\n(本 PR · docs/jarvis-actions-design)"]
   P2A["阶段 2a: 服务端\n能力清单 + 版本协商 + navigate/do + 缺口工具"]
-  P2B["阶段 2b: iOS 原生\nJarvisActionExecutor + 全路由 + 座舱完整卡"]
+  P2B["阶段 2b: iOS 原生\nJarvisActionExecutor + 全路由"]
   P2C["阶段 2c: 卡片收件箱\n1230 迁移 + 规则主动卡 + MCP 推卡 + 选定 UI"]
   P2D["阶段 2d: CI 守门\ncheck_jarvis_capabilities.py + 红绿验证"]
   P3["阶段 3: 演进项\n晨报(同意书) / MCP Apps / App Intents"]
@@ -549,13 +553,15 @@ flowchart LR
 | 阶段 | PR 拆分与核心交付 | 依赖 | 灰度开关 | 验收标准 |
 |---|---|---|---|---|
 | **2a（服务端）** | 1. `ai/capabilities.py` 单一清单 + 版本协商（`X-App-Client`/`X-App-Version`/`X-App-Capabilities`）<br>2. `navigate_app` 工具 + `event: navigate` SSE + `do` 卡片按钮校验与旧版降级<br>3. 补齐缺口工具：`start_workout_session`、`get_water`、`get_circle_feed`、`get_circle_leaderboard`、`like/comment_circle_post`（confirm）、`create_circle_invite`（confirm）、`update_profile_basics`、`get_inbox_summary`、`get_sharing_summary`、`get_sync_status` + `memory`/`sleep_goal` 自动卡 | 阶段 1 定稿 | `jarvis_actions` | `uv run pytest` 全绿；旧版客户端（2.0.0 / 2.1.0 / 2.1.1）快照回归零破坏；三档权限与负向鉴权单测（`test_auth_boundary.py`、`test_butler.py`）全绿 |
-| **2b（iOS 原生）** | 1. `JarvisActionExecutor.swift`（`do` 执行、`confirm` 弹窗、降级日志与回执）<br>2. SSE `event: navigate` 解析与防误跳保护<br>3. 补全路由直达（`LevelRoute.day`/`metric`/`all`/`night`、`RecordRoute.*`、`MeItem.*`）<br>4. 座舱升级为完整卡显示（不再截断为一句一钮） | 阶段 1 协议冻结后**可与 2a 并行** | `jarvis_actions` | `iOS native` CI 全绿；`ReachabilityTests` & `check_sources.py` 全绿；模拟器中英文真机/截图验证所有新动作与跳转 |
+| **2b（iOS 原生）** | 1. `JarvisActionExecutor.swift`（`do` 执行、`confirm` 弹窗、降级日志与回执）<br>2. SSE `event: navigate` 解析与防误跳保护<br>3. 补全路由直达（`LevelRoute.day`/`metric`/`all`/`night`、`RecordRoute.*`、`MeItem.*`）<br>4. ~~座舱升级为完整卡显示~~（座舱已去掉，见 D5） | 阶段 1 协议冻结后**可与 2a 并行** | `jarvis_actions` | `iOS native` CI 全绿；`ReachabilityTests` & `check_sources.py` 全绿；模拟器中英文真机/截图验证所有新动作与跳转 |
 | **2c（卡片收件箱 + 主动卡 + MCP）** | 1. 迁移 `1230_jarvis_card_inbox.sql` + `ai/card_inbox.py` + 5 个 REST 接口<br>2. `ai/inbox_rules.py`（今日首次同步、训练结束、规则提醒 3 类纯规则触发器 + 去重合并 + 上限 3 张）<br>3. MCP 工具 `push_card_to_app` + 防刷限流<br>4. 按评审选定 UI 方案实现 iOS 收件箱界面 + 设置项 + 可选静默 APNs 联动 | 2a + 2b | `card_inbox` | 每日 3 张上限、关闭开关、静默去重、MCP 限流均有冻结时钟单测；不消耗任何 LLM 费用；MCP 用户点击 Jarvis 键可查看收件箱卡片 |
 | **2d（CI 守门）** | 1. `tools/check_jarvis_capabilities.py` 接入 `.github/workflows/ci.yml`<br>2. 补齐 `AI_EXEMPT_ROUTES` 清单与双端对齐校验 | 2a + 2b | 无 | 故意新增未登记 Swift 路由或删除一项清单时 CI 必红；恢复后全绿 |
 
 ---
 
 ## 9. 卡片收件箱 3 版 UI 视觉方案对比（严格对齐 2.1.0 原有座舱风格）
+
+> **已作废（2026-12-22）**：座舱去掉了（D5），下面 3 版都不做，留作记录。
 
 > **视觉对齐约束（2026-12-02 已按真实 2.1.0 代码重绘）**：
 > - **Jarvis 核心 100% 保持现状不变**：严格沿用 `CockpitView.drawCore`（`#08090B` 深底、冰蓝 `#8FDCFF` 24 刻度圈 + 3 段弧 + 白色倒三角 + 冰蓝呼吸内三角），绝不更换图标或配色；有未读主动卡时仅在右上角叠加轻量数字微标。

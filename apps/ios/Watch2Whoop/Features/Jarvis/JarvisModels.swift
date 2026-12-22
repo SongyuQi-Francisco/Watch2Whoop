@@ -4,11 +4,13 @@ import Foundation
 /// - `api` / `fallback`: the in-app chat (`POST /v1/assistant/chat`); the fallback needs its own consent first;
 /// - `butler`: the deployer's body butler, opened by its link (`assistant_url`);
 /// - `mcp`: a subscription AI, used in its own official app;
-/// - `none`: nothing set up yet.
+/// - `none`: nothing set up yet. Only the server says so;
+/// - `unknown`: this phone has not heard yet (a cold start, a slow or missing connection). The chat works as usual then:
+///   the message goes to the server, which knows the AI and answers with what is missing, if anything.
 struct JarvisAI: Equatable {
-  enum Mode: String { case api, mcp, fallback, butler, none }
+  enum Mode: String { case unknown, api, mcp, fallback, butler, none }
 
-  var mode: Mode = .none
+  var mode: Mode = .unknown
   var displayName: String?
   /// Fallback only: the user agreed to the Jarvis terms.
   var consent = false
@@ -26,10 +28,12 @@ struct JarvisAI: Equatable {
 
   /// The chat runs inside the app (own API key, or the fallback AI).
   var inApp: Bool { mode == .api || mode == .fallback }
+  /// A message is sent to the server: the chat is in the app, or this phone does not know the AI yet.
+  var sendsHere: Bool { inApp || mode == .unknown }
   /// Short name for the chat header's switcher (ai.js shortName).
   var shortName: String {
     switch mode {
-    case .fallback: return "Jarvis"
+    case .fallback, .unknown: return "Jarvis"
     case .butler: return tr("身体管家", "Body butler")
     case .none: return tr("还没设置", "Not set up")
     default: return displayName ?? "AI"

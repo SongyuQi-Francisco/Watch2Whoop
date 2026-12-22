@@ -333,7 +333,7 @@ CAPABILITIES: tuple[Capability, ...] = (
     ),
     Capability(
         id="page.food_templates", kind="page", module="nutrition", min_ios="2.2.0",
-        ios_route="JarvisRouter.Sheet.templates", action_handler=None,
+        ios_route="JarvisPageLink.FoodPage.diet", action_handler=None,
         tool="get_meal_templates", safety="direct", params_schema=_EMPTY_SCHEMA,
         fallback_page="food", label_zh="打开快捷记餐", label_en="Open Quick meals",
     ),
@@ -346,7 +346,7 @@ CAPABILITIES: tuple[Capability, ...] = (
     ),
     Capability(
         id="page.water", kind="page", module="records", min_ios="2.2.0",
-        ios_route="TodaySheet.water", action_handler=None,
+        ios_route="JarvisPageLink.FoodPage.diet", action_handler=None,
         tool=("get_water", "log_water"),
         safety="direct", params_schema=_EMPTY_SCHEMA,
         fallback_page="food", label_zh="打开饮水记录", label_en="Open Water log",
@@ -520,7 +520,7 @@ CAPABILITIES: tuple[Capability, ...] = (
     ),
     Capability(
         id="action.food.scan_photo", kind="action", module="nutrition", min_ios="2.2.0",
-        ios_route="JarvisRouter.Sheet.mealPhoto", action_handler="food.scan_photo",
+        ios_route="JarvisRouter.scanMeal", action_handler="food.scan_photo",
         tool="log_food", safety="direct", params_schema=_EMPTY_SCHEMA,
         fallback_page="food", label_zh="拍照记餐", label_en="Scan meal photo",
         legacy_page="food",

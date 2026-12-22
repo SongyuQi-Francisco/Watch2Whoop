@@ -322,14 +322,14 @@ final class JarvisCardsTests: XCTestCase {
     XCTAssertEqual(JarvisCards.openLabel("whats_new"), "What's new")
   }
 
-  func testRouterOpenStateTransitionsForCockpitAndChat() {
+  func testRouterOpenStateTransitionsWithAndWithoutTheChat() {
     let router = JarvisRouter()
     var selectedTabs: [AppTab] = []
     var appRoutes: [AppModel.Route] = []
     router.selectTab = { selectedTabs.append($0) }
     router.openAppRoute = { appRoutes.append($0) }
 
-    // From cockpit (router.sheet == nil): all 6 detail pages set router.detail while keeping sheet == nil
+    // With the chat closed (router.sheet == nil): all 6 detail pages set router.detail while keeping sheet == nil
     let detailPages: [(String, JSONValue?, JarvisDetail)] = [
       ("sleep", json(#"{"date":"2026-10-20"}"#), .sleep(date: "2026-10-20")),
       ("healthspan", nil, .bodyAge),
@@ -360,7 +360,7 @@ final class JarvisCardsTests: XCTestCase {
     XCTAssertEqual(selectedTabs, [.trends])
     XCTAssertEqual(TrendsLink.shared.take(), TrendsLink.Request(end: "2026-10-21", range: nil, mode: .metrics, metric: "hrv"))
 
-    // Opening an app route from cockpit (no sheet) fires synchronously
+    // Opening an app route with nothing on top fires synchronously
     for (page, expected) in [("journal", AppModel.Route.journal),
                              ("circles", AppModel.Route.circles(post: nil)),
                              ("sync_center", AppModel.Route.syncCenter),
@@ -468,7 +468,7 @@ final class JarvisCardsTests: XCTestCase {
     router.selectTab = { selectedTabs.append($0) }
     router.openAppRoute = { appRoutes.append($0) }
     var syncCalls = 0
-    router.executor.syncRunner = { syncCalls += 1; return true }
+    router.executor.syncRunner = { syncCalls += 1; return .done }
 
     // 1. workout.start
     let workoutOut = await router.perform(JarvisDoAction(action: "workout.start"))
@@ -510,7 +510,8 @@ final class JarvisCardsTests: XCTestCase {
     let queuedGoal = try session.sync.queue.all().first { $0.kind == BedtimeGoal.kind }
     XCTAssertNotNil(queuedGoal)
     // Without target_bedtime opens bedtime_goal page
-    _ = await router.perform(JarvisDoAction(action: "bedtime_goal.set"))
+    let noGoal = await router.perform(JarvisDoAction(action: "bedtime_goal.set"))
+    guard case .notRun = noGoal else { return XCTFail("\(noGoal)") }   // a page was opened, nothing was changed
     XCTAssertEqual(selectedTabs.last, .me)
     XCTAssertEqual(JarvisPageLink.shared.me, .sheet(.bedtimeGoal))
     JarvisPageLink.shared.me = nil
@@ -519,7 +520,8 @@ final class JarvisCardsTests: XCTestCase {
     let remOut = await router.perform(JarvisDoAction(action: "reminder.dismiss", params: json(#"{"reminder_id":42}"#)))
     guard case .succeeded = remOut else { return XCTFail("\(remOut)") }
     XCTAssertTrue(try session.sync.queue.all().contains { $0.path == Endpoint.reminder(42) })
-    _ = await router.perform(JarvisDoAction(action: "reminder.dismiss"))
+    let noReminder = await router.perform(JarvisDoAction(action: "reminder.dismiss"))
+    guard case .notRun = noReminder else { return XCTFail("\(noReminder)") }
     XCTAssertEqual(selectedTabs.last, .today)
     XCTAssertEqual(JarvisPageLink.shared.today, .day(anchor: nil, date: nil))
     JarvisPageLink.shared.today = nil
@@ -554,7 +556,7 @@ final class JarvisCardsTests: XCTestCase {
   func testActionExecutorConfirmGateCancelsAndExecutes() async {
     let router = JarvisRouter()
     var syncCalls = 0
-    router.executor.syncRunner = { syncCalls += 1; return true }
+    router.executor.syncRunner = { syncCalls += 1; return .done }
     let gated = JarvisDoAction(action: "sync.start", confirm: true, confirmTextZh: "现在同步？", confirmTextEn: "Sync now?",
                                labelZh: "立即同步", labelEn: "Sync now")
 

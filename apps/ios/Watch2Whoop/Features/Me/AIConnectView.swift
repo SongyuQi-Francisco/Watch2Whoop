@@ -195,7 +195,7 @@ struct AIConnectView: View {
     do {
       _ = try await session.api.data(APIRequest(method: .delete, path: path))
       message = nil
-      await JarvisRouter.current?.chat?.loadChoices()   // a subscription with no way in left stops being usable
+      await JarvisRouter.current?.chat?.loadChoices(changed: true)   // a subscription with no way in left stops being usable
     } catch let e as APIError {
       message = e.userMessage
     } catch {}

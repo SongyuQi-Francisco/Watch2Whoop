@@ -180,7 +180,7 @@ struct AISettingsView: View {
 
   /// The Jarvis button routes by the AI in use: tell it without waiting for the next launch.
   private func afterChange() async {
-    await JarvisRouter.current?.chat?.loadChoices()
+    await JarvisRouter.current?.chat?.loadChoices(changed: true)
   }
 }
 

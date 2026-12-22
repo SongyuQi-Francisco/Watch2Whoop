@@ -2,10 +2,14 @@ import os
 import QuartzCore
 import UIKit
 
-/// Frame timing of the Jarvis animations (W2W_PERF=1, or the demo): a display link counts the frames of a window after
-/// the dial opens / closes or a hold starts, and logs `W2W_PERF jarvis-open fps=… worst=…ms dropped=… first=…ms`. Off
-/// otherwise. `first` = from the call to the first frame after it: how long the main thread was busy with what the step
-/// started (PerfScript uses the same meter for tab switches, sheets and pages).
+/// Frame timing (W2W_PERF=1, or the Jarvis demo): a display link counts the frames of a window after a step and logs
+/// `W2W_PERF <step> fps=… worst=…ms dropped=… first=…ms`. Off otherwise. `first` = from the call to the first frame after
+/// it: how long the main thread was busy with what the step started (PerfScript: tab switches, sheets, pages).
+///
+/// The Jarvis key's own times (`W2W_PERF <name> ms=…`), from the tap:
+/// - `jarvis-key-to-chat`: the first frame after the conversation appeared;
+/// - `jarvis-key-to-focus`: SwiftUI's focus state of the box turned on (not yet proof that it takes words);
+/// - `jarvis-key-to-typing`: the box is UIKit's first responder (`textDidBeginEditing`), typed words go into it.
 @MainActor
 final class JarvisPerf: NSObject {
   static let shared = JarvisPerf()
@@ -65,6 +69,33 @@ final class JarvisPerf: NSObject {
   }
 
   private(set) var marks: [(String, Double)] = []
+  private var waiting: [String: CFTimeInterval] = [:]
+  private var onFrame: [String] = []
+
+  /// The times called `names` run from now until each has `landed`.
+  func start(_ names: String...) {
+    guard enabled else { return }
+    let t = CACurrentMediaTime()
+    for n in names { waiting[n] = t }
+  }
+
+  /// `onNextFrame`: counted at the display's next frame, when what was just put on screen is there.
+  func landed(_ name: String, onNextFrame: Bool = false) {
+    guard waiting[name] != nil else { return }
+    if onNextFrame {
+      onFrame.append(name)
+      CADisplayLink(target: self, selector: #selector(frame(_:))).add(to: .main, forMode: .common)
+    } else if let t = waiting.removeValue(forKey: name) {
+      mark(name, since: t)
+    }
+  }
+
+  @objc private func frame(_ l: CADisplayLink) {
+    l.invalidate()
+    let names = onFrame
+    onFrame = []
+    names.forEach { landed($0) }
+  }
 
   @objc private func tick(_ l: CADisplayLink) {
     stamps.append(l.timestamp)
@@ -101,17 +132,11 @@ final class JarvisPerf: NSObject {
 }
 
 #if DEBUG
-/// Debug builds only: drives Jarvis without touching the screen, for frame timing, screenshots and recordings
-/// (simulator, synthetic data). `SIMCTL_CHILD_W2W_JARVIS_DEMO=` …
-/// - `dial`: open / close the cockpit five times, then print the frame summary;
+/// Debug builds only: drives Jarvis without touching the screen, for timing, screenshots and recordings (simulator,
+/// synthetic data). `SIMCTL_CHILD_W2W_JARVIS_DEMO=` …
+/// - `key`: tap the key and close the conversation ten times, then the times from the tap (`JarvisPerf`);
 /// - `script`: nothing but the scripted recogniser (UI tests drive the key with real touches);
-/// - `open`: open the cockpit and leave it open; `chat`: open the chat and ask a quick question;
-/// - the cockpit's flows (2.0.1): `cockpit-meal` / `cockpit-train` (second rings), `cockpit-back` (second ring, then back),
-///   `cockpit-interrupt` (tap the core again while the panels fan out), `cockpit-qa` / `cockpit-mealvoice`
-///   (talk through 说话 / 记一餐 → 说 with scripted words, then the reply card),
-///   `cockpit-perf` (open, 记一餐 ring, back, 记训练 ring, close, five times, then the frame summary),
-///   `cockpit-template` (a quick meal logged at once), `cockpit-undo` (the same, then 撤销); the screens behind the keys:
-///   `cockpit-photo`, `cockpit-ask`, `cockpit-plan`, `cockpit-backfill`, `cockpit-templates`;
+/// - `open`: tap the key once and stay; `chat`: open the chat and ask a quick question;
 /// - `posture`: the chat with the posture sheet open; `posture-filled`: with three made-up photos in it;
 ///   `posture-send`: send three made-up photos and the prefilled question (flat colours, no person in them);
 /// - `voice`: talk three times through the chat's own microphone (完成), logging `voice-chat-done-to-text` (the scripted
@@ -123,8 +148,6 @@ enum JarvisDemo {
   private static var ran = false
   /// The chat's own microphone, while the chat is open (start / 完成), for the `voice` demo.
   static var chatMic: (start: () -> Void, done: () -> Void)?
-  /// The words the scripted recogniser says in a cockpit demo (two characters at a time, then a pause).
-  static var cockpitPhrase: String?
 
   static func postureFlow() -> PostureFlow {
     var f = PostureFlow()
@@ -139,7 +162,7 @@ enum JarvisDemo {
   }
 
   @MainActor
-  static func run(router: JarvisRouter, cockpit: CockpitController) {
+  static func run(router: JarvisRouter) {
     guard let mode, !ran else { return }
     ran = true
     let sec: (Double) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }
@@ -149,65 +172,7 @@ enum JarvisDemo {
       case "script":   // only the scripted recogniser (UI tests drive the key with real touches)
         break
       case "open":
-        cockpit.tapCore()
-      case "cockpit-meal", "cockpit-train", "cockpit-back":
-        cockpit.tapCore()
-        await sec(0.9)
-        cockpit.activate(mode == "cockpit-train" ? .train : .meal)
-        if mode == "cockpit-back" {
-          await sec(2.5)
-          cockpit.back()
-        }
-      case "cockpit-interrupt":
-        cockpit.tapCore()
-        await sec(0.09)
-        cockpit.tapCore()
-      case "cockpit-qa":
-        cockpitPhrase = tr("今天适合练腿吗", "Should I train legs today")
-        cockpit.tapCore()
-        await sec(0.9)
-        cockpit.activate(.talk)
-      case "cockpit-mealvoice":
-        cockpitPhrase = tr("中午吃了鸡胸饭", "Chicken rice for lunch")
-        cockpit.tapCore()
-        await sec(0.9)
-        cockpit.activate(.meal)
-        await sec(1.2)
-        cockpit.activate(.mealTalk)
-      case "cockpit-template", "cockpit-undo":
-        cockpit.tapCore()
-        await sec(0.9)
-        cockpit.activate(.meal)
-        await sec(1.2)
-        if let id = cockpit.machine.meals.first?.id { cockpit.activate(.template(id)) }
-        if mode == "cockpit-undo" {
-          await sec(3)
-          cockpit.undoReply()
-        }
-      case "cockpit-photo", "cockpit-templates", "cockpit-plan", "cockpit-backfill", "cockpit-ask":
-        // the screens behind the keys (16–20), opened through the cockpit itself
-        let path: [CockpitKey] = ["cockpit-photo": [.meal, .mealPhoto], "cockpit-templates": [.meal, .mealMore],
-                                  "cockpit-plan": [.train, .trainPlan], "cockpit-backfill": [.train, .trainBackfill],
-                                  "cockpit-ask": [.ask]][mode] ?? []
-        cockpit.tapCore()
-        for k in path {
-          await sec(1.1)
-          cockpit.activate(k)
-        }
-      case "cockpit-perf":   // frame timing of the satellites: open, both second rings and back, close (five rounds)
-        for _ in 0..<5 {
-          cockpit.tapCore()
-          await sec(1.0)
-          cockpit.activate(.meal)
-          await sec(1.4)
-          cockpit.back()
-          await sec(1.2)
-          cockpit.activate(.train)
-          await sec(1.4)
-          cockpit.tapCore()
-          await sec(1.0)
-        }
-        summary(["cockpit-open", "cockpit-ring2", "cockpit-close"])
+        router.tapKey()
       case "chat":
         router.present(.chat)
         await sec(1)
@@ -243,28 +208,19 @@ enum JarvisDemo {
         if !ms.isEmpty {
           print(String(format: "W2W_PERF summary voice-chat-done-to-text n=%d avg=%.0fms max=%.0fms", ms.count, ms.reduce(0, +) / Double(ms.count), ms.max() ?? 0))
         }
-      default:   // dial: open / close the cockpit
-        for _ in 0..<5 {
-          cockpit.tapCore()
+      default:   // key
+        for _ in 0..<10 {
+          router.tapKey()
+          await sec(1.5)
+          router.sheet = nil
           await sec(1.2)
-          cockpit.tapCore()
-          await sec(0.9)
         }
-        summary(["cockpit-open", "cockpit-listen"])
+        for name in ["jarvis-key-to-chat", "jarvis-key-to-focus", "jarvis-key-to-typing"] {
+          let ms = JarvisPerf.shared.marks.filter { $0.0 == name }.map(\.1).sorted()
+          guard !ms.isEmpty else { print("W2W_PERF summary \(name) n=0"); continue }
+          print(String(format: "W2W_PERF summary %@ n=%d median=%.0fms max=%.0fms", name, ms.count, ms[ms.count / 2], ms[ms.count - 1]))
+        }
       }
-    }
-  }
-
-  @MainActor
-  private static func summary(_ names: [String]) {
-    let all = JarvisPerf.shared.samples
-    for name in names {
-      let s = all.filter { $0.name == name && $0.frames > 0 }   // a window cut by the next one at once has no frames
-      guard !s.isEmpty else { continue }
-      let fps = s.map(\.fps).reduce(0, +) / Double(s.count)
-      let worst = s.map(\.worstMs).max() ?? 0
-      let dropped = s.map(\.dropped).reduce(0, +)
-      print(String(format: "W2W_PERF summary %@ n=%d avg_fps=%.1f/%d worst=%.1fms dropped=%d", name, s.count, fps, s[0].maxFps, worst, dropped))
     }
   }
 }

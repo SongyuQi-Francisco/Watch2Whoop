@@ -3,17 +3,20 @@
 
     python3 apps/ios/scripts/fake_jarvis_server.py            # http://127.0.0.1:18766
     SIMCTL_CHILD_W2W_DEV_SERVER=http://127.0.0.1:18766 SIMCTL_CHILD_W2W_DEV_TOKEN=demo \
-      SIMCTL_CHILD_W2W_JARVIS_DEMO=dial xcrun simctl launch --console-pty <device> <bundle id>
+      SIMCTL_CHILD_W2W_JARVIS_DEMO=key xcrun simctl launch --console-pty <device> <bundle id>
 
 It answers the endpoints the native Jarvis uses with the same shapes as body_engine/src/body_engine/ai (the chat's SSE
 events, cards, a pending delete, the AI switcher, the fallback AI's terms, voice correction). Every other path is 404,
 so the rest of the app shows its empty states. Standard library only.
 """
+import collections
 import json
 import os
 import pathlib
 import sys
+import threading
 import time
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 18766
@@ -24,19 +27,24 @@ ASR_DELAY = float(os.environ.get("W2W_FAKE_ASR_DELAY") or 0)
 # without its last one, as a dropped connection; the app picks it up with GET /chat/{id}/events?after=.
 ECHO = os.environ.get("W2W_FAKE_ECHO") == "1"
 CUT = {"left": int(os.environ.get("W2W_FAKE_CUT") or 0)}
+# Slow, hanging and broken networks. W2W_FAKE_HOLD=ai-choice,chat: requests whose path ends with one of these words get no
+# answer until released; at run time `curl -X POST ':18766/fake/hold?paths=ai-choice'` and `/fake/release` (`?paths=` for some,
+# none = all). W2W_FAKE_STATUS=chat:503 answers with that status instead. GET /fake/requests: every request so far (method,
+# path, times), to see that nothing went out twice.
+HOLD = {x for x in os.environ.get("W2W_FAKE_HOLD", "").split(",") if x}
+STATUS = dict(x.split(":", 1) for x in os.environ.get("W2W_FAKE_STATUS", "").split(",") if ":" in x)
+GATE = threading.Condition()
+SEEN = collections.Counter()
 # conversation id -> the events of its latest turn (body_engine ai/runs.py keeps only that one per conversation)
 RUNS = {}
 STATE = {"choice": "fallback", "consent": True, "conversations": []}
-# The cockpit's flows (2.0.1): the day's food log, two quick meals, today's session (made-up numbers; the nickname is 小林)
+# The day's food log, two quick meals, today's session (made-up numbers; the nickname is 小林)
 FOOD = {"entries": [{"id": "e1", "time": "08:10", "meal_type": "breakfast", "food": "燕麦碗", "quantity": 1, "unit": "份",
                      "calories": 420, "protein_g": 18, "carbs_g": 62, "fat_g": 11}], "next": 2, "logs": {}}
 TEMPLATES = [{"id": 3, "name": "鸡胸饭", "meal": "lunch", "uses_30d": 12, "en": "Chicken rice",
               "totals": {"calories": 570, "protein_g": 45, "carbs_g": 66, "fat_g": 14}},
              {"id": 4, "name": "燕麦碗", "meal": "breakfast", "uses_30d": 8, "en": "Oat bowl",
               "totals": {"calories": 420, "protein_g": 18, "carbs_g": 62, "fat_g": 11}}]
-MANUAL = {"next": 300, "by_key": {}}   # 补记: client_id -> workout id
-MANUAL_TYPES = [("basketball", "篮球", "Basketball"), ("swim", "游泳", "Swimming"), ("incline_walk", "爬坡", "Incline walk"),
-                ("run", "跑步", "Running"), ("cycling", "骑车", "Cycling"), ("other", "其他", "Other")]
 GOAL = {"calories": 2300, "protein_g": 60, "carbs_g": 100, "fat_g": 35}
 SETS = {"bench": [{"reps": 8, "weight_kg": 60, "done": True}] * 4 + [{"reps": 8, "weight_kg": 60, "done": False}],
         "row": [{"reps": 10, "weight_kg": 50, "done": False}] * 4, "press": [{"reps": 10, "weight_kg": 20, "done": False}] * 4,
@@ -97,8 +105,8 @@ def week(zh):
                                  split("5_day_ppl", "推拉腿五分化", "Push / pull / legs, 5 days", [1, 2, 3, 4, 5])]}
 
 
-def cockpit_answer(msg, zh):
-    """The cockpit's voice flows: a meal or a set is logged (the server side of log_food / the session log), then a card."""
+def log_answer(msg, zh):
+    """A meal is logged (the server side of log_food), then its card; a set is answered in words."""
     if "鸡胸饭" in msg or "chicken" in msg.lower():
         t = TEMPLATES[0]
         add_entry(t["name"] if zh else t["en"], "lunch", t["totals"])
@@ -110,7 +118,7 @@ def cockpit_answer(msg, zh):
                                                {"kind": "send", "key": "undo_meal"}]}, "call_id": 501}),
                 ("text", {"delta": text})]
     if "卧推" in msg or "bench" in msg.lower():
-        # the real AI has no tool that writes one set into today's session: it answers in words (the cockpit shows them as such)
+        # the real AI has no tool that writes one set into today's session: it answers in words
         text = "**卧推 60 kg × 8**，第 5 组，最后一组留 2 次余量。" if zh else "**Bench 60 kg × 8**, set 5; leave 2 reps in reserve."
         return [("text", {"delta": text})]
     return None
@@ -167,7 +175,7 @@ def answer(msg, zh):
     if msg.strip() == "cards":   # W2W_JARVIS_DEMO=cards: one card of every server type (the unit tests' fixture)
         fixture = pathlib.Path(__file__).resolve().parent.parent / "Watch2WhoopTests" / "Fixtures" / "jarvis_cards.json"
         return [("card", {"card": c, "call_id": 200 + i}) for i, c in enumerate(json.loads(fixture.read_text()))]
-    c = cockpit_answer(msg, zh)
+    c = log_answer(msg, zh)
     if c:
         return c
     if any(w in msg for w in ("删", "delete", "undo", "撤销")):
@@ -197,6 +205,30 @@ class H(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *a):
         sys.stderr.write("%s %s\n" % (self.command, self.path))
+
+    def parse_request(self):   # every request passes here: counted, then held or refused as asked for
+        if not super().parse_request():
+            return False
+        path, _, query = self.path.partition("?")
+        if path.startswith("/fake/"):
+            names = {x for x in urllib.parse.parse_qs(query).get("paths", [""])[0].split(",") if x}
+            with GATE:
+                if path == "/fake/hold":
+                    HOLD.update(names)
+                elif path == "/fake/release":
+                    HOLD.difference_update(names or set(HOLD))
+                GATE.notify_all()
+                self.json({"held": sorted(HOLD), "requests": [{"method": m, "path": q, "times": n} for (m, q), n in SEEN.items()]})
+            return False
+        with GATE:
+            SEEN[(self.command, path)] += 1
+            GATE.wait_for(lambda: not any(path.endswith(x) for x in HOLD))
+        status = next((v for k, v in STATUS.items() if path.endswith(k)), None)
+        if status:
+            self.body()
+            self.json({}, int(status))
+            return False
+        return True
 
     def body(self):
         n = int(self.headers.get("content-length") or 0)
@@ -268,11 +300,6 @@ class H(BaseHTTPRequestHandler):
             return self.json({"date": d, "user": {"timezone": "Australia/Sydney"}, "nutrition": nutrition(self.zh),
                               "scores": {"today": {"recovery": 82, "sleep_score": 88, "hrv": 64}, "yesterday": {"strain": 2.8},
                                          "recovery_zone": "green"}})
-        if p == "/v1/users/me/training/manual-workouts/options":
-            lv = [("light", "轻", "Light"), ("moderate", "中", "Moderate"), ("hard", "强", "Hard")]
-            return self.json({"types": [{"type": t, "name": zh, "name_en": en} for t, zh, en in MANUAL_TYPES],
-                              "intensities": [{"key": k, "label": zh if self.zh else en} for k, zh, en in lv],
-                              "max_duration_min": 600, "max_past_days": 7})
         if p == "/v1/users/me/training/week":
             return self.json(week(self.zh))
         if p == "/v1/users/me/training/session":
@@ -319,18 +346,6 @@ class H(BaseHTTPRequestHandler):
             lid = 900 + FOOD["next"]
             FOOD["logs"][lid] = (tid, add_entry(t["name"] if self.zh else t["en"], t["meal"], t["totals"]))
             return self.json({"log_id": lid, "entry_ids": [FOOD["logs"][lid][1]]})
-        if p == "/v1/users/me/training/manual-workouts":
-            key = b.get("client_id") or str(MANUAL["next"])
-            created = key not in MANUAL["by_key"]
-            if created:
-                MANUAL["by_key"][key] = MANUAL["next"]
-                MANUAL["next"] += 1
-            name = next((zh if self.zh else en) for t, zh, en in MANUAL_TYPES if t == b.get("type"))
-            day = b.get("date") or (b.get("start") or "")[:10]
-            # W2W_FAKE_DUPLICATE=1: the watch already has it (duplicate_of)
-            dup = {"id": 12, "source": "apple", "name": name, "date": day, "duration_min": 62} if os.environ.get("W2W_FAKE_DUPLICATE") else None
-            return self.json({"created": created, "workout": {"id": MANUAL["by_key"][key], "name": name, "date": day,
-                                                                 "duration_min": b.get("duration_min")}, "duplicate_of": dup})
         if p == "/v1/users/me/ai-fallback/consent":
             STATE["consent"] = True
             return self.json({"consent": True})
@@ -344,8 +359,6 @@ class H(BaseHTTPRequestHandler):
 
     def do_DELETE(self):
         p = self.path.split("?")[0]
-        if p.startswith("/v1/users/me/training/manual-workouts/"):
-            return self.json({"deleted": True})
         if p.startswith("/v1/users/me/meal-logs/"):
             _, eid = FOOD["logs"].pop(int(p.rsplit("/", 1)[1]), (None, None))
             FOOD["entries"] = [e for e in FOOD["entries"] if e["id"] != eid]
