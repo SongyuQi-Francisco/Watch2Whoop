@@ -1,6 +1,6 @@
 ---
 name: w2w-ios-build-verify
-description: Build, test and verify a change to the native iOS / Apple Watch app (apps/ios) on this one shared Mac — disk check, the one-build-at-a-time lock, DEVELOPER_DIR, DerivedData in the scratchpad, xcodegen + check_sources.py, only the relevant tests, the synthetic demo server for screenshots, installing on the owner's acceptance simulator, and cleaning up. Use before any xcodebuild / simctl run. Triggers: build iOS, xcodebuild, simulator, 模拟器, 截图, 验收模拟器, 手表模拟器, watch simulator, xcodegen, check_sources, 编译, 跑 iOS 测试, screenshots, install on simulator.
+description: 'Build, test and verify a change to the native iOS / Apple Watch app (apps/ios) on this one shared Mac — disk check, the one-build-at-a-time lock, DEVELOPER_DIR, DerivedData in the scratchpad, xcodegen + check_sources.py, only the relevant tests, the synthetic demo server for screenshots, installing on the owner''s acceptance simulator, and cleaning up. Use before any xcodebuild / simctl run. Triggers: build iOS, xcodebuild, simulator, 模拟器, 截图, 验收模拟器, 手表模拟器, watch simulator, xcodegen, check_sources, 编译, 跑 iOS 测试, screenshots, install on simulator.'
 ---
 
 # Build and verify the iOS / watch app

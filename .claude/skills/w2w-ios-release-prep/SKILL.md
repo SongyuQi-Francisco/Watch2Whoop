@@ -1,6 +1,6 @@
 ---
 name: w2w-ios-release-prep
-description: Prepare an iOS (iPhone + Apple Watch) store release as a draft PR plus a gap list — version and build number in the xcconfig, tidy the CHANGELOG section without changing meaning, bump and rebuild the algorithm bundle but leave signing to the owner, dry-run tools/app_release.sh, write the handover from the template, list what was never verified on a real device. No tag, no Release, no deploy, no merge. Triggers: 发布准备, release prep, 发版, 版本号, 构建号, build number, CHANGELOG, 交接单, handover, TestFlight, app_release.sh, 算法包升版本, 缺口清单, 真机清单.
+description: 'Prepare an iOS (iPhone + Apple Watch) store release as a draft PR plus a gap list — version and build number in the xcconfig, tidy the CHANGELOG section without changing meaning, bump and rebuild the algorithm bundle but leave signing to the owner, dry-run tools/app_release.sh, write the handover from the template, list what was never verified on a real device. No tag, no Release, no deploy, no merge. Triggers: 发布准备, release prep, 发版, 版本号, 构建号, build number, CHANGELOG, 交接单, handover, TestFlight, app_release.sh, 算法包升版本, 缺口清单, 真机清单.'
 ---
 
 # iOS release prep

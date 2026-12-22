@@ -1,6 +1,6 @@
 ---
 name: w2w-backend-gap-fill
-description: The iOS-needs-data → backend-adds-fields → iOS-wires-them loop — the app lists "待后端" gaps and shows empty states, a backend session extends existing endpoints with new fields only (no breaking change, migration only if unavoidable), documents them in the PR's first comment with synthetic examples, then the iOS session overlays them with old-server fallback. Use when a UI PR needs data no endpoint returns, or when wiring new server fields into the app. Triggers: 待后端, 补接口, 后端缺口, 接口缺口, 加字段, endpoint, series 接口, 接入后端新字段, wire fields, empty state, 空状态, old server.
+description: 'The iOS-needs-data → backend-adds-fields → iOS-wires-them loop — the app lists "待后端" gaps and shows empty states, a backend session extends existing endpoints with new fields only (no breaking change, migration only if unavoidable), documents them in the PR''s first comment with synthetic examples, then the iOS session overlays them with old-server fallback. Use when a UI PR needs data no endpoint returns, or when wiring new server fields into the app. Triggers: 待后端, 补接口, 后端缺口, 接口缺口, 加字段, endpoint, series 接口, 接入后端新字段, wire fields, empty state, 空状态, old server.'
 ---
 
 # Backend gap fill (iOS ↔ Body Engine)

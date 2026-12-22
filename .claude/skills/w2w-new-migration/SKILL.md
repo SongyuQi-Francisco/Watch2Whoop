@@ -1,6 +1,6 @@
 ---
 name: w2w-new-migration
-description: Add a Body Engine database migration correctly — pick the number by NUMERIC maximum (never `ls | tail`, which sorts as strings and has caused two collisions), per-user tables with user_id, idempotent SQL, the grafana_ro grant, the exit issue, and re-checking the number right before merge. Triggers: 迁移, migration, 新表, 加列, migrations/NNN, 迁移编号, 撞号, schema change, ALTER TABLE, grafana_ro.
+description: 'Add a Body Engine database migration correctly — pick the number by NUMERIC maximum (never `ls | tail`, which sorts as strings and has caused two collisions), per-user tables with user_id, idempotent SQL, the grafana_ro grant, the exit issue, and re-checking the number right before merge. Triggers: 迁移, migration, 新表, 加列, migrations/NNN, 迁移编号, 撞号, schema change, ALTER TABLE, grafana_ro.'
 ---
 
 # New database migration
@@ -11,7 +11,7 @@ Files: `body_engine/src/body_engine/migrations/NNN_name.sql`. `migrate()` applie
 ## 1. Pick the number
 
 ```bash
-ls body_engine/src/body_engine/migrations | sed -n 's/^\([0-9]\+\)_.*/\1/p' | sort -n | tail -1
+ls body_engine/src/body_engine/migrations | sed -En 's/^([0-9]+)_.*/\1/p' | sort -n | tail -1
 ```
 
 Take the next free step after that maximum (numbers go up in tens, e.g. 1210 → 1220). **Never `ls | tail`**: string
