@@ -58,7 +58,8 @@ from ..assistant.tools import _audit as run_audit
 from ..dl_app import APP
 from ..i18n import L, is_en
 from ..toolspec import fill_defaults
-from . import adapters, cards, catalog, choice, context, crypto, fallback, naming, parity, posture, prompt, providers, scope_guard, web
+from ..training import card_tools
+from . import adapters, capabilities, cards, catalog, choice, context, crypto, fallback, handover, naming, parity, posture, prompt, providers, scope_guard, web
 from . import watch
 from .choice import owner_assistant_url  # noqa: F401  (web/api.py and older callers import it from here)
 from . import fallback_params as fp
@@ -73,6 +74,7 @@ WRAP_UP = ("（系统提示，不是用户说的）这条消息查资料 / 调�
            "还没查到或没做完的部分，最后用一句话说清楚，并告诉用户回「继续」就接着做。")
 MAX_TOOL_RESULT_CHARS = 30000  # Truncate overly long tool results (same order of magnitude as Claude Code's MAX_MCP_OUTPUT_TOKENS)
 MAX_CARDS_PER_TURN = cards.MAX_CARDS_PER_TURN   # hard cap on cards emitted per turn (show_card + write auto + read auto)
+MAX_NAVIGATES_PER_TURN = capabilities.MAX_NAVIGATES_PER_TURN   # hard cap on SSE navigate events per turn
 MAX_IMAGES = 8                 # photos, or the frames the page takes from one video
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
@@ -215,24 +217,40 @@ def _history(conn, conv_id: int, user_id: int, after: int | None = None, images_
 
 
 def _use_ai(conn, conv: dict, provider: dict) -> None:
-    """This conversation goes on with this AI. If it is another one, the pictures so far stay with the AI they went to (posture.for_model)."""
+    """This conversation goes on with this AI. If it is another one, the pictures so far stay with the AI they went to
+    (posture.for_model), and what the fallback may not have stays with the user's own AI (handover.py)."""
     key = posture.ai_key(provider)
     if conv["images_for"] != key:
+        if handover.left_fallback(conn, conv):
+            conn.execute("UPDATE ai_conversations SET summary = NULL, summary_upto = NULL WHERE id = %s AND user_id = %s",
+                         (conv["id"], conv["user_id"]))
         conn.execute("""UPDATE ai_conversations SET provider_id = %s, images_for = %s,
                           images_upto = (SELECT max(id) FROM ai_messages WHERE conversation_id = %s AND user_id = %s)
                         WHERE id = %s AND user_id = %s""",
                      (provider["id"], key, conv["id"], conv["user_id"], conv["id"], conv["user_id"]))
 
 
+def _moved(conn, conv: dict, user_id: int) -> bool:
+    """Has this conversation ever gone from one AI to another?"""
+    row = conn.execute("SELECT images_upto FROM ai_conversations WHERE id = %s AND user_id = %s", (conv["id"], user_id)).fetchone()
+    return bool(row and row["images_upto"] is not None)
+
+
 def _context(conn, viewer: dict, provider: dict, conv: dict, adapter: adapters.Adapter):
     """What the next model call sees (context.py): the system prompt with the stored summary, and the messages after it.
-    Over the budget, the older turns are folded into the summary first (one tools-less call, billed like any other: usage
-    event + ai_usage purpose 'compact'). Generator: yields that usage event, returns (system, history)."""
+    The fallback does not get the part of a conversation that holds what its consent keeps from it (handover.py), in the call
+    or in the fold. Over the budget, the older turns are folded into the summary first (one tools-less call, billed like any
+    other: usage event + ai_usage purpose 'compact'). Generator: yields that usage event, returns (system, history)."""
     fb = fallback.is_fallback(provider)
     state = conn.execute("SELECT summary, summary_upto, images_upto FROM ai_conversations WHERE id = %s AND user_id = %s",
                          (conv["id"], viewer["id"])).fetchone()
-    summary = state["summary"]
-    history = _history(conn, conv["id"], viewer["id"], state["summary_upto"], state["images_upto"])
+    summary, after = state["summary"], state["summary_upto"]
+    hold = handover.withheld(conn, conv["id"], viewer["id"], state["images_upto"]) if fb else None
+    if hold and hold.covers(after):   # another AI's summary of what this one may not have: start at that part instead
+        summary, after = None, hold.start - 1
+    history = _history(conn, conv["id"], viewer["id"], after, state["images_upto"])
+    if hold:
+        history = hold.apply(history)
     cut = context.fold_point(history, fb)
     if cut is not None:
         request = context.fold_request(summary, history[:cut])
@@ -440,23 +458,33 @@ def _shared_with(conn, user_id: int) -> bool:
 
 def _tool_sets(conn, user_id: int, provider: dict, own_only: bool = False) -> tuple[tuple, list]:
     """(the tools this chat may reach, the server web tools): the fallback only ever reaches its own whitelist (+ the
-    grocery tools behind ai_web; with ai_parity everything but fallback.CONSENT_EXCLUDED), also through the meta tools.
+    grocery tools behind ai_web and the training card tools behind training_cards, card_tools.BUILT_IN_AI; with ai_parity
+    everything but fallback.CONSENT_EXCLUDED), also through the meta tools.
     own_only (ai_conversations.own_only, fixed when the conversation starts): the tools without their `user` parameter."""
     if not fallback.is_fallback(provider):
         allowed = _own_tools() if own_only else TOOLS
     elif parity.on(conn, user_id):
         allowed = fallback.tools(parity=True)
     else:
-        allowed = fallback.tools(web.fallback_extra(conn, user_id))
+        allowed = fallback.tools(web.fallback_extra(conn, user_id) + card_tools.built_in_extra(conn, user_id))
     return tuple(allowed), web.server_tools(conn, user_id, provider)
 
 
+def reaches(conn, user_id: int, provider: dict, tool_name: str) -> bool:
+    """Can this user's chat call the tool at all (the fallback AI only reaches its whitelist, _tool_sets)."""
+    return any(t.name == tool_name for t in _tool_sets(conn, user_id, provider)[0])
+
+
 def _card(conn, user_id: int, args: dict, v2: bool = False, auto: bool = False,
-          extended_pages: bool = False) -> tuple[dict | None, str, str]:
+          extended_pages: bool = False, allowed_actions=None) -> tuple[dict | None, str, str]:
     """(card, status, text for the model) for show_card. A failure only costs the card: the savepoint keeps the turn's transaction."""
     try:
         with conn.transaction():
-            card = cards.build(conn, user_id, args, v2, auto, extended_pages=extended_pages)
+            if allowed_actions:
+                card = cards.build(conn, user_id, args, v2, auto, extended_pages=extended_pages,
+                                   allowed_actions=allowed_actions)
+            else:
+                card = cards.build(conn, user_id, args, v2, auto, extended_pages=extended_pages)
         return card, "done", cards.summary(card)
     except (ValueError, PermissionError, sparky_client.SparkyError) as e:
         return None, "error", f"{type(e).__name__}: {e}"
@@ -466,7 +494,7 @@ def _card(conn, user_id: int, args: dict, v2: bool = False, auto: bool = False,
 
 def _auto_cards(conn, user_id: int, done_writes: list[tuple], v2: bool = False, reads: bool = False,
                 seen: set | None = None, max_cards: int | None = None,
-                extended_pages: bool = False) -> Iterator[dict]:
+                extended_pages: bool = False, allowed_actions=None) -> Iterator[dict]:
     """One card per distinct cards.AUTO spec among this round's successful tools (three log_food calls -> one meal card),
     built after all of them ran so it shows the final totals; kept on the first matching call's row.
     Write cards take precedence over read cards so write receipts (with undo / written ids) are never crowded out by reads.
@@ -489,7 +517,8 @@ def _auto_cards(conn, user_id: int, done_writes: list[tuple], v2: bool = False, 
         if not spec or key in tried:
             continue
         tried.add(key)
-        card, status, _ = _card(conn, user_id, spec, v2, auto=name in cards.AUTO, extended_pages=extended_pages)
+        card, status, _ = _card(conn, user_id, spec, v2, auto=name in cards.AUTO, extended_pages=extended_pages,
+                                allowed_actions=allowed_actions)
         if card and written.get(key):
             card["written"] = written[key]
         if card:
@@ -536,7 +565,7 @@ _KEEP = ("name", "tool", "code", "provider", "model", "kind", "args", "card", "c
 
 def _scrub_event(e: dict) -> dict:
     """An event for the page with ai_parity (not text): the texts the user reads, never names or codes the page acts on."""
-    if e["event"] in ("card", "usage", "done", "conversation", "text"):
+    if e["event"] in ("card", "navigate", "usage", "done", "conversation", "text"):
         return e
     def clean(v, key=None):
         if key in _KEEP:
@@ -587,34 +616,53 @@ def compose_system(stored: str, extras: list[str], parity_prompt: str | None) ->
 
 
 def _loop(conn, viewer: dict, provider: dict, conv: dict, adapter: adapters.Adapter,
-          extended_pages: bool = False) -> Iterator[dict]:
+          extended_pages: bool = False, client=None, cap_header: str | None = None) -> Iterator[dict]:
+    kw = {"extended_pages": extended_pages}
+    if client is not None:
+        kw["client"] = client
+        kw["cap_header"] = cap_header
     if parity.on(conn, viewer["id"]):
-        yield from _scrub_events(_turns(conn, viewer, provider, conv, adapter, True, extended_pages=extended_pages))
+        yield from _scrub_events(_turns(conn, viewer, provider, conv, adapter, True, **kw))
     else:
-        yield from _turns(conn, viewer, provider, conv, adapter, False, extended_pages=extended_pages)
+        yield from _turns(conn, viewer, provider, conv, adapter, False, **kw)
 
 
 def _turns(conn, viewer: dict, provider: dict, conv: dict, adapter: adapters.Adapter, scrub: bool,
-           *, extended_pages: bool = False, shown: set | None = None) -> Iterator[dict]:
+           *, extended_pages: bool = False, shown: set | None = None,
+           client=None, cap_header: str | None = None, navigates: int = 0) -> Iterator[dict]:
     can_write = "write" in (viewer.get("token_scopes") or [])
     fb = fallback.is_fallback(provider)
+    if fb and _moved(conn, conv, viewer["id"]):   # begun with another AI: its full system prompt is not the fallback's
+        conv = {**conv, "system_prompt": prompt.build_system_prompt(conn, viewer["id"], lite=True)}
     allowed, web_tools = _tool_sets(conn, viewer["id"], provider, bool(conv.get("own_only")))
     access = toolsets.Access({t.name: t for t in (*allowed, *web_tools)}, can_write)
     budget, per_page = _page_cut(conn, viewer["id"], provider)
     tools = toolsets.for_page(allowed, toolsets.fit_pages(allowed, conv.get("pages") or [], budget, per_page),
                               per_page) + web_tools
+    ext = extended_pages or capabilities.supports_extended_pages(client)
+    caps = capabilities.negotiated_caps(conn, viewer["id"], client, cap_header) if client is not None else ()
+    allowed_actions = frozenset(c.action_handler for c in caps if c.kind == "action" and c.action_handler) or None
+    nav_tool = capabilities.navigate_tool(caps) if caps else None
+    nav_pages = {c.id: c for c in caps if c.kind == "page"} if nav_tool is not None else {}
+    allowed_open = cards.allowed_open_pages(ext)
     rich = cards.enabled(conn, viewer["id"])
     v2 = rich and cards.v2_enabled(conn, viewer["id"])
     scoped = fb and scope_guard.on(conn, viewer["id"])   # jarvis_scope_guard: the scope rules join the system prompt
     product = v2 and cards.product_enabled(conn, viewer["id"])   # FB-12: show_card also takes type=product
     shown = set() if shown is None else shown   # cards emitted this turn (deduped and capped at MAX_CARDS_PER_TURN)
-    card_tool = cards.tool(v2, product, extended_pages=extended_pages) if rich else None
+    card_tool = cards.tool(v2, product, extended_pages=ext, allowed_actions=allowed_actions) if rich else None
     if card_tool is not None:
         tools = [*tools, card_tool]
+    if nav_tool is not None:
+        tools = [*tools, nav_tool]
     if scrub:
         tools = [_scrub_tool(t) for t in tools]
     rounds, turn_cost = (fp.MAX_ROUNDS if fb else MAX_ROUNDS), 0.0
-    extras = [cards.prompt(v2, product, extended_pages=extended_pages)] if rich else []
+    extras = [cards.prompt(v2, product, extended_pages=ext, caps=caps if nav_tool is not None else None)] if rich else []
+    if not rich and nav_tool is not None:
+        note = capabilities.prompt_note(caps)
+        if note:
+            extras.append(note)
     if scoped:
         extras.append(scope_guard.PROMPT)
     if watch.short(viewer):   # the Apple Watch: a number first, at most two sentences (watch.py)
@@ -698,7 +746,8 @@ def _turns(conn, viewer: dict, provider: dict, conv: dict, adapter: adapters.Ada
                 elif len(shown) >= MAX_CARDS_PER_TURN:
                     card, status, text = None, "done", f"这一轮已经显示了 {MAX_CARDS_PER_TURN} 张卡片（达到上限），直接用文字回答即可。"
                 else:
-                    card, status, text = _card(conn, viewer["id"], args, v2, extended_pages=extended_pages)
+                    card, status, text = _card(conn, viewer["id"], args, v2, extended_pages=ext,
+                                               allowed_actions=allowed_actions)
                     if card:
                         shown.add(key)
                 row_id = conn.execute(
@@ -707,6 +756,40 @@ def _turns(conn, viewer: dict, provider: dict, conv: dict, adapter: adapters.Ada
                     (conv["id"], mid, viewer["id"], c["id"], c["name"], Jsonb(args), status, text,
                      Jsonb(card) if card else None)).fetchone()["id"]
                 yield ev("card", card=card, call_id=row_id) if card else ev("tool", name=c["name"], status=status)
+                continue
+            if nav_tool is not None and c["name"] == capabilities.NAVIGATE_NAME:
+                args = fill_defaults(nav_tool.input_schema, args)
+                nav_payload = None
+                if navigates >= MAX_NAVIGATES_PER_TURN:
+                    status, text = "done", f"这一轮已经发过 {MAX_NAVIGATES_PER_TURN} 次页面跳转指令（达到上限），直接回复用户即可。"
+                else:
+                    target = str(args.get("target") or "").strip()
+                    cap = nav_pages.get(target)
+                    if cap is None:
+                        status, text = "error", f"ValueError: 不支持跳转到页面：{target}"
+                    else:
+                        try:
+                            clean_params = capabilities.validate_params(cap, args.get("params"))
+                            navigates += 1
+                            status, text = "done", f"已向 app 发送打开「{cap.label_zh}」指令。"
+                            nav_payload = {
+                                "target": cap.id,
+                                "params": clean_params,
+                                "label_zh": cap.label_zh,
+                                "label_en": cap.label_en,
+                                "auto": True,
+                                "fallback_page": capabilities.best_fallback_page(cap, allowed_open) or cap.fallback_page,
+                            }
+                        except ValueError as e:
+                            status, text = "error", f"ValueError: {e}"
+                row_id = conn.execute(
+                    """INSERT INTO ai_tool_calls (conversation_id, message_id, user_id, call_id, tool, args, writes, status, result)
+                       VALUES (%s,%s,%s,%s,%s,%s,false,%s,%s) RETURNING id""",
+                    (conv["id"], mid, viewer["id"], c["id"], c["name"], Jsonb(args), status, text)).fetchone()["id"]
+                if nav_payload is not None:
+                    yield ev("navigate", **nav_payload, call_id=row_id)
+                else:
+                    yield _tool_event(c["name"], status, text)
                 continue
             if c["name"] == toolsets.FIND:   # only lists tool definitions: no user data, no audit
                 try:
@@ -743,7 +826,7 @@ def _turns(conn, viewer: dict, provider: dict, conv: dict, adapter: adapters.Ada
                     done_writes.append((row_id, name, args, res))
         if rich:
             yield from _auto_cards(conn, viewer["id"], done_writes, v2, reads=True, seen=shown,
-                                   max_cards=MAX_CARDS_PER_TURN, extended_pages=extended_pages)
+                                   max_cards=MAX_CARDS_PER_TURN, extended_pages=ext, allowed_actions=allowed_actions)
         conn.commit()
         if pending:
             conn.execute("UPDATE ai_conversations SET state = 'awaiting_confirmation' WHERE id = %s", (conv["id"],))
@@ -756,7 +839,8 @@ def _turns(conn, viewer: dict, provider: dict, conv: dict, adapter: adapters.Ada
 
 def chat_events(conn: psycopg.Connection, viewer: dict, message: str, images: list[dict] | None,
                 conversation_id: int | None, allow_owner_fallback: bool = False, page: str | None = None,
-                purpose: str | None = None, extended_pages: bool = False) -> Iterator[dict]:
+                purpose: str | None = None, extended_pages: bool = False,
+                client=None, cap_header: str | None = None) -> Iterator[dict]:
     """One user message. Pre-checks (provider, budget, parameters) are done by prepare_chat before the first next().
     allow_owner_fallback: only `body-engine ai-fallback try` (lets the deployer, who has the butler link, test the fallback).
     page: the Today page id the message is sent from (ai/params.PAGE_GROUPS); a page new to the conversation adds its groups
@@ -766,7 +850,7 @@ def chat_events(conn: psycopg.Connection, viewer: dict, message: str, images: li
     viewer = watch.for_request(viewer, page)
     provider, adapter, conv, content = prepare_chat(conn, viewer, message, images, conversation_id, allow_owner_fallback, page, purpose)
     return _run(conn, viewer, provider, adapter, conv, content, _scope_check(conn, viewer, provider, message, content),
-                extended_pages=extended_pages)
+                extended_pages=extended_pages, client=client, cap_header=cap_header)
 
 
 def prepare_chat(conn, viewer, message, images, conversation_id, allow_owner_fallback=False, page=None, purpose=None):
@@ -811,12 +895,12 @@ def prepare_chat(conn, viewer, message, images, conversation_id, allow_owner_fal
 
 def start_chat(conn: psycopg.Connection, viewer: dict, message: str, images: list[dict] | None,
                conversation_id: int | None, page: str | None = None, purpose: str | None = None,
-               extended_pages: bool = False) -> tuple[int, Iterator[dict]]:
+               extended_pages: bool = False, client=None, cap_header: str | None = None) -> tuple[int, Iterator[dict]]:
     """chat_events for the Today page: also returns the conversation id, which keys the background turn (runs.py, #114)."""
     viewer = watch.for_request(viewer, page)
     provider, adapter, conv, content = prepare_chat(conn, viewer, message, images, conversation_id, page=page, purpose=purpose)
     return conv["id"], _run(conn, viewer, provider, adapter, conv, content, _scope_check(conn, viewer, provider, message, content),
-                            extended_pages=extended_pages)
+                            extended_pages=extended_pages, client=client, cap_header=cap_header)
 
 
 def _scope_check(conn, viewer: dict, provider: dict, message: str, content: list) -> str | None:
@@ -838,7 +922,7 @@ def _decline(conn, viewer: dict, conv: dict, category: str) -> Iterator[dict]:
 
 
 def _run(conn, viewer, provider, adapter, conv, content, declined: str | None = None,
-         extended_pages: bool = False) -> Iterator[dict]:
+         extended_pages: bool = False, client=None, cap_header: str | None = None) -> Iterator[dict]:
     yield ev("conversation", id=conv["id"], provider=provider["kind"], model=provider["model"],
              display_name=catalog.display_name(provider),
              **({"quota": {k: v for k, v in fallback.summary(conn, viewer["id"]).items()
@@ -853,9 +937,19 @@ def _run(conn, viewer, provider, adapter, conv, content, declined: str | None = 
             return
         if posture.is_posture(content):
             yield ev("notice", code="posture", message=posture.notice())
-        yield from _loop(conn, viewer, provider, conv, adapter, extended_pages=extended_pages)
+        yield from _loop(conn, viewer, provider, conv, adapter, extended_pages=extended_pages,
+                         client=client, cap_header=cap_header)
     finally:   # however the turn ended: answered, failed, stopped for taking too long (gen.close)
         posture.finish_turn(conn, conv["id"], viewer["id"])
+
+
+def _navigated(conn, conv_id: int, user_id: int) -> int:
+    """Page jumps the app was sent since the user's last message (a refused one is stored as an error and is not one)."""
+    return conn.execute("""SELECT count(*) AS n FROM ai_tool_calls
+                            WHERE conversation_id = %s AND user_id = %s AND tool = %s AND status = 'done'
+                              AND message_id > (SELECT coalesce(max(id), 0) FROM ai_messages
+                                                 WHERE conversation_id = %s AND user_id = %s AND role = 'user')""",
+                        (conv_id, user_id, capabilities.NAVIGATE_NAME, conv_id, user_id)).fetchone()["n"]
 
 
 def prepare_confirm(conn, viewer: dict, call_id: int, approve: bool):
@@ -879,15 +973,19 @@ def prepare_confirm(conn, viewer: dict, call_id: int, approve: bool):
 
 
 def confirm_events(conn, viewer, row, conv, provider, adapter, approve: bool,
-                   extended_pages: bool = False) -> Iterator[dict]:
-    events = _confirm_events(conn, viewer, row, conv, provider, adapter, approve, extended_pages=extended_pages)
+                   extended_pages: bool = False, client=None, cap_header: str | None = None) -> Iterator[dict]:
+    events = _confirm_events(conn, viewer, row, conv, provider, adapter, approve, extended_pages=extended_pages,
+                             client=client, cap_header=cap_header)
     return _scrub_events(events) if parity.on(conn, viewer["id"]) else events
 
 
 def _confirm_events(conn, viewer, row, conv, provider, adapter, approve: bool,
-                    extended_pages: bool = False) -> Iterator[dict]:
+                    extended_pages: bool = False, client=None, cap_header: str | None = None) -> Iterator[dict]:
     try:
         shown: set = set()
+        ext = extended_pages or capabilities.supports_extended_pages(client)
+        caps = capabilities.negotiated_caps(conn, viewer["id"], client, cap_header) if client is not None else ()
+        allowed_actions = frozenset(c.action_handler for c in caps if c.kind == "action" and c.action_handler) or None
         if approve:
             yield ev("tool", name=row["tool"], status="running")
             status, text, res = _exec_raw(conn, viewer, provider, row["id"], row["tool"], row["args"])
@@ -896,7 +994,7 @@ def _confirm_events(conn, viewer, row, conv, provider, adapter, approve: bool,
                 v2 = cards.v2_enabled(conn, viewer["id"])
                 yield from _auto_cards(conn, viewer["id"], [(row["id"], row["tool"], row["args"], res)],
                                        v2, reads=False, seen=shown, max_cards=MAX_CARDS_PER_TURN,
-                                       extended_pages=extended_pages)
+                                       extended_pages=ext, allowed_actions=allowed_actions)
         else:
             conn.execute("""UPDATE ai_tool_calls SET status = 'rejected', result = '用户拒绝了这次写入，没有执行。',
                             decided_at = now() WHERE id = %s AND user_id = %s""", (row["id"], viewer["id"]))
@@ -910,8 +1008,12 @@ def _confirm_events(conn, viewer, row, conv, provider, adapter, approve: bool,
                            (row["message_id"], viewer["id"])).fetchone()
         _finish_tool_message(conn, conv, row["message_id"], [b for b in msg["content"] if b["type"] == "tool_call"])
         conn.commit()
-        yield from _turns(conn, viewer, provider, conv, adapter, parity.on(conn, viewer["id"]),
-                          extended_pages=extended_pages, shown=shown)
+        turn_kw = {"extended_pages": ext, "shown": shown}
+        if client is not None:
+            turn_kw["client"] = client
+            turn_kw["cap_header"] = cap_header
+            turn_kw["navigates"] = _navigated(conn, conv["id"], viewer["id"])   # the same turn goes on: its jump still counts
+        yield from _turns(conn, viewer, provider, conv, adapter, parity.on(conn, viewer["id"]), **turn_kw)
     finally:
         posture.finish_turn(conn, conv["id"], viewer["id"])
 
@@ -922,13 +1024,22 @@ def list_conversations(conn, user_id: int, limit: int = 30) -> list[dict]:
                            WHERE user_id = %s ORDER BY updated_at DESC LIMIT %s""", (user_id, limit)).fetchall()
 
 
-def conversation_view(conn, user_id: int, conv_id: int) -> dict:
+def conversation_view(conn, user_id: int, conv_id: int, *, client=None, cap_header: str | None = None) -> dict:
     """For the frontend to reopen a conversation: text, tool names, images only as a count (image data is not returned), and writes still awaiting confirmation."""
     conv = _conversation(conn, user_id, conv_id)
+    allowed_open = capabilities.allowed_open_pages_for(client) if client is not None else None
+    allowed_actions = (
+        frozenset(c.action_handler for c in capabilities.negotiated_caps(conn, user_id, client, cap_header)
+                  if c.kind == "action" and c.action_handler) or None
+        if client is not None else None
+    )
     cards_of: dict[int, list] = {}
     for r in conn.execute("""SELECT message_id, card FROM ai_tool_calls WHERE conversation_id = %s AND user_id = %s
                              AND card IS NOT NULL ORDER BY id""", (conv_id, user_id)):
-        cards_of.setdefault(r["message_id"], []).append(r["card"])
+        c = r["card"]
+        if allowed_open is not None and isinstance(c, dict):
+            c = cards.sanitize_actions(c, allowed_open, allowed_actions=allowed_actions)
+        cards_of.setdefault(r["message_id"], []).append(c)
     msgs = []
     for m in conn.execute("SELECT id, role, content, created_at FROM ai_messages WHERE conversation_id = %s AND user_id = %s"
                           " ORDER BY id", (conv_id, user_id)):

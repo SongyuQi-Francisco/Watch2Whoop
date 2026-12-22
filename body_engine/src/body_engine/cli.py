@@ -593,6 +593,13 @@ def main() -> None:
     wnd.add_argument("--user-id", type=int, default=None, help="only this user")
     wnd.add_argument("--dry-run", action="store_true", help="say who would get what, write and send nothing")
     wnd.add_argument("--now", default=None, help="pretend it is this ISO time (UTC unless it has an offset), e.g. 2026-11-01T09:30")
+    cr = sub.add_parser("creator-reminders", help="the 「看看跟练博主有没有新计划」 reminder (training/creators.py, flag card_import)")
+    crs = cr.add_subparsers(dest="cr_cmd", required=True)
+    crd = crs.add_parser("send", help="send it to everyone whose local 19:00 window is open and who has a creator due for a look "
+                                      "(at most once per interval per creator, called hourly by deploy/ops/ops.py)")
+    crd.add_argument("--user-id", type=int, default=None, help="only this user")
+    crd.add_argument("--dry-run", action="store_true", help="say who would be reminded, write and send nothing")
+    crd.add_argument("--now", default=None, help="pretend it is this ISO time (UTC unless it has an offset)")
     ai_fallback_cli.add_parser(sub)
     ai_cards_cli.add_parser(sub)
     feedback_cli.add_parser(sub)
@@ -911,6 +918,17 @@ def main() -> None:
                 counts[r["status"]] = counts.get(r["status"], 0) + 1
             print(json.dumps({"dry_run": args.dry_run, "counts": counts, "users": [r for r in res if r["status"] not in ("empty", "already")]},
                              ensure_ascii=False))
+        elif args.cmd == "creator-reminders":
+            from datetime import datetime, timezone
+            from .training import creators
+            at = datetime.fromisoformat(args.now) if args.now else None
+            if at is not None and at.tzinfo is None:
+                at = at.replace(tzinfo=timezone.utc)
+            res = creators.remind(conn, args.user_id, at, args.dry_run)
+            counts = {}
+            for r in res:
+                counts[r["status"]] = counts.get(r["status"], 0) + 1
+            print(json.dumps({"dry_run": args.dry_run, "counts": counts, "users": res}, ensure_ascii=False))
         elif args.cmd == "open-signup":
             open_signup_cli.run(conn, args)
         elif args.cmd in circles_reports_cli.COMMANDS:

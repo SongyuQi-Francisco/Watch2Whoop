@@ -34,8 +34,11 @@ GROUPS = {
     "records": "健康档案：补剂、化验单和历次趋势、日记项和日记、身体事件（伤病、疼痛…）",
     "memory": "长期记忆：档案卡、观察笔记、状态卡；AI 写入记录和回滚",
     "feedback": "给开发者报 bug / 提需求，查看已报的",
-    "help": "操作说明（playbook）：规划采购、排一周训练、复盘一周、照片记餐",
+    "help": "操作说明（playbook）：规划采购、排一周训练、复盘一周、照片记餐、博主训练做成卡片",
     "home": "今天页首页：放上 / 移走卡片、关注点（新版首页 ui_ai_first）",
+    "circles": "圈子：近期训练动态、排行榜、点赞、评论、生成邀请码",
+    "app": "App 与个人概况：饮水查询、同步状态、消息中心、共享摘要、基础资料、开始今日训练",
+    "training_cards": "训练卡片 / 跟练：把跟练博主的视频 / 图文整理成一次训练（热身 + 训练两段，带讲解要点），博主的训练计划和跟练，用户自己拼的组合，排进 / 移出周计划、删除；关注的跟练博主和更新提醒",
 }
 
 # Today page id -> extra groups for the in-page chat. Ids are the tab ids in web/static/app.js (TABS) and its sub-pages
@@ -44,15 +47,16 @@ GROUPS = {
 PAGE_GROUPS = {
     "today": ("body", "training", "home"),
     "trends": ("body",),
-    "circles": ("body",),
+    "circles": ("body", "circles"),
     "food": ("nutrition", "recipes"),
     "food.diet": ("nutrition", "recipes"),
     "food.recipes": ("recipes", "nutrition"),
     "food.shopping": ("grocery", "nutrition"),
     "record": ("records", "training"),
     "record.journal": ("records",),
-    "record.training": ("training",),
-    "me": ("memory", "records", "feedback", "home"),
+    "record.training": ("training", "app"),
+    "record.cards": ("training_cards",),   # the training cards screens and every batch-import turn (training/card_imports.py)
+    "me": ("memory", "records", "feedback", "home", "app"),
 }
 PAGE_MAX_LEN = 40
 
@@ -73,24 +77,29 @@ CORE_BUDGET_CHARS = 30000
 META_BUDGET_CHARS = 2500
 MCP_LIST_BUDGET_CHARS = 35000     # core + ALWAYS_CONFIRM + meta
 GROUP_BUDGET_CHARS = {"body": 12000, "training": 13500, "nutrition": 14000, "recipes": 7000, "grocery": 10700,
-                      "records": 10000, "memory": 4000, "feedback": 1500, "help": 1500, "home": 1000}
+                      "records": 10000, "memory": 4000, "feedback": 1500, "help": 1500, "home": 1000, "training_cards": 9400,
+                      "circles": 3500, "app": 4000}
+# training_cards 5600 -> 9400: a creator's plans (save_card_plan / follow_card_plan / delete_card_plan, about 1,700 chars), the
+# explanation fields of a card's exercise (cue, clip seconds, source card: about 1,100 chars) and get_followed_creators /
+# save_followed_creator (training/creators.py, about 630 chars); it goes with the record.cards page only
 # training 13000 -> 13500: log_cardio_workout (training/manual.py, about 650 chars)
 # grocery 9000 -> 9200: with the rollout flag mcp_web, MCP's find_tools(group="grocery") also returns web_search / web_fetch
 # (ai/web/mcp.py, about 400 chars; tests/test_mcp_web.py checks the group with them)
 # grocery 9200 -> 10700 (#291): save_product's nutrition goes from 7 to 14 items, there is a second table for the label's per-serving
 # column, and ingredients / allergens / allergen_traces / image_url / serving_size / serving_unit; about 1,450 chars in all.
-PAGE_BUDGET_CHARS = 38300         # core + the page's groups + meta, for any page in PAGE_GROUPS; also the cap for a conversation
+PAGE_BUDGET_CHARS = 38400         # core + the page's groups + meta, for any page in PAGE_GROUPS; also the cap for a conversation
                                   # (36000 -> 36500 for the 5 nutrient fields of update_food_entry, #183; -> 37700 for
                                   # get_memory_review / apply_memory_changes in the memory group, #113; -> 38100 for the 14-item
                                   # nutrition table + per-serving table + ingredients / allergens / image of save_product, #291; -> 38300
-                                  # for log_weight's context / note, the manual weigh-in)
+                                  # for log_weight's context / note, the manual weigh-in; -> 38400 for the card_from_post
+                                  # playbook in get_playbook and the training_cards group in find_tools, about 80 chars)
                                   # that has been on several pages (the oldest pages' groups are dropped beyond it)
 FALLBACK_PAGE_BUDGET_CHARS = 26200  # the same cap for the fallback AI (core and pages cut to its whitelist; 25000 -> 26200 for
                                     # get_memory_review / apply_memory_changes, #113)
 # The fallback AI with ai_parity (ai/parity.py): the same tools as everyone else, but only the core + the first group of
 # each page go with a call (the rest via find_tools), so a DeepSeek call carries about what it did before parity.
 FALLBACK_PARITY_PAGE_GROUPS = 1
-FALLBACK_PARITY_PAGE_BUDGET_CHARS = 27500
+FALLBACK_PARITY_PAGE_BUDGET_CHARS = 28000   # 27500 -> 28000: record.cards (the core + the training_cards group, 27,906)
 
 FIND_TOOLS_MAX = 12               # find_tools(query) returns at most this many full schemas
 

@@ -228,6 +228,7 @@ Gemini CLI：`~/.gemini/settings.json` 的 `mcpServers` 加 `"body-engine": {"ht
 | 省 token | 精简角色设定 `ai/system_prompt_lite.md`（约 1100 字，完整版约 6600 字）、长期记忆快照最多 4000 字、29 个常用工具（约 1.5 万字；完整 64 个约 4.7 万字）。DeepSeek 自动做前缀缓存，历史只追加，第二轮起大部分输入按 0.04 元计 |
 | 只读自己的数据 | 托底的工具定义里去掉了 `user` 参数，执行时强制 `user=me`：即使家人授权了，也不经过 shares 读别人的数据。没有心电图、逐拍心跳（`get_ecg_list`、`get_cardio` 不在里面）。写操作照样要确认 |
 | 同意 | 同意书 `docs/family-consent.md` 第 4 节加了「托底 AI（可选）」条款（版本 2026-10-18.2）；**第一次用托底前单独弹层**说明发什么、发给谁，勾选后才能用，记在 `ai_fallback_consents`（版本 `fallback.CONSENT_VERSION`）；「AI 设置」里可以撤回。没同意主同意书（`needs_consent`）的也不能用。部署者本人不用单独同意 |
+| 换到托底 AI | 对话先用自己的 AI、后来换到（或自动落到）托底时：从第一次查「不发」的数据（心电图、逐拍心跳、家人和圈子）那一轮起，到换过来为止，托底只收到一行说明，不收原文、由它写出的回答和摘要，系统提示也换成托底自己的那份（`ai/handover.py`）。没查过这类数据的对话照常整段接着聊。存的记录不动，用户和自己的 AI 仍能看到全部 |
 | 总额保护 | 表 `ai_fallback_state`：总开关（`ai-fallback enable / disable`）和最近一次余额（DeepSeek `GET /user/balance`，免费；对话时最多 10 分钟查一次，doctor 每小时查）。余额 < ¥2 → 所有人暂停（409「管理员的余额不足」）；余额查询失败不暂停（DeepSeek 自己会拒，适配器把 401 / 402 转成「托底 AI 暂停了」） |
 | 管理员 | `body-engine ai-fallback status [--json]`：余额、本月合计、每人的花费 / 额度 / 调用次数 / token / 同意 / 自己的 AI；Ali 上 `docker exec $(docker ps -qf name=body-body-engine) body-engine ai-fallback status` |
 | doctor | Ali `doctor.py` 的「托底 AI」：✓ 余额和本月花费；⚠ 没开通、被关掉、余额 < ¥10 或少于本月大家最多还会花的钱（提醒充值 platform.deepseek.com）；✗ 暂停（余额 < ¥2 / key 失效）或容器里读不到 key |

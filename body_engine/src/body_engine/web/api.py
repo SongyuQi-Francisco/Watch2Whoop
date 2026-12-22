@@ -283,6 +283,11 @@ def web_me(request: Request, response: Response, conn=Depends(get_conn), viewer=
     links = me_links.for_me(conn, viewer)
     if links:   # rows a plugin adds to the native Me page; no key at all otherwise
         look["me_links"] = links
+    from ..ai import capabilities as jarvis_caps
+    cap_summary = jarvis_caps.me_summary(conn, viewer["id"], upgrade_policy.client_of(request, viewer),
+                                         request.headers.get("x-app-capabilities"))
+    if cap_summary is not None:
+        look["jarvis_capabilities"] = cap_summary
     return {"me": me, "viewable": views.viewable(conn, viewer),
             "audience": views.audience(conn, viewer),   # who can see my data (UI 2.0.1 Me share face); mine only
             "assistant_url": ai.get("assistant_url"), "ai": ai,

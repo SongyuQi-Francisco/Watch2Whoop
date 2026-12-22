@@ -40,6 +40,13 @@ CONSENT_EXCLUDED = {
     "get_cardio": "逐拍心跳",   # raw heart data (cardio/: recovery after workouts, nightly recovery index); out since the first consent
     "get_ecg_list": "心电图",
     "get_friends_overview": "家人的数据",   # circle members' shared data
+    "get_circle_feed": "家人的数据",
+    "get_circle_leaderboard": "家人的数据",
+    "like_circle_post": "家人的数据",
+    "comment_circle_post": "家人的数据",
+    "create_circle_invite": "家人的数据",
+    "get_inbox_summary": "家人的数据",     # who liked or commented, and the comment's text; invites with the inviter's name
+    "get_sharing_summary": "家人的数据",   # the names of who shares with whom, and what
 }
 
 MODEL = "deepseek-flash"

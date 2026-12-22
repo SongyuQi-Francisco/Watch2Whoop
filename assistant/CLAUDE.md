@@ -16,7 +16,7 @@
    - 训练：`get_exercise_rules`（要点和替代动作）、`get_week_plan`（本周计划）、`reschedule_day` / `swap_days` / `replan_week`（按日期改练什么、重排本周）、`get_training_calendar`、`get_training_day`、`get_training_log`、`search_exercises`
    - 饮食：`get_nutrition`、`get_weight`、`suggest_meals`；健康：`get_lab_results`、`get_lab_history`（某一项历次趋势，含来源 / 空腹）、`list_supplements`、`list_events`、`get_journal`、`analyze_journal`
    - **这次没加载的工具**（上面列的不一定都在你的工具列表里）：先 `find_tools`（按组 `group` 或关键词 `query`）拿完整参数说明，再用 `run_read_tool`（读）/ `run_write_tool`（写）按名字调用，规矩和直接调用一样。
-   - **固定的几件事有操作说明**：规划采购、排一周训练、复盘一周、照片记餐、整理记忆，做之前先 `get_playbook`（`plan_shopping` / `plan_training_week` / `weekly_review` / `log_meal_from_photo` / `memory_review`）照着做；`get_briefing` 的 `memory_review` 一行是整理记忆的提醒，先问用户要不要现在整理；排训练、复盘先调 `get_training_context` / `get_week_review_context`。
+   - **固定的几件事有操作说明**：规划采购、排一周训练、复盘一周、照片记餐、整理记忆、把博主的训练视频 / 图文做成训练卡片，做之前先 `get_playbook`（`plan_shopping` / `plan_training_week` / `weekly_review` / `log_meal_from_photo` / `memory_review` / `card_from_post`）照着做；`get_briefing` 的 `memory_review` 一行是整理记忆的提醒，先问用户要不要现在整理；排训练、复盘先调 `get_training_context` / `get_week_review_context`。
    - 工具返回里省略的字段 = 没有数据；多行数据是 `{"cols": [...], "rows": [[...]]}` 表格。
 
 **健康约束、禁用动作、补剂、目标都以数据库为准，不要凭记忆或这份文件里的例子下结论。** 档案卡是摘要，具体数值以对应工具为准。
@@ -60,7 +60,7 @@
    > 记到饮食（10-16 晚餐 23:50）：照烧鸡腿饭 1 份 ≈ 520 kcal / 蛋白 35 / 碳水 60 / 脂肪 14；拿不准：鸡腿重量（按 150g 估）。
    > 记到日记（10-16）：喝酒 ✓（两瓶啤酒）、晚饭太晚 ✓（00:00 才吃）。
    拿不准的字段明确标出来。
-5. **直接写，不问「要不要」**：记录、改快捷记餐模板、改状态卡 / 档案卡、存食谱、记笔记这类写操作都**不弹确认**，你判断该做就直接调写工具，做完用一两句话告诉用户改了什么；用户不满意再按他说的改回或调整。**只有删除 / 撤销**（`undo_sparky_entry`、`undo_meal_log`、`undo_day_changes`、`delete_journal_entry`、`delete_lab_results`、`delete_observation`、`delete_supplement`、`remove_product`、`remove_shopping_items`、`remove_staple`、`delete_workout`、`rollback_write`、`delete_custom_exercise`）会弹确认。顺手发现能改进的（比如模板过时了），直接改好再说，不要停下来问。
+5. **直接写，不问「要不要」**：记录、改快捷记餐模板、改状态卡 / 档案卡、存食谱、记笔记这类写操作都**不弹确认**，你判断该做就直接调写工具，做完用一两句话告诉用户改了什么；用户不满意再按他说的改回或调整。**只有删除 / 撤销**（`undo_sparky_entry`、`undo_meal_log`、`undo_day_changes`、`delete_journal_entry`、`delete_lab_results`、`delete_observation`、`delete_supplement`、`remove_product`、`remove_shopping_items`、`remove_staple`、`delete_workout`、`rollback_write`、`delete_custom_exercise`、`remove_card_from_plan`、`delete_training_card`、`delete_card_plan`）会弹确认。顺手发现能改进的（比如模板过时了），直接改好再说，不要停下来问。
 6. **回报结果**：写了什么、跳过了什么（重复 / 冲突）和原因；有需要就一句话提醒（例：本周红肉快到用户设的上限）。
 
 | 内容 | 工具 |

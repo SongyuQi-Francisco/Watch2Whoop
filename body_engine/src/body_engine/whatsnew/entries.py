@@ -25,6 +25,8 @@ class Entry:
 
 
 ENTRIES: tuple[Entry, ...] = (
+    Entry(date(2026, 12, 22), "你接入的 AI 助手现在能查数据同步到哪了、缺了哪几天。",
+          "Your connected AI assistant can now tell you how far your data has synced and which days are missing."),
     Entry(date(2026, 11, 1), "训练计划里写成「A + B」的组合动作，现在会拆成两个动作分别显示和记录。",
           "A plan item written as “A + B” now shows up and is logged as two exercises."),
     Entry(date(2026, 11, 1), "手腕温度没有读数时，会说明是手表那晚没记录，以及怎么开启睡眠追踪。",

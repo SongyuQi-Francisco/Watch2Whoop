@@ -297,6 +297,45 @@ def test_english_labels(conn):
     assert o["issue"]["label"] == "Missing: HRV, Sleep" and o["types"][0]["label"] == "Heart rate"
 
 
+def _backfill_rows(conn, uid) -> int:
+    return conn.execute("SELECT count(*) AS n FROM history_backfill WHERE user_id = %s", (uid,)).fetchone()["n"]
+
+
+def test_the_ai_tool_reads_the_overview_inside_its_transaction(conn):
+    """get_sync_status runs inside the tool's transaction: with watch data the overview used to commit there (its own reminder
+    state), which failed the whole answer. As a read tool it writes nothing; the app's own page still keeps that state."""
+    from body_engine.assistant.tools import run_tool
+    uid = user(conn, last=30 * timedelta(minutes=1))
+    data(conn, uid)
+    res = run_tool(conn, uid, "test", "get_sync_status", {})
+    assert {t["key"] for t in res["types"]} >= {"heart_rate", "sleep"} and res["missing_days_window"] == P.MISSING_DAYS_WINDOW
+    assert _backfill_rows(conn, uid) == 0
+    ov(conn, uid, in_app=True)
+    assert _backfill_rows(conn, uid) == 1
+
+
+@pytest.mark.parametrize("broken_part", ["engine", "native", "coverage"])
+def test_a_failing_part_inside_a_transaction_keeps_the_callers_work(conn, monkeypatch, broken_part):
+    """A part of the overview that fails in the database costs only that part: the caller's transaction stays usable and what
+    it wrote before is still there."""
+    from body_engine.rawdata import cutover, sync_status as rx_status
+    from body_engine.sync import backfill
+
+    def fail(c, *a, **kw):
+        c.execute("SELECT * FROM no_such_table_for_this_test")
+
+    mod, name = {"engine": (rx_status, "collect"), "native": (cutover, "on_native_app"), "coverage": (backfill, "evaluate")}[broken_part]
+    monkeypatch.setattr(mod, name, fail)
+    uid = user(conn, last=30 * timedelta(minutes=1))
+    data(conn, uid)
+    with conn.transaction():
+        conn.execute("UPDATE users SET display_name = 'kept' WHERE id = %s", (uid,))
+        o = overview.collect(conn, uid, NOW, in_app=True, persist=False)
+    assert o["state"] == "ok" and o["engine_status"]["mode"] == "ow"
+    assert (o["coverage"] is None) == (broken_part == "coverage")
+    assert conn.execute("SELECT display_name FROM users WHERE id = %s", (uid,)).fetchone()["display_name"] == "kept"
+
+
 def test_put_device_replaces(conn):
     uid = user(conn)
     overview.put_device(conn, uid, {"low_power": True, "unasked_types": ["sleep"]})

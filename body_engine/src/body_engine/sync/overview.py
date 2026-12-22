@@ -95,12 +95,13 @@ def _issue(code: str, actions: list[str], types: list[dict] | None = None) -> di
 
 def _engine(conn: psycopg.Connection, user_id: int) -> dict:
     """The own sync engine's status (rawdata/sync_status.collect: mode ow / shadow / app, refused uploads, pipeline).
-    A failure (an old database without its tables) reads as the plain OW path."""
+    A failure (an old database without its tables) reads as the plain OW path. The savepoint undoes only the failed query, so
+    it also works inside a caller's transaction (the AI tool get_sync_status)."""
     from ..rawdata import sync_status as rx_status
     try:
-        return rx_status.collect(conn, user_id)
+        with conn.transaction():
+            return rx_status.collect(conn, user_id)
     except Exception:  # noqa: BLE001
-        conn.rollback()
         return {"mode": "ow", "failures": {"recovered": True, "last": None}, "pipeline": {}}
 
 
@@ -169,8 +170,15 @@ def _scores(conn: psycopg.Connection, user_id: int, today: date) -> dict:
     return out
 
 
-def _coverage(conn: psycopg.Connection, user_id: int, now: datetime) -> dict | None:
-    """The history top-up answer (backfill.evaluate). It writes only its own reminder state; a failure never spoils the overview."""
+def _coverage(conn: psycopg.Connection, user_id: int, now: datetime, persist: bool = True) -> dict | None:
+    """The history top-up answer (backfill.evaluate). It writes only its own reminder state; a failure never spoils the overview.
+    persist False: reads only, inside the caller's transaction (evaluate's own commits are not allowed there)."""
+    if not persist:
+        try:
+            with conn.transaction():
+                return backfill.evaluate(conn, user_id, now, persist=False)
+        except Exception:  # noqa: BLE001
+            return None
     try:
         return backfill.evaluate(conn, user_id, now)
     except Exception:  # noqa: BLE001
@@ -182,8 +190,10 @@ def _iso(t: datetime | None, tz: ZoneInfo) -> str | None:
     return t.astimezone(tz).isoformat(timespec="seconds") if t else None
 
 
-def collect(conn: psycopg.Connection, user_id: int, now: datetime | None = None, in_app: bool = False) -> dict:
-    """The whole overview of one user. in_app: asked from inside the Watch2Whoop app (the app is open right now)."""
+def collect(conn: psycopg.Connection, user_id: int, now: datetime | None = None, in_app: bool = False,
+            persist: bool = True) -> dict:
+    """The whole overview of one user. in_app: asked from inside the Watch2Whoop app (the app is open right now).
+    persist False: writes nothing and never commits or rolls back (inside a caller's transaction: the AI tool get_sync_status)."""
     from ..profile import consent
     now = now or datetime.now(timezone.utc)
     tz_name = conn.execute("SELECT timezone FROM users WHERE id = %s", (user_id,)).fetchone()["timezone"]
@@ -269,7 +279,7 @@ def collect(conn: psycopg.Connection, user_id: int, now: datetime | None = None,
         "refresh": {"busy": ref["busy"], "status": ref["status"], "scored_at": _iso(ref["scored_at"], tz),
                     "linked": ref["linked"], "error": bool(ref["error"]) and ref["status"] == "error"},
         "history": {"active": hist["active"], "percent": hist["percent"]},
-        "coverage": _coverage(conn, user_id, now),
+        "coverage": _coverage(conn, user_id, now, persist),
         "engine_status": {"mode": engine, "failure": fail and {k: fail.get(k) for k in ("reason", "code", "at", "n")},
                           "pending_days": pipe.get("pending_days"), "up_to_date": pipe.get("up_to_date"),
                           "native_app": native, "switching": bool(pipe.get("switching"))},

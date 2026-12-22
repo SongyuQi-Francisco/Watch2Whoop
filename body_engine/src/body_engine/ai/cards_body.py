@@ -198,6 +198,45 @@ def data_status(conn: psycopg.Connection, uid: int) -> dict:
             "summary": summary, "actions": [{"kind": "open", "page": "data_status"}]}
 
 
+def sleep_goal(conn: psycopg.Connection, uid: int) -> dict:
+    from ..goals import store as goals_store
+    v = goals_store.view(conn, uid)
+    prog = v.get("progress") or {}
+    recent = [
+        {"night": n.get("night"), "bedtime": n.get("bedtime"), "on_target": n.get("on_target")}
+        for n in (v.get("recent_nights") or [])[-7:]
+    ]
+    return {
+        "type": "sleep_goal",
+        "status": v.get("status"),
+        "target_bedtime": v.get("target_bedtime"),
+        "target_wake": v.get("target_wake"),
+        "tonight_target_bedtime": v.get("tonight_target_bedtime"),
+        "tonight_target_wake": v.get("tonight_target_wake"),
+        "on_target_7d": prog.get("on_target_nights"),
+        "recent_nights": recent,
+        "actions": [{"kind": "open", "page": "sleep"}],
+    }
+
+
+def memory(conn: psycopg.Connection, uid: int) -> dict:
+    from ..assistant import memory as mem_store, status as status_store
+    m = mem_store.get_memory(conn, uid)
+    st = status_store.list_status(conn, uid, uid)
+    return {
+        "type": "memory",
+        "profile_count": len(m["profile_card"]),
+        "observation_count": len(m["observations"]),
+        "status": [{"key": s.get("key"), "label": s.get("label"), "value": s.get("value"), "unit": s.get("unit")}
+                   for s in st[:6]],
+        "profile_card": [{"key": c["key"], "label": c["label"], "value": (c.get("value") or "")[:80]}
+                         for c in m["profile_card"][:6]],
+        "observations": [{"id": o["id"], "text": (o.get("text") or "")[:100], "kind": o.get("kind")}
+                         for o in m["observations"][:5]],
+        "actions": [{"kind": "open", "page": "profile"}],
+    }
+
+
 def summary(card: dict) -> str | None:
     """The model's one line for a body card (AI-facing, Chinese); None for other types."""
     t = card["type"]
@@ -245,4 +284,11 @@ def summary(card: dict) -> str | None:
     if t == "data_status":
         s = card["summary"]
         return f"已显示数据状态卡：正常 {s.get('ok', 0)}、过期 {s.get('stale', 0)}、从没收到 {s.get('never', 0)} 类。"
+    if t == "sleep_goal":
+        if not card.get("target_bedtime"):
+            return "已显示入睡目标卡：尚未设置入睡目标。"
+        return (f"已显示入睡目标卡：目标 {card['target_bedtime']}，今晚建议 {card.get('tonight_target_bedtime') or card['target_bedtime']}，"
+                f"近 7 晚达标 {card.get('on_target_7d') or 0} 晚。{no_repeat}")
+    if t == "memory":
+        return f"已显示长期记忆卡：档案 {card.get('profile_count', 0)} 项、笔记 {card.get('observation_count', 0)} 条。{no_repeat}"
     return None

@@ -77,6 +77,9 @@ def _card(item: dict, rows: dict[str, dict], ctx: loads.Context, set_factor: flo
         "note": item.get("note"),
         "added_for_day": bool(item.get("added_for_day")),
         "group": item.get("group"),   # the exercises of one superset ("A + B", combo.py) share it; the page draws them together
+        # a training card's item (docs/training-cards.md): its phase, its card and, in the user's own combo, the card the
+        # exercise was taken from; the phone opens the creator's explanation from them
+        **plans.card_marks(item),
         # FB-21: a name the library does not know is still a card, flagged, with the exercises it could be swapped for
         **({"unresolved": True, "candidates": item.get("candidates") or []} if item.get("unresolved") else {}),
         "modality": item.get("modality") or row.get("modality") or "weight_reps",
