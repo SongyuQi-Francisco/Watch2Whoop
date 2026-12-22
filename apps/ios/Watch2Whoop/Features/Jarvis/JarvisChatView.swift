@@ -88,6 +88,7 @@ struct JarvisChatView: View {
     .task {
       if router.focusComposer {   // first of all, before anything is asked of the server
         router.focusComposer = false
+        await NextFrame.shown()   // iOS loads its keyboard on the main thread, the first time for long: the page goes first
         focused = true
       }
       #if DEBUG
@@ -711,5 +712,23 @@ struct Waveform: View {
       .animation(.linear(duration: 0.05), value: levels)
     }
     .accessibilityHidden(true)
+  }
+}
+
+/// Returns once the display has moved on a frame, so what was just put up is on screen.
+@MainActor
+private final class NextFrame: NSObject {
+  private let done: CheckedContinuation<Void, Never>
+  private init(_ done: CheckedContinuation<Void, Never>) { self.done = done }
+
+  static func shown() async {
+    await withCheckedContinuation { c in
+      CADisplayLink(target: NextFrame(c), selector: #selector(tick(_:))).add(to: .main, forMode: .common)   // keeps its target
+    }
+  }
+
+  @objc private func tick(_ l: CADisplayLink) {
+    l.invalidate()
+    done.resume()
   }
 }

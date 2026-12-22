@@ -766,7 +766,7 @@ Jarvis / AI 对话、圈子的写操作（邀请、建圈、加入等；点赞�
 - **点击耗时**：`W2W_PERF=1` 时每次点 Jarvis 键都写日志 `W2W_PERF <名字> ms=…`（`log stream --predicate 'category == "perf"'`）：
   - `jarvis-key-to-chat`：点下到对话出现后的第一帧；
   - `jarvis-key-to-focus`：SwiftUI 的焦点状态变了，只是状态，不能证明能打字；
-  - `jarvis-key-to-typing`：输入框真的拿到键盘（UIKit 的 `textDidBeginEditing`），从这里起打的字进得去。
+  - `jarvis-key-to-typing`：输入框真的拿到键盘（UIKit 的 `textDidBeginEditing`），从这里起打的字进得去。对话画出来的下一帧才取焦点：iOS 第一次加载键盘要占住主线程几百毫秒，先让画面出来。
 - **慢网、挂起、断开**：假服务器的 `W2W_FAKE_HOLD=ai-choice,chat` 让路径以这些词结尾的请求一直不回；运行中也能改：`curl -X POST 'http://127.0.0.1:18766/fake/hold?paths=ai-choice'`，`/fake/release` 放行（留空 = 全部）。`GET /fake/requests` 列出收到的每个请求（方法、路径、次数），看有没有重复发送。`W2W_FAKE_STATUS=chat:503` 让它回错误码。
 - 假服务器的 `W2W_FAKE_ECHO=1`：每个回答都带上它的问题，并且先有几轮工具调用（`report_feedback`、`show_card`），连续两问能分清是哪一问的回答；`W2W_FAKE_CUT=<n>`：下一条对话的流发到第 n 个事件就断开（不发最后一个事件），app 用 `GET /chat/{id}/events?after=` 续读，假服务器和真服务器一样只保留每个会话最新一轮的事件。
 

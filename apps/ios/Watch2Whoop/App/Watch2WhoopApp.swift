@@ -18,7 +18,9 @@ struct Watch2WhoopApp: App {
   var body: some Scene {
     WindowGroup {
       #if DEBUG
-      if let shot = SyncDevShot.state {
+      if UnitTestHost.active {
+        Color.clear
+      } else if let shot = SyncDevShot.state {
         SyncDevShotView(state: shot)   // simulator screenshots of the sync center with made-up data (Debug only)
       } else {
         root
@@ -35,6 +37,14 @@ struct Watch2WhoopApp: App {
     }
   }
 }
+
+#if DEBUG
+/// The unit tests run inside the app. Its own pages stay off then: signed in on this simulator, they would take the
+/// shared page links the tests set, put sheets up, and talk to the server the simulator is signed in to.
+enum UnitTestHost {
+  static let active = NSClassFromString("XCTestCase") != nil
+}
+#endif
 
 /// UIKit hooks the sync needs before any view exists. Both BGTask handlers must be registered before launch finishes;
 /// HealthKit's observers are set up again on every launch, including the background launches HealthKit makes for them.
