@@ -1,10 +1,10 @@
 import SwiftUI
 
 /// The Today tab, 2.1.0 (docs/design/2.0.1 `01-today`, drilldown option C′): level 1 is the first glance only, one recovery
-/// dial, two readings (sleep, strain), one row of faces (体征 or 关注, 饮食, 圈子), and nothing below it. The dial (or the
-/// ladder in the header, or a swipe up) opens level 2, 今日详情: every number of the day. A number opens level 3, its
-/// metric page (chart, range, related metrics, explanation). Back is one step; the small dial in a level's header goes up
-/// one level. Everything is read from the local database (first frame from the cache), refreshed through the sync layer;
+/// dial, two readings (sleep, strain), three metrics (HRV, 静息心率, 步数), one row of faces (体征 or 关注, 饮食, 圈子), and
+/// nothing below it. The dial (or the ladder in the header, or a swipe up) opens level 2, 今日详情: every number of the day.
+/// A number opens level 3, its metric page (chart, range, related metrics, explanation). Back is one step; the small dial
+/// in a level's header goes up one level. Everything is read from the local database (first frame from the cache), refreshed through the sync layer;
 /// numbers and short labels only. The date on top looks back at any day, a swipe changes it.
 struct TodayView: View {
   @EnvironmentObject private var session: AccountSession
@@ -116,7 +116,8 @@ struct TodayView: View {
                  crumb: .dial(store.model.glance.recovery.value, store.model.glance.recovery.tone), today: store.model,
                  push: push, up: { path = LevelNav.up(path, second: .day(anchor: nil)) },
                  explain: { key, title in sheet = .explain(kind: "metric", key: key, title: title) },
-                 load: { sheet = .load }, bedtime: store.model.isPast ? nil : { sheet = .detail(.bedtimeGoal) })
+                 load: { sheet = .load }, bedtime: store.model.isPast ? nil : { sheet = .detail(.bedtimeGoal) },
+                 back: { path = LevelNav.back(path, from: r) })
     case .night(let d):
       SleepDetailView(initialDate: d) { key, title in sheet = .explain(kind: "metric", key: key, title: title) }
     case .all:

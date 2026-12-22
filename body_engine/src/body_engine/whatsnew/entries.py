@@ -25,6 +25,8 @@ class Entry:
 
 
 ENTRIES: tuple[Entry, ...] = (
+    Entry(date(2026, 12, 22), "iPhone 今天页多了睡眠时长和负荷目标，点 HRV、静息心率或步数看趋势。",
+          "The iPhone Today page adds sleep time and your strain target; tap HRV, resting heart rate or steps for trends."),
     Entry(date(2026, 12, 22), "你接入的 AI 助手现在能查数据同步到哪了、缺了哪几天。",
           "Your connected AI assistant can now tell you how far your data has synced and which days are missing."),
     Entry(date(2026, 11, 1), "训练计划里写成「A + B」的组合动作，现在会拆成两个动作分别显示和记录。",

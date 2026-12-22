@@ -308,6 +308,7 @@ final class ReachabilityTests: XCTestCase {
     window.rootViewController = UIHostingController(rootView: probe)
     window.isHidden = false
     for _ in 0..<40 where visible == 0 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+    let insets = window.safeAreaInsets
     window.isHidden = true
     XCTAssertGreaterThan(visible, 300)
 
@@ -317,12 +318,77 @@ final class ReachabilityTests: XCTestCase {
     XCTAssertEqual(FoldRule.verdict(blocks: [0...t], visible: visible), .nothingBelow,
                    "今天's first glance (\(t) pt) is taller than the room above the key (\(visible) pt) on \(screen.size)")
 
+    // the fullest day (length of the night, target, all three metrics) on this phone
+    let full = Self.fullDay()
+    XCTAssertEqual(TodayGlanceSummary(full).readings.count, 3)
+    XCTAssertFalse(full.vitals.isEmpty && full.attention.isEmpty, "the faces row must be drawn")
+    let height = Self.glanceHeight(full, session: session, screen: screen.size)
+    XCTAssertEqual(FoldRule.verdict(blocks: [0...height], visible: visible), .nothingBelow,
+                   "今天's fullest first glance (\(height) pt) is taller than the room above the key (\(visible) pt) on \(screen.size)")
+
+    // and on every other phone: what a Face ID phone keeps at the bottom (tab bar and key band) is measured here, a phone
+    // with a home button has the bar without the 34 pt inset. (width, height, top inset, home button)
+    if insets.bottom > 0 {
+      let bottom = screen.height - insets.top - visible
+      let phones: [(CGFloat, CGFloat, CGFloat, Bool)] = [
+        (375, 667, 20, true), (414, 736, 20, true), (375, 812, 50, false), (390, 844, 47, false), (393, 852, 59, false),
+        (402, 874, 62, false), (414, 896, 48, false), (420, 912, 68, false), (428, 926, 47, false), (430, 932, 59, false),
+        (440, 956, 62, false),
+      ]
+      for (w, h, top, home) in phones {
+        let need = Self.glanceHeight(full, session: session, screen: CGSize(width: w, height: h))
+        let room = h - top - (home ? JarvisLayer.barHeight(bottomInset: 0) + JarvisLayer.keyClearance : bottom)
+        XCTAssertLessThanOrEqual(need, room, "今天's first glance on a \(w) × \(h) phone")
+      }
+    }
+
     let page = TrendsPage(data: try XCTUnwrap(TrendsData(json: Self.body())), local: nil, vo2: nil, sleep: nil)
     let body = UIHostingController(rootView: BodyGlancePage(page: page, range: .month, end: nil, loading: false, session: session,
                                                             run: Self.bodyNoop).padding(.horizontal, Metrics.gutter))
     let b = body.sizeThatFits(in: CGSize(width: screen.width, height: .greatestFiniteMagnitude)).height
     XCTAssertEqual(FoldRule.verdict(blocks: [0...b], visible: visible), .nothingBelow,
                    "身体's first glance (\(b) pt) is taller than the room above the key (\(visible) pt) on \(screen.size)")
+  }
+
+  /// 今天's layout on a small, a zoomed and a large phone (the dial never squeezes the readings beside it).
+  func testTodayGlanceLayoutFollowsTheScreen() {
+    func layout(_ w: CGFloat, _ h: CGFloat) -> TodayGlanceLayout { TodayGlanceLayout(screen: CGSize(width: w, height: h)) }
+    let se = layout(375, 667), zoomed = layout(320, 693), mini = layout(375, 812), large = layout(440, 956)
+    XCTAssertTrue(se.sideBySide && zoomed.sideBySide)
+    XCTAssertEqual(se.dial, 180)
+    for (l, w) in [(se, 375), (zoomed, 320)] as [(TodayGlanceLayout, CGFloat)] {
+      XCTAssertGreaterThanOrEqual(w - 2 * Metrics.gutter - TodayGlanceLayout.sideGap - l.dial, TodayGlanceLayout.minReading)
+      XCTAssertGreaterThan(l.dial, 120)
+    }
+    XCTAssertFalse(mini.sideBySide || large.sideBySide)
+    XCTAssertEqual(mini.gap, 9)
+    XCTAssertEqual(large.gap, 22)
+    XCTAssertEqual(large.dial, 272)
+  }
+
+  /// Someone else's shared day draws the dial, the two readings and their faces: what my own first glance adds (length of
+  /// the night, target, HRV · 静息心率 · 步数) takes no room there, whatever their documents hold.
+  @MainActor
+  func testSomeoneElsesFirstGlanceStaysAsItWas() throws {
+    let session = try Self.session(), screen = CGSize(width: 393, height: 852)
+    let bare = TodayModel(TodayInputs(today: ["date": "2026-11-10", "scores": ["today": ["sleep_score": 88, "recovery": 82]]],
+                                      userToday: "2026-11-10"))
+    let full = Self.fullDay()
+    func theirs(_ m: TodayModel) -> CGFloat {
+      Self.glanceHeight(m, session: session, screen: screen, member: .init(scores: true, detail: true),
+                        faces: AnyView(Color.clear.frame(height: 120)))
+    }
+    XCTAssertEqual(theirs(full), theirs(bare), accuracy: 0.5)
+    XCTAssertGreaterThan(Self.glanceHeight(full, session: session, screen: screen),
+                         Self.glanceHeight(bare, session: session, screen: screen) + 48)
+  }
+
+  @MainActor private static func glanceHeight(_ m: TodayModel, session: AccountSession, screen: CGSize,
+                                              member: TodayGlancePage.Member? = nil, faces: AnyView? = nil) -> CGFloat {
+    let page = TodayGlancePage(model: m, isPast: false, circlesOn: false, day: nil, session: session, run: noop, member: member,
+                               memberFaces: faces, layout: TodayGlanceLayout(screen: screen))
+    return UIHostingController(rootView: page.padding(.horizontal, Metrics.gutter))
+      .sizeThatFits(in: CGSize(width: screen.width, height: .greatestFiniteMagnitude)).height
   }
 
   @MainActor private static func session() throws -> AccountSession {
@@ -349,6 +415,16 @@ final class ReachabilityTests: XCTestCase {
       TodayModel.Vital(id: k, name: k, short: k, value: 50, unit: nil, low: 40, high: 60, off: false, missing: nil, explainKey: nil)
     }
     return m
+  }
+
+  /// A synthetic day that fills every part of my first glance.
+  private static func fullDay() -> TodayModel {
+    TodayModel(TodayInputs(
+      today: ["date": "2026-11-10", "scores": ["today": ["sleep_actual_min": 452, "sleep_score": 88,
+               "hrv_night_ms": 67, "rhr_night": 57, "recovery": 82]]],
+      activity: ["daily": ["steps": 12345]],
+      coach: ["current_strain": 11.2, "target_low": 10.5, "target_high": 14],
+      monitor: ["metrics": [["key": "hrv", "value": 67]]], userToday: "2026-11-10", trends: body()))
   }
 
   /// 30 days of recovery, HRV and training for 身体's hero and its 心肺 / 周报 faces.

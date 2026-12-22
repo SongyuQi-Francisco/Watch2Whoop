@@ -36,6 +36,12 @@ enum LevelNav {
     return [second]
   }
 
+  /// The back button of level `r`: one step along the real path, so a metric opened straight from the first glance returns
+  /// to it and one opened through 今日详情 returns there. A second tap while the page is already leaving changes nothing.
+  static func back(_ path: [LevelRoute], from r: LevelRoute) -> [LevelRoute] {
+    path.last == r ? Array(path.dropLast()) : path
+  }
+
   /// The ladder's tap on a first glance (a visible door to level 2 even when the dial's own tap is taken).
   static func down(_ path: [LevelRoute], second: LevelRoute) -> [LevelRoute] {
     path.isEmpty ? [second] : path

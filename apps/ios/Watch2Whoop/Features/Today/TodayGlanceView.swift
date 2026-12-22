@@ -17,14 +17,43 @@ struct TodayGlanceActions {
   var circles: () -> Void
 }
 
+/// Where my own first glance puts its parts on a screen (someone else's keeps the plain column). `ReachabilityTests`
+/// checks on every phone size that it ends above the Jarvis key.
+struct TodayGlanceLayout: Equatable {
+  /// The dial beside the two readings: phones shorter than this have no room for the metric row under a full column.
+  static let shortScreen: CGFloat = 800
+  /// Between the dial and the readings beside it.
+  static let sideGap: CGFloat = 18
+  /// What the readings keep beside the dial (「11.2 Strain ›」 on one line); on a zoomed 320 pt screen the dial gives way.
+  static let minReading: CGFloat = 124
+
+  let sideBySide: Bool
+  let dial: CGFloat
+  /// Between two parts of the page.
+  let gap: CGFloat
+
+  init(screen: CGSize) {
+    sideBySide = screen.height < Self.shortScreen
+    if sideBySide {
+      dial = min(180, screen.width - 2 * Metrics.gutter - Self.sideGap - Self.minReading)
+      gap = 18
+    } else {
+      dial = min(272, screen.height * 0.29)
+      gap = min(22, max(9, (screen.height - 770) / 6))
+    }
+  }
+}
+
 /// The first glance of Today (docs/design/2.0.1 `01-today`, drilldown `c-today` C′): date + the depth ladder + sync
-/// capsule, the recovery dial, two readings (sleep, strain), one row of three faces (体征 or 关注, 饮食, 圈子). Nothing below
-/// it: 训练 · 今晚 · 提醒 and the sync nudges live on 今日详情. The dial and the readings carry the door mark 「›」 (they have
-/// no card fill; the faces have the shape of a button already). No section titles, no sentences.
+/// capsule, the recovery dial, two readings (sleep with the night's length, strain with the day's target), HRV · 静息心率 ·
+/// 步数 as direct doors to their trends, one row of three faces (体征 or 关注, 饮食, 圈子). Nothing below it: 训练 · 今晚 · 提醒 and
+/// the sync nudges live on 今日详情. The dial and the readings carry the door mark 「›」 (they have no card fill; the faces have
+/// the shape of a button already). A value the day does not have is left out, never borrowed from another day
+/// (`TodayGlanceSummary`). Someone else's first glance has the dial, the two readings and their faces only.
 struct TodayGlancePage: View, Equatable {
   static func == (a: TodayGlancePage, b: TodayGlancePage) -> Bool {
     a.model == b.model && a.isPast == b.isPast && a.circlesOn == b.circlesOn && a.day == b.day && a.member == b.member
-      && (a.memberFaces == nil) == (b.memberFaces == nil)
+      && a.layout == b.layout && (a.memberFaces == nil) == (b.memberFaces == nil)
   }
 
   /// Someone else's first glance (`MemberScreen`, read-only): no sync capsule and no Jarvis; the dial and the two readings
@@ -44,6 +73,8 @@ struct TodayGlancePage: View, Equatable {
   var member: Member?
   /// Someone else's faces (`MemberGlanceFaces`), in place of mine.
   var memberFaces: AnyView?
+  /// This phone's; the tests pass other screens.
+  var layout = TodayGlanceLayout(screen: UIScreen.main.bounds.size)
   @Environment(\.askAI) private var askAI
 
   private var g: TodayGlance { model.glance }
@@ -55,14 +86,30 @@ struct TodayGlancePage: View, Equatable {
   var body: some View {
     VStack(spacing: 0) {
       header
-      if showsScores {
-        hero.padding(.top, Rhythm.gap(32))
-        readings.padding(.top, Rhythm.gap(40))
+      if member == nil {
+        mine(TodayGlanceSummary(model))
+      } else if showsScores {
+        hero(side: Self.dialSide).padding(.top, Rhythm.gap(32))
+        readings(nil).padding(.top, Rhythm.gap(40))
         faces.padding(.top, Rhythm.gap(44))
       } else {
         faces.padding(.top, Rhythm.gap(32))
       }
     }
+  }
+
+  /// My own: the dial and both gauges keep their place while the cache and then the sync fill in the numbers. On an SE
+  /// they share a row, which leaves all three metrics and the full faces above the Jarvis key.
+  @ViewBuilder private func mine(_ summary: TodayGlanceSummary) -> some View {
+    let side = layout.sideBySide
+    let stack = side ? AnyLayout(HStackLayout(spacing: TodayGlanceLayout.sideGap)) : AnyLayout(VStackLayout(spacing: layout.gap))
+    stack {
+      hero(side: layout.dial, small: side).frame(width: side ? layout.dial : nil)
+      readings(summary, stacked: side)
+    }
+    .padding(.top, layout.gap)
+    if !summary.readings.isEmpty { quickReadings(summary.readings).padding(.top, layout.gap) }
+    faces.padding(.top, layout.gap)
   }
 
   // MARK: header: date (tap = month calendar) + sync capsule (tap = sync now / retry, hold = sync center)
@@ -110,8 +157,9 @@ struct TodayGlancePage: View, Equatable {
 
   static var dialSide: CGFloat { min(280, max(200, UIScreen.main.bounds.height * 0.32)) }
 
-  private var hero: some View {
-    let d = g.recovery, side = Self.dialSide, k = side / 280
+  private func hero(side: CGFloat, small: Bool = false) -> some View {
+    let d = g.recovery, k = side / 280
+    let tiny = side < 160   // a zoomed 320 pt screen: the label must stay inside the ticks
     return Button {
       if d.value == nil, let n = model.recoveryNext { run.recoveryNext(n.action) } else { run.level(.day(anchor: nil), dialDoor) }
     } label: {
@@ -120,11 +168,12 @@ struct TodayGlancePage: View, Equatable {
                zones: TodayGlanceRules.recoveryZones.map { $0 / 100 }, side: side) {
         VStack(spacing: 0) {
           HStack(spacing: 3) {
-            Text(tr("恢复", "Recovery")).font(.system(size: 13, weight: .medium)).tracking(2).foregroundColor(Palette.text2)
-            if d.value != nil || model.recoveryNext == nil { DoorMark() }
+            Text(tr("恢复", "Recovery")).font(.system(size: tiny ? 10 : small ? 11 : 13, weight: .medium))
+              .tracking(tiny ? 0 : small ? 1 : 2).foregroundColor(Palette.text2)
+            if !tiny, d.value != nil || model.recoveryNext == nil { DoorMark() }
           }
           if let v = d.value {
-            Text(TodayModel.fmt(v)).font(Typo.hero(100 * k)).tracking(-3 * k).foregroundColor(Palette.text)
+            Text(TodayModel.fmt(v)).font(Typo.hero((small ? 84 : 100) * k)).tracking(-3 * k).foregroundColor(Palette.text)
               .lineLimit(1).minimumScaleFactor(0.6)
               .overlay(alignment: .topTrailing) {
                 Text("%").font(.system(size: 20 * k, weight: .light)).foregroundColor(Palette.text2).offset(x: 18 * k, y: 12 * k)
@@ -133,10 +182,10 @@ struct TodayGlancePage: View, Equatable {
           } else {
             Rectangle().fill(Palette.text2).frame(width: 40 * k, height: 2).padding(.vertical, 40 * k)
           }
-          if !d.week.isEmpty, d.value != nil { MiniBars(values: d.week, tone: d.tone).padding(.top, 2) }
+          if !d.week.isEmpty, d.value != nil { MiniBars(values: d.week, tone: d.tone, height: small ? 10 : 16).padding(.top, 2) }
           if let w = d.verdict ?? d.reason {
-            Text(w).font(Typo.verdict).foregroundColor(d.value == nil ? Palette.text2 : Palette.text).lineLimit(1)
-              .minimumScaleFactor(0.8).padding(.top, 10)
+            Text(w).font(small ? Typo.label : Typo.verdict).foregroundColor(d.value == nil ? Palette.text2 : Palette.text).lineLimit(1)
+              .minimumScaleFactor(0.8).padding(.top, small ? 4 : 10)
           }
         }
         .frame(width: side * 0.66)
@@ -177,16 +226,17 @@ struct TodayGlancePage: View, Equatable {
     return tr("我今天恢复 \(TodayModel.fmt(v))%，帮我解读一下", "My recovery is \(TodayModel.fmt(v))% today. What does it mean for me?")
   }
 
-  // MARK: readings: sleep score and strain so far
+  // MARK: readings: sleep score and strain so far, then (mine) the direct metrics
 
-  private var readings: some View {
-    HStack(alignment: .top, spacing: 20) {
-      reading(g.sleep, label: tr("睡眠", "Sleep"), metric: "sleep_score")
-      reading(g.strain, label: tr("负荷", "Strain"), metric: "strain")
+  private func readings(_ summary: TodayGlanceSummary?, stacked: Bool = false) -> some View {
+    let layout = stacked ? AnyLayout(VStackLayout(spacing: 15)) : AnyLayout(HStackLayout(alignment: .top, spacing: 20))
+    return layout {
+      reading(g.sleep, label: tr("睡眠", "Sleep"), metric: "sleep_score", context: summary?.sleep)
+      reading(g.strain, label: tr("负荷", "Strain"), metric: "strain", context: summary?.strain)
     }
   }
 
-  private func reading(_ x: TodayGlance.Gauge, label: String, metric: String) -> some View {
+  private func reading(_ x: TodayGlance.Gauge, label: String, metric: String, context: String?) -> some View {
     Button { run.level(.metric(metric), "glance.reading.\(metric)") } label: {
       VStack(alignment: .leading, spacing: 8) {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -195,7 +245,12 @@ struct TodayGlancePage: View, Equatable {
           Spacer(minLength: 0)
           DoorMark()
         }
+        .lineLimit(1).minimumScaleFactor(0.7)
         BulletGauge(value: x.value, max: x.max, usual: x.usual, target: x.target, step: x.step, majors: x.majors, tone: x.tone)
+        if let context {
+          Text(context).font(Typo.caption.monospacedDigit()).foregroundColor(Palette.text2)
+            .lineLimit(1).minimumScaleFactor(0.85)
+        }
       }
       .frame(maxWidth: .infinity, minHeight: 59, alignment: .topLeading)
       .contentShape(Rectangle())
@@ -203,9 +258,43 @@ struct TodayGlancePage: View, Equatable {
     .buttonStyle(PressScale())
     .zoomDoor("glance.reading.\(metric)")
     .accessibilityElement(children: .ignore)
-    .accessibilityLabel("\(label) \(x.text ?? "—")")
+    .accessibilityLabel([label, x.text ?? "—", context].compactMap { $0 }.joined(separator: " "))
     .accessibilityHint(tr("打开\(label)的趋势", "Opens the \(label.lowercased()) trend"))
     .accessibilityAddTraits(.isButton)
+  }
+
+  private func quickReadings(_ items: [TodayGlanceSummary.Reading]) -> some View {
+    HStack(spacing: 0) {
+      ForEach(items) { item in
+        if item.id != items.first?.id {
+          Rectangle().fill(Palette.hairStrong).frame(width: 1, height: 32)
+            .padding(.horizontal, 12).accessibilityHidden(true)
+        }
+        let door = "glance.reading.\(item.id)"
+        Button { run.level(.metric(item.id), door) } label: {
+          VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+              Text(item.label).font(Typo.label)
+              DoorMark(size: 10)
+            }
+            .foregroundColor(Palette.text2)
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+              Text(item.value).font(Typo.row).foregroundColor(Palette.text)
+              if let unit = item.unit { Text(unit).font(Typo.unit).foregroundColor(Palette.text2) }
+            }
+          }
+          .lineLimit(1).minimumScaleFactor(0.8)
+          .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+          .contentShape(Rectangle())
+        }
+        .buttonStyle(PressScale())
+        .zoomDoor(door)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel([item.label, item.value, item.unit].compactMap { $0 }.joined(separator: " "))
+        .accessibilityHint(tr("打开趋势", "Opens the trend"))
+        .accessibilityAddTraits(.isButton)
+      }
+    }
   }
 
   // MARK: faces
