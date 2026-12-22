@@ -59,7 +59,7 @@ from ..dl_app import APP
 from ..i18n import L, is_en
 from ..toolspec import fill_defaults
 from ..training import card_tools
-from . import adapters, capabilities, cards, catalog, choice, context, crypto, fallback, naming, parity, posture, prompt, providers, scope_guard, web
+from . import adapters, capabilities, cards, catalog, choice, context, crypto, fallback, handover, naming, parity, posture, prompt, providers, scope_guard, web
 from . import watch
 from .choice import owner_assistant_url  # noqa: F401  (web/api.py and older callers import it from here)
 from . import fallback_params as fp
@@ -217,24 +217,40 @@ def _history(conn, conv_id: int, user_id: int, after: int | None = None, images_
 
 
 def _use_ai(conn, conv: dict, provider: dict) -> None:
-    """This conversation goes on with this AI. If it is another one, the pictures so far stay with the AI they went to (posture.for_model)."""
+    """This conversation goes on with this AI. If it is another one, the pictures so far stay with the AI they went to
+    (posture.for_model), and what the fallback may not have stays with the user's own AI (handover.py)."""
     key = posture.ai_key(provider)
     if conv["images_for"] != key:
+        if handover.left_fallback(conn, conv):
+            conn.execute("UPDATE ai_conversations SET summary = NULL, summary_upto = NULL WHERE id = %s AND user_id = %s",
+                         (conv["id"], conv["user_id"]))
         conn.execute("""UPDATE ai_conversations SET provider_id = %s, images_for = %s,
                           images_upto = (SELECT max(id) FROM ai_messages WHERE conversation_id = %s AND user_id = %s)
                         WHERE id = %s AND user_id = %s""",
                      (provider["id"], key, conv["id"], conv["user_id"], conv["id"], conv["user_id"]))
 
 
+def _moved(conn, conv: dict, user_id: int) -> bool:
+    """Has this conversation ever gone from one AI to another?"""
+    row = conn.execute("SELECT images_upto FROM ai_conversations WHERE id = %s AND user_id = %s", (conv["id"], user_id)).fetchone()
+    return bool(row and row["images_upto"] is not None)
+
+
 def _context(conn, viewer: dict, provider: dict, conv: dict, adapter: adapters.Adapter):
     """What the next model call sees (context.py): the system prompt with the stored summary, and the messages after it.
-    Over the budget, the older turns are folded into the summary first (one tools-less call, billed like any other: usage
-    event + ai_usage purpose 'compact'). Generator: yields that usage event, returns (system, history)."""
+    The fallback does not get the part of a conversation that holds what its consent keeps from it (handover.py), in the call
+    or in the fold. Over the budget, the older turns are folded into the summary first (one tools-less call, billed like any
+    other: usage event + ai_usage purpose 'compact'). Generator: yields that usage event, returns (system, history)."""
     fb = fallback.is_fallback(provider)
     state = conn.execute("SELECT summary, summary_upto, images_upto FROM ai_conversations WHERE id = %s AND user_id = %s",
                          (conv["id"], viewer["id"])).fetchone()
-    summary = state["summary"]
-    history = _history(conn, conv["id"], viewer["id"], state["summary_upto"], state["images_upto"])
+    summary, after = state["summary"], state["summary_upto"]
+    hold = handover.withheld(conn, conv["id"], viewer["id"], state["images_upto"]) if fb else None
+    if hold and hold.covers(after):   # another AI's summary of what this one may not have: start at that part instead
+        summary, after = None, hold.start - 1
+    history = _history(conn, conv["id"], viewer["id"], after, state["images_upto"])
+    if hold:
+        history = hold.apply(history)
     cut = context.fold_point(history, fb)
     if cut is not None:
         request = context.fold_request(summary, history[:cut])
@@ -616,6 +632,8 @@ def _turns(conn, viewer: dict, provider: dict, conv: dict, adapter: adapters.Ada
            client=None, cap_header: str | None = None, navigates: int = 0) -> Iterator[dict]:
     can_write = "write" in (viewer.get("token_scopes") or [])
     fb = fallback.is_fallback(provider)
+    if fb and _moved(conn, conv, viewer["id"]):   # begun with another AI: its full system prompt is not the fallback's
+        conv = {**conv, "system_prompt": prompt.build_system_prompt(conn, viewer["id"], lite=True)}
     allowed, web_tools = _tool_sets(conn, viewer["id"], provider, bool(conv.get("own_only")))
     access = toolsets.Access({t.name: t for t in (*allowed, *web_tools)}, can_write)
     budget, per_page = _page_cut(conn, viewer["id"], provider)
