@@ -865,7 +865,7 @@ class CardImportLinkIn(BaseModel):
 
 class CardImportConfirmIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    item_ids: list[int] | None = Field(default=None, max_length=P.CARD_IMPORT_MAX_ITEMS)   # None = every draft
+    item_ids: list[int] | None = Field(default=None, max_length=P.CARD_IMPORT_MAX_ITEMS)   # None = every draft, [] = none
 
 
 @router.get("/creators", dependencies=IMPORTS)
@@ -901,8 +901,9 @@ def training_creator_checked(user: str, cid: int, conn=Depends(get_conn), viewer
 
 @router.get("/card-imports", dependencies=IMPORTS)
 def list_card_imports(user: str, conn=Depends(get_conn), viewer=Depends(current_user)):
-    """The imports still open (drafts to confirm, posts being read), newest first."""
-    return {"imports": card_imports.list_open(conn, _own_cards(conn, viewer, user)), "max_items": P.CARD_IMPORT_MAX_ITEMS}
+    """The imports still open (drafts to confirm, posts being read), newest first; `max_open` = how many may be open at once."""
+    return {"imports": card_imports.list_open(conn, _own_cards(conn, viewer, user)), "max_items": P.CARD_IMPORT_MAX_ITEMS,
+            "max_open": P.CARD_IMPORT_MAX_OPEN}
 
 
 @router.post("/card-imports", dependencies=IMPORTS)
@@ -1002,5 +1003,6 @@ def discard_card_import_item(user: str, iid: int, item_id: int, conn=Depends(get
 @router.post("/card-imports/{iid}/confirm", dependencies=IMPORTS)
 def confirm_card_import(user: str, iid: int, body: CardImportConfirmIn, conn=Depends(get_conn), viewer=Depends(current_user)):
     """Save the drafts as training cards (all, or `item_ids`): `saved` lists the new cards, `kept` the drafts that could not
-    be saved with the reason (for example the same name as another card)."""
+    be saved with the reason (for example the same name as another card). An empty `item_ids` saves none: it only closes an
+    import that has no draft and nothing being read, and leaves any other as it is."""
     return _card_call(card_imports.confirm, conn, _self(viewer, user), iid, body.item_ids)

@@ -278,11 +278,15 @@ struct ImportBatch: Equatable, Identifiable {
 
   func item(_ id: Int) -> ImportItem? { items.first { $0.id == id } }
 
-  /// Nothing can be done with it any more: closed, or it holds as many posts as an import takes (`max`; the server counts
-  /// the kept, dropped and unread ones too) and none of them is a draft or still being read.
-  func over(max: Int) -> Bool {
-    state != "open" || (items.count >= max && !items.contains { $0.status == "draft" || $0.status == "reading" })
-  }
+  /// No draft to decide on and no post being read.
+  var idle: Bool { !items.contains { $0.status == "draft" || $0.status == "reading" } }
+
+  /// Nothing can be done with it any more: closed, or idle with as many posts as an import takes (`max`; the server counts
+  /// the kept, dropped and unread ones too).
+  func over(max: Int) -> Bool { state != "open" || (items.count >= max && idle) }
+
+  /// Whose posts it takes, as the page names it.
+  var who: String { creator.isEmpty ? tr("没写名字的博主", "a creator without a name") : tr("「\(creator)」", "“\(creator)”") }
 
   static func parse(_ j: [String: Any]?) -> ImportBatch? {
     guard let j, let id = (j["id"] as? NSNumber)?.intValue else { return nil }

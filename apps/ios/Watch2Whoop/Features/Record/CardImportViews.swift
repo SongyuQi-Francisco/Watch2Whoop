@@ -128,6 +128,11 @@ struct AddPostView: View {
       }
     }
     if let held = flow.held { Banner(text: held, tone: .mid) }
+    if let idle = flow.idle {   // only while no import can be opened for the waiting posts
+      ImportNote(text: tr("\(idle.who)的那次导入里没有草稿，也没有正在识别的帖子。结束它可以空出位置，已经存好的组合不受影响。", "The import of \(idle.who) has no draft and nothing being read. Ending it makes room; the combos already kept stay."))
+      SecondaryButton(title: flow.ending ? tr("正在结束…", "Ending…") : tr("结束\(idle.who)的那次导入", "End the import of \(idle.who)"), background: Palette.inSheet) { Task { await flow.end(idle) } }
+        .disabled(flow.ending)
+    }
   }
 
   @ViewBuilder private func postRow(_ p: CardImportFlow.Post) -> some View {
@@ -242,7 +247,7 @@ struct AddPostView: View {
       ImportNote(text: ImportReader.note(flow.reader))
       if flow.edited, flow.held == nil { ImportNote(text: tr("它的设置可能改过，确认后再开始。", "Its settings may have changed; check before you start."), tone: .mid) }
     }
-    PrimaryButton(title: tr("开始识别", "Start reading"), busy: loading) { submit(start: true) }
+    PrimaryButton(title: tr("开始识别", "Start reading"), busy: loading || flow.ending) { submit(start: true) }
   }
 
   @ViewBuilder private var linkNote: some View {

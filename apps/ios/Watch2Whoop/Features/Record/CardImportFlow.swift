@@ -15,8 +15,17 @@ extension TrainingStore {
     PostLinkAnswer.parse(try await importCall(.post, CardImportAPI.link, ["url": link]))
   }
 
-  func openImports() async throws -> [ImportBatch] {
-    ImportBatch.list(try await api.json(.get(CardImportAPI.imports)))
+  /// The imports still open, newest first, and how many may be open at once (nil: the server does not say).
+  func openImports() async throws -> (imports: [ImportBatch], max: Int?) {
+    let j = try await api.json(.get(CardImportAPI.imports))
+    return (ImportBatch.list(j), (j["max_open"] as? NSNumber)?.intValue)
+  }
+
+  /// Ends an import with nothing left in it: a confirmation that names no draft. The list is sent although it is empty:
+  /// without it the server would keep every draft. Nothing is saved or dropped, and an import that got a draft or a post to
+  /// read meanwhile stays open: the answer says which.
+  func endImport(_ id: Int) async throws -> ImportBatch {
+    try Self.batch(try await importCall(.post, CardImportAPI.confirm(id), ["item_ids": [Int]()]))
   }
 
   /// A new import under a followed creator (`creatorId`), or under a name.
@@ -184,6 +193,14 @@ final class CardImportFlow: ObservableObject {
   private var ended: Set<Int> = []
   /// Drafts being kept: `keep` says what becomes of them, not an answer that comes in meanwhile.
   private var keeping: Set<Int> = []
+  /// The open imports, when there are as many as the server allows and so none could be opened for the waiting posts.
+  @Published private(set) var blocked: [ImportBatch] = []
+  /// The user is ending one of them.
+  @Published private(set) var ending = false
+
+  private struct NoRoom: Error {
+    var open: [ImportBatch]
+  }
 
   init(store: TrainingStore, creator: FollowCreator, limits: ImportLimits) {
     self.store = store
@@ -241,7 +258,7 @@ final class CardImportFlow: ObservableObject {
   func resume() async {
     await askReader()
     await refresh()
-    guard batch == nil, let open = try? await store.openImports() else { return }
+    guard batch == nil, let open = try? await store.openImports().imports else { return }
     if batch == nil, let b = open.first(where: { self.mine($0) }) { adopt(b) }
   }
 
@@ -265,15 +282,77 @@ final class CardImportFlow: ObservableObject {
 
   private func ensureBatch() async throws -> ImportBatch {
     if let b = batch, !b.over(max: limits.maxItems) { return b }
-    if let b = try await store.openImports().first(where: { self.mine($0) }) {
+    if let b = try await store.openImports().imports.first(where: { self.mine($0) }) {
       adopt(b)
       return b
     }
-    guard let b = try await store.startImport(creatorId: creator.record?.id, creator: creator.name, platform: creator.platform) else {
-      throw APIError.decoding("import")
+    do {
+      guard let b = try await store.startImport(creatorId: creator.record?.id, creator: creator.name, platform: creator.platform) else {
+        throw APIError.decoding("import")
+      }
+      batch = b
+      return b
+    } catch let e as APIError {
+      // refused because of the limit? The list says so, not the words of the refusal
+      guard case .http(422, _) = e, let open = try? await store.openImports(), let max = open.max, open.imports.count >= max else { throw e }
+      throw NoRoom(open: open.imports)
     }
-    batch = b
-    return b
+  }
+
+  // MARK: no room for another import
+
+  /// The import the user may end to make room: one with nothing left in it, the oldest first; one without any post last (it
+  /// may have been opened just now on another phone).
+  var idle: ImportBatch? {
+    let some = blocked.reversed().filter { $0.state == "open" && $0.idle }
+    return some.first { !$0.items.isEmpty } ?? some.first
+  }
+
+  /// Why the posts wait while no import can be opened, and what to do when none can be ended.
+  private var noRoom: String {
+    let n = blocked.count
+    if idle != nil { return tr("已经有 \(n) 次导入开着，不能再开新的。等着的帖子还没发出去。", "\(n) imports are open already, so no other can be opened. The waiting posts have not been sent.") }
+    var names: [String] = []
+    for b in blocked where !names.contains(b.who) { names.append(b.who) }
+    let who = names.joined(separator: tr("、", ", "))
+    return tr("已经有 \(n) 次导入开着，里面都有草稿或正在识别的帖子：\(who)。先处理那里的草稿，或等识别完，再点一次「开始识别」。离开这一页的话，等着的帖子要重新选。", "\(n) imports are open already, each with a draft or a post being read: \(who). Deal with those drafts, or wait until reading is done, then tap Start reading again. If you leave this page, the waiting posts have to be picked again.")
+  }
+
+  /// Ends the import the page named, because the user tapped it. Nothing is sent afterwards: they start again themselves.
+  func end(_ b: ImportBatch) async {
+    guard !ending, blocked.contains(where: { $0.id == b.id }) else { return }
+    ending = true
+    defer { ending = false }
+    var failed: Error?
+    let now: ImportBatch
+    do {
+      now = try await store.endImport(b.id)
+    } catch {
+      failed = error   // it may be over all the same (ended before, or only the answer was lost): the server says
+      guard let b = try? await store.importBatch(b.id) else {
+        if waiting { held = Self.message(error) }
+        return
+      }
+      now = b
+    }
+    if now.state != "open" { ended.insert(now.id) }
+    guard waiting else { return }   // removed meanwhile, and the reason with them
+    if ended.contains(now.id) {
+      blocked = []
+      let done = tr("\(b.who)的那次导入已经结束。", "The import of \(b.who) is over. ")
+      if let r = reader, r != agreed {
+        held = done + Self.ask(r, was: agreed)   // the AI changed meanwhile: that is still to be said
+      } else {
+        held = done + tr("再点一次「开始识别」，等着的帖子才会发出去。", "Tap Start reading again to send the waiting posts.")
+      }
+      return
+    }
+    blocked = blocked.map { $0.id == now.id ? now : $0 }
+    if let failed, now.idle {
+      held = Self.message(failed)
+    } else {
+      held = tr("\(b.who)的那次导入又有了草稿或正在识别的帖子，没有结束它。", "The import of \(b.who) has a draft or a post being read again, so it was not ended. ") + noRoom
+    }
   }
 
   /// The import as the server has it now; the one shown stays when it cannot be asked.
@@ -331,15 +410,19 @@ final class CardImportFlow: ObservableObject {
   /// A post that has not been sent yet leaves the list; with the last one goes the reason they were waiting for.
   func remove(_ id: UUID) {
     posts.removeAll { $0.id == id && $0.stage == .waiting }
-    if !waiting { held = nil }
+    if !waiting {
+      held = nil
+      blocked = []
+    }
   }
 
   /// Reads the waiting posts, one after another, with the AI the page names at this moment.
   func run() {
     agreed = reader
     edited = false
-    guard !started else { return }
+    guard !started, !ending else { return }
     held = nil
+    blocked = []
     started = true
     Task { [weak self] in
       await self?.work()
@@ -420,8 +503,13 @@ final class CardImportFlow: ObservableObject {
       } catch let e as APIError {
         // refused for the AI's sake (the server keeps nothing of the post then): ask the user, not the next AI
         await askReader()
-        guard to != nil, let now = reader, now != to else { throw e }
-        hold(p.id, now.ready ? e.userMessage : now.message ?? e.userMessage)
+        if to != nil, let now = reader, now != to {
+          hold(p.id, now.ready ? e.userMessage : now.message ?? e.userMessage)
+          return
+        }
+        // refused because the import was ended on another phone: the post was not taken, and is not lost
+        guard case .http(422, _) = e, (try? await load(b.id)) != nil, ended.contains(b.id) else { throw e }
+        hold(p.id, tr("这次导入已经在别处结束，等着的帖子还没发出去。再点一次「开始识别」，就开一次新的。", "This import was ended elsewhere. The waiting posts have not been sent; tap Start reading again to open a new one."))
         return
       }
       set(p.id) {
@@ -458,6 +546,9 @@ final class CardImportFlow: ObservableObject {
         let text = why ?? tr("没认出来", "Could not be read")
         set(p.id) { $0.stage = .failed(text) }
       }
+    } catch let e as NoRoom {
+      blocked = e.open
+      hold(p.id, noRoom)
     } catch {
       let text = Self.message(error)
       set(p.id) { $0.stage = .failed(text) }

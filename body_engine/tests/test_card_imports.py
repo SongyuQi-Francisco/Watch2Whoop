@@ -584,6 +584,83 @@ def test_a_full_import_with_nothing_left_makes_room_and_no_other(client, world, 
     new_import(client, tok["A"])   # closes what is left
 
 
+def test_an_empty_confirmation_ends_only_an_import_with_nothing_left(client, world, conn):
+    """The way out when every import has room left and nothing in it: the app ends one the user picked with `item_ids: []`.
+    It saves and drops nothing, and an import with a draft or a post being read stays as it is."""
+    ids, tok = world
+    uid = ids["A"]
+    end = lambda i: client.post(f"{BASE}/card-imports/{i}/confirm", headers=H(tok["A"]), json={"item_ids": []})   # noqa: E731
+    opened = lambda creator: client.post(f"{BASE}/card-imports", headers=H(tok["A"]), json={"creator": creator, "platform": "douyin"})   # noqa: E731
+    got = lambda i: client.get(f"{BASE}/card-imports/{i}", headers=H(tok["A"])).json()["import"]   # noqa: E731
+    was = owned(conn, uid)
+    drafts = new_import(client, tok["A"], "示例博主 N1")
+    d = turn(client, tok["A"], drafts, [propose(card("还没定（示例）")), {"text": "好"}])
+    unread = opened("示例博主 N2").json()["import"]["id"]
+    assert turn(client, tok["A"], unread, [{"text": "这条不是训练内容。"}])["status"] == "failed"
+    reading = opened("示例博主 N3").json()["import"]["id"]
+    conn.rollback()
+    _, item = card_imports.add_item(conn, uid, reading, "video", None, 2)
+    conn.commit()
+    listed = client.get(f"{BASE}/card-imports", headers=H(tok["A"])).json()
+    assert listed["max_open"] == P.CARD_IMPORT_MAX_OPEN == len(listed["imports"])
+    assert opened("示例博主 N4").status_code == 422
+
+    before = client.get(f"{BASE}/card-imports/{drafts}/items/{d['id']}", headers=H(tok["A"])).json()
+    for i in (drafts, reading):
+        out = end(i).json()
+        assert (out["import"]["state"], out["saved"], out["kept"]) == ("open", [], [])
+    assert client.get(f"{BASE}/card-imports/{drafts}/items/{d['id']}", headers=H(tok["A"])).json() == before
+    assert [i["status"] for i in got(reading)["items"]] == ["reading"]
+    assert opened("示例博主 N4").status_code == 422
+
+    out = end(unread).json()
+    assert (out["import"]["state"], out["saved"], out["kept"], out["import"]["counts"]["failed"]) == ("closed", [], [], 1)
+    again = end(unread)   # a second tap, or the answer was lost: refused, and the import says that it is over
+    assert again.status_code == 422 and got(unread)["state"] == "closed"
+    empty = opened("示例博主 N4")
+    assert empty.status_code == 200, empty.text
+    assert end(empty.json()["import"]["id"]).json()["import"]["state"] == "closed", "one without any post"
+    assert owned(conn, uid) == was, "no card, no plan, no creator"
+
+    # no `item_ids` still means every draft; the post being read keeps its import open
+    card_imports.settle(conn, uid, item["id"], None, said="示例")
+    conn.commit()
+    out = client.post(f"{BASE}/card-imports/{drafts}/confirm", headers=H(tok["A"]), json={}).json()
+    assert (out["import"]["state"], len(out["saved"])) == ("closed", 1)
+    new_import(client, tok["A"])   # closes what is left
+
+
+@pytest.mark.parametrize("first", ["the post", "the end"])
+def test_a_post_and_the_end_of_its_import_at_the_same_time(client, world, conn, first):
+    """One phone sends a post while another ends the import: the post is in an open import, or it is refused as a whole."""
+    import threading
+    ids, tok = world
+    uid = ids["A"]
+    iid = new_import(client, tok["A"], "示例博主 O")
+    conn.rollback()
+    answers = []
+    if first == "the post":
+        card_imports.add_item(conn, uid, iid, "video", None, 2)   # not committed yet
+        call = lambda: client.post(f"{BASE}/card-imports/{iid}/confirm", headers=H(tok["A"]), json={"item_ids": []})   # noqa: E731
+    else:
+        assert card_imports.confirm(conn, uid, iid, [])["import"]["state"] == "closed"
+        call = lambda: client.post(f"{BASE}/card-imports/{iid}/items", headers=H(tok["A"]), json={"source_kind": "video", "images": frames()})   # noqa: E731
+    other = threading.Thread(target=lambda: answers.append(call()))
+    other.start()
+    other.join(1)
+    assert other.is_alive(), "one change of an import at a time"
+    conn.commit()
+    other.join(30)
+    now = client.get(f"{BASE}/card-imports/{iid}", headers=H(tok["A"])).json()["import"]
+    if first == "the post":
+        assert answers[0].status_code == 200 and answers[0].json()["import"]["state"] == "open"
+        assert (now["state"], [i["status"] for i in now["items"]]) == ("open", ["reading"])
+    else:
+        assert answers[0].status_code == 422
+        assert (now["state"], now["items"]) == ("closed", [])
+        assert FakeAdapter.calls == []
+
+
 def test_an_exercise_in_both_phases_keeps_the_seconds_of_each(client, world, conn):
     ids, tok = world
     iid = new_import(client, tok["A"])

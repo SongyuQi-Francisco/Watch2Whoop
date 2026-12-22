@@ -426,7 +426,8 @@ def confirm(conn: psycopg.Connection, uid: int, import_id, item_ids: list[int] |
     """Save the drafts (all of them, or only `item_ids`) as training cards. An item that cannot be saved (the same name as
     another card, the card limit) stays a draft with the reason. The batch closes when no draft and nothing being read is
     left; a confirmed import also restarts the creator's reminder. An item named in `item_ids` that is saved already (tapped
-    twice, or the answer was lost) is answered with the card it became, also after the batch closed; nothing is saved again."""
+    twice, or the answer was lost) is answered with the card it became, also after the batch closed; nothing is saved again.
+    An empty `item_ids` (not None) names no draft: this is how the user ends a batch with nothing left in it."""
     b = _batch_row(conn, uid, import_id, lock=True)
     before = conn.execute("""SELECT id, card_id, draft FROM training_card_import_items WHERE import_id = %s AND user_id = %s
                              AND status = 'saved' AND card_id IS NOT NULL AND id = ANY(%s) ORDER BY position""",

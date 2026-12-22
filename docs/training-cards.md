@@ -328,6 +328,14 @@ all the same: the app opens a new batch instead of taking it up again, and when 
 opening one first closes those (each locked, then looked at again). A batch with room left is never closed that way, even
 with nothing to confirm in it: another phone may be sending it a post.
 
+So three batches with room left and nothing in them could keep a fourth creator out. Only then, when opening a batch was
+refused and `GET /card-imports` lists as many as its `max_open`, the app keeps the posts waiting and offers to end **one**
+batch without a draft and without a post being read, named by its creator. The user's tap sends `confirm` with
+`{"item_ids": []}` (the list has to be there: without it every draft is saved), which saves and drops nothing and closes the
+batch only if it is still that empty; otherwise it stays open, and the page says so. Nothing is sent by itself afterwards:
+the user taps 开始识别 again. With a draft or a post being read in all of them there is no button, only whose they are. A
+phone whose batch was ended elsewhere keeps its post waiting and opens a new batch with the next tap.
+
 ### Which AI reads a post
 **One the user set up themselves**, the one picked in 我 → AI 设置 (`ai/choice.py`), never the built-in Jarvis: a post is a
 creator's pictures and words, and the user is told it goes to their own AI on their own bill. `card_imports.reader` decides
@@ -393,12 +401,12 @@ HTTP under `/v1/users/{user}/training` (self-only; 404 while `training_cards` or
 |---|---|
 | `GET / POST /creators`, `PUT / DELETE /creators/{id}` | followed creators (the list: due first) |
 | `POST /creators/{id}/checked` | "I looked": the reminder starts over |
-| `GET / POST /card-imports` | open batches / open one |
+| `GET / POST /card-imports` | open batches (and `max_open`, how many there may be) / open one |
 | `POST /card-imports/link` | a pasted link: its platform, and the page's title and text where the web rule allows reading it |
 | `GET / DELETE /card-imports/{id}` | `{"import": …}`: a batch with its items and counts / discard what is not saved yet |
 | `POST /card-imports/{id}/items` | one post: frame sheets or pictures (+ `source_url`, `duration_sec`, `transcript`, `page_text`, `ai`) in, the item in `reading` out |
 | `GET / PUT / DELETE /card-imports/{id}/items/{item}` | a draft in full / correct it (both `{"item": …}`) / drop it (`{"import": …}`, the batch as it is then) |
-| `POST /card-imports/{id}/confirm` | drafts → cards, each once; answers `import` (the batch as it is then), `saved` and `kept` (with reasons) |
+| `POST /card-imports/{id}/confirm` | drafts → cards, each once; answers `import` (the batch as it is then), `saved` and `kept` (with reasons). `item_ids`: only these; left out: every draft; empty: none, only closes a batch with nothing left |
 
 AI tools (group `training_cards`): `get_followed_creators` (read) and `save_followed_creator` (add, change, or
 `checked=true`). Removing a creator is done on the screen, not by the AI. An MCP client (an external AI) can already make
