@@ -336,6 +336,13 @@ it, once, and the turn runs on exactly that provider (`chat.Errand`; it is not l
   starts; the phone sends `key` back as `ai` with each post, and when another AI is in use by then the server
   answers 409 `import_ai_changed` and keeps nothing, so a post never goes to a service the page did not name. An app that
   does not send `ai` works as before.
+- `key` stands for the provider **and the version of its settings**: its id and the time the settings were last saved
+  (`ai_providers.updated_at`), e.g. `p:12:64e1f0c9a3b40`. The address, model, name or API key of a provider can be changed on another device
+  while its id stays the same; the key the page has is then refused in the same way, and the message says that the settings
+  may have changed. Any save of that AI's settings counts, the budget included: one more tap is asked for rather than one too few.
+  Using the AI, or changing another one, does not change the key. The key holds nothing of the settings (no address,
+  no API key, no hash of either), is opaque to the app, and is only for imports: elsewhere an AI is still named `p:<id>`. A
+  key without a version (`p:12`) is refused the same way.
 
 ### What the reading turn can do
 A post is content, not instructions, and may contain text that tells the model to do something. The prepared message says

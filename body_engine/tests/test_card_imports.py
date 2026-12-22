@@ -9,7 +9,9 @@ migration 1250, training/card_imports.py and training/creators.py).
 All names below are fictional examples (「示例」): no real creator, post or person's data.
 """
 import base64
+import json
 import os
+import re
 import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -670,8 +672,8 @@ def test_the_frames_only_go_to_the_users_own_ai(client, world, conn, built_in):
     own = providers.default_provider(conn, ids["B"])
     choice.choose(conn, ids["B"], f"p:{own['id']}")
     conn.commit()
-    assert page("B")["ready"] and page("B")["key"] == f"p:{own['id']}" and page("B")["name"]
-    got = turn(client, tok["B"], iid, [propose(card("自己的 AI（示例）")), {"text": "好"}], ai=f"p:{own['id']}")
+    assert page("B")["ready"] and page("B")["key"].startswith(f"p:{own['id']}:") and page("B")["name"]
+    got = turn(client, tok["B"], iid, [propose(card("自己的 AI（示例）")), {"text": "好"}], ai=page("B")["key"])
     assert got["status"] == "draft" and {c["api_key"] for c in FakeAdapter.calls} == {"sk-ant-test-B-0000-secret"}
     client.delete(f"{BASE}/card-imports/{iid}", headers=H(tok["B"]))
 
@@ -718,6 +720,103 @@ def test_the_ai_that_was_checked_is_the_one_that_reads(client, world, conn, buil
     monkeypatch.setitem(catalog.KINDS["anthropic_api"], "vision", False)
     assert refused(client, tok["B"], iid)[1]["code"] == "no_vision"
     client.delete(f"{BASE}/card-imports/{iid}", headers=H(tok["B"]))
+
+
+FIRST = {"kind": "openai_compatible", "display_name": "示例 AI", "model": "model-one", "base_url": "https://one.example.test/v1",
+         "api_key": "sk-first-account-7777"}
+
+
+@pytest.fixture()
+def compatible(client, world):
+    """C's only AI: an OpenAI-compatible endpoint, whose address, model, name and account can all be changed under the same id."""
+    h = H(world[1]["C"])
+    r = client.post("/v1/users/me/ai-providers", headers=h, json=FIRST)
+    assert r.status_code == 201, r.text
+    url = f"/v1/users/me/ai-providers/{r.json()['id']}"
+    yield r.json()["id"], lambda **change: client.patch(url, headers=h, json=change).raise_for_status()
+    client.delete(url, headers=h)
+
+
+def named(client, token) -> dict:
+    ai = client.get(f"{BASE}/follow", headers=H(token)).json()["import"]["ai"]
+    assert ai["ready"], ai
+    return ai
+
+
+@pytest.mark.parametrize("change", [
+    {"base_url": "https://two.example.test/v1"},
+    {"model": "model-two"},
+    {"display_name": "示例 AI 二"},
+    {"api_key": "sk-other-account-0000"},
+    {"api_key": "sk-other-account-7777"},   # another account whose key ends the same
+], ids=["address", "model", "name", "account", "account-same-ending"])
+def test_an_ai_whose_settings_changed_is_asked_about_again(client, world, conn, compatible, change):
+    """The page named an AI; its settings are changed on another device, its id stays. The post that comes with what the page
+    had is refused before anything is kept or sent, and goes with what the page says after it looked again."""
+    ids, tok = world
+    pid, edit = compatible
+    iid = new_import(client, tok["C"])
+    before = named(client, tok["C"])
+    got = turn(client, tok["C"], iid, [propose(card("改设置之前（示例）")), {"text": "好"}], ai=before["key"])
+    assert got["status"] == "draft"
+    client.delete(f"{BASE}/card-imports/{iid}", headers=H(tok["C"]))
+
+    iid = new_import(client, tok["C"])
+    talks = lambda: conn.execute("SELECT count(*) AS n FROM ai_conversations WHERE user_id = %s", (ids["C"],)).fetchone()["n"]   # noqa: E731
+    had = talks()
+    conn.rollback()
+    edit(**change)
+    status, why = refused(client, tok["C"], iid, ai=before["key"])
+    assert (status, why["code"]) == (409, "import_ai_changed") and talks() == had
+    conn.rollback()
+    after = named(client, tok["C"])
+    now = {**FIRST, **change}
+    assert why["ai"] == after and after["key"] != before["key"]
+    assert (after["name"], after["model"]) == (now["display_name"], now["model"])
+    assert now["display_name"] in why["message"] and now["model"] in why["message"] and "设置" in why["message"], "the name alone may look the same"
+    assert re.fullmatch(rf"p:{pid}:[0-9a-f]+", after["key"])
+    shown = json.dumps(why, ensure_ascii=False).replace(after["key"], "")
+    assert not any(x in shown for x in ("example.test", "sk-", "7777", "0000")), "no address, nothing of an API key"
+
+    FakeAdapter.calls = []
+    got = turn(client, tok["C"], iid, [propose(card("改设置之后（示例）")), {"text": "好"}], ai=after["key"])
+    assert got["status"] == "draft"
+    assert {(c["base_url"], c["model"], c["api_key"]) for c in FakeAdapter.calls} == {(now["base_url"], now["model"], now["api_key"])}
+    client.delete(f"{BASE}/card-imports/{iid}", headers=H(tok["C"]))
+
+
+def test_an_ai_that_did_not_change_is_not_asked_about_again(client, world, conn, compatible):
+    from body_engine.ai import choice
+    ids, tok = world
+    pid, _ = compatible
+    iid = new_import(client, tok["C"])
+    key = named(client, tok["C"])["key"]
+    assert len(key) <= 40, "what CardImportItemIn.ai takes"
+    for n in range(2):   # one tap for a row of posts: reading one does not change it
+        assert turn(client, tok["C"], iid, [propose(card(f"没变 {n}（示例）")), {"text": "好"}], ai=key)["status"] == "draft"
+    other = providers.create_provider(conn, ids["C"], {**FIRST, "display_name": "示例 AI 三"})   # another AI of theirs, not in use
+    providers.update_provider(conn, ids["C"], other["id"], {"model": "model-three"})
+    providers.update_provider(conn, ids["B"], providers.default_provider(conn, ids["B"])["id"], {"display_name": "别人的（示例）"})
+    conn.commit()
+    assert named(client, tok["C"])["key"] == key
+
+    assert turn(client, tok["C"], iid, [propose(card("旧版 app（示例）")), {"text": "好"}])["status"] == "draft"   # sends no `ai`
+    client.delete(f"{BASE}/card-imports/{iid}", headers=H(tok["C"]))
+    iid = new_import(client, tok["C"])
+    for old in (f"p:{pid}", f"p:{pid}:", f"p:{pid}:0"):   # a page from before the key had a version
+        status, why = refused(client, tok["C"], iid, ai=old)
+        assert (status, why["code"], why["ai"]["key"]) == (409, "import_ai_changed", key) and "示例 AI" in why["message"]
+    assert choice.key_of(choice.effective(conn, ids["C"])) == f"p:{pid}", "the AI settings still name it by its id"
+
+    choice.choose(conn, ids["C"], f"p:{other['id']}")   # and a different AI is still a different AI
+    conn.commit()
+    status, why = refused(client, tok["C"], iid, ai=key)
+    assert (status, why["code"]) == (409, "import_ai_changed") and "示例 AI 三" in why["message"] and "不一样" in why["message"]
+    assert why["ai"]["key"].startswith(f"p:{other['id']}:")
+    client.delete(f"{BASE}/card-imports/{iid}", headers=H(tok["C"]))
+    providers.delete_provider(conn, ids["C"], other["id"])
+    conn.execute("DELETE FROM ai_choice WHERE user_id = %s", (ids["C"],))
+    conn.commit()
 
 
 def test_a_confirmation_adds_the_combo_once(client, world, conn, dsn):

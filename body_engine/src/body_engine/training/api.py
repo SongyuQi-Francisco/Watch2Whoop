@@ -855,7 +855,7 @@ class CardImportItemIn(BaseModel):
     duration_sec: int | None = Field(default=None, ge=1, le=P.CARD_MAX_CLIP_AT_SEC)   # a video's length, measured on the phone
     transcript: str | None = Field(default=None, max_length=P.CARD_IMPORT_MAX_TRANSCRIPT)   # the voice-over as text with times (on-device)
     page_text: str | None = Field(default=None, max_length=P.CARD_IMPORT_MAX_PAGE_TEXT)     # what POST .../card-imports/link read, if anything
-    ai: str | None = Field(default=None, max_length=40)   # the AI the page named (`import.ai.key` of GET .../follow): 409 if it is another by now
+    ai: str | None = Field(default=None, max_length=40)   # the AI the page named (`import.ai.key` of GET .../follow): 409 if it or its settings changed since
 
 
 class CardImportLinkIn(BaseModel):
@@ -947,7 +947,8 @@ def add_card_import_item(user: str, iid: int, body: CardImportItemIn, viewer=Dep
     seconds per exercise, and can do nothing else (card_imports.errand); answers at once with the item in status `reading`
     (poll GET .../card-imports/{id}). The turn runs in the background like a chat message (ai/runs.py): 409 `busy` while
     another turn of the user runs, the provider / budget / vision errors of POST /v1/assistant/chat, 409
-    `import_needs_own_ai` when Jarvis is on the built-in AI, and 409 `import_ai_changed` when `ai` is not the AI in use now.
+    `import_needs_own_ai` when Jarvis is on the built-in AI, and 409 `import_ai_changed` when `ai` is not the AI in use now, with
+    the settings it had.
     The AI is chosen once, here, and the turn runs on that one. The frames are deleted with the turn's conversation when it ends."""
     uid = _self(viewer, user)
     from .. import api as app_api

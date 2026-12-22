@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import json
 import urllib.parse
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Iterator
 
 import psycopg
@@ -206,7 +206,12 @@ def prompt(batch: dict, kind: str, caption: str | None, *, transcript: str | Non
 
 
 def _ai_key(provider: dict) -> str:
-    return f"p:{provider['id']}"   # as ai/choice.py names an option
+    """The AI as the page named it: which provider, and which version of its settings. The id stays the same when the user
+    points a provider at another address, model or account, so the time its settings were last saved goes with it
+    (`updated_at`, set by every change in ai/providers.py). Nothing of the settings themselves is in here, not even hashed.
+    Only imports use this key; ai/choice.py names an option by its id alone."""
+    saved = (provider["updated_at"] - datetime(1970, 1, 1, tzinfo=timezone.utc)) // timedelta(microseconds=1)
+    return f"p:{provider['id']}:{saved:x}"
 
 
 def reader(conn: psycopg.Connection, uid: int, shown: str | None = None) -> dict:
@@ -214,7 +219,8 @@ def reader(conn: psycopg.Connection, uid: int, shown: str | None = None) -> dict
     also when it is the user's pick or what is left while their own is switched off: an import sends a creator's
     pictures and words, for which the user was told their own AI and their own bill. Everything that would stop the turn
     (no AI, a subscription used in its own app, no pictures, the month's budget) raises ChatError here, before anything
-    is kept. `shown`: the AI the page named; another one now is asked about first (import_ai_changed)."""
+    is kept. `shown`: the AI the page named (`_ai_key`); another one now, or the same one with other settings, is asked about
+    first (import_ai_changed)."""
     from ..ai import catalog, chat, choice, fallback
     if choice.effective(conn, uid)["source"] == "fallback":
         raise chat.ChatError("import_needs_own_ai", L("导入帖子要用你自己的 AI：先在「我 → AI 设置」里接入并选用它。内置的 Jarvis 不读导入的帖子",
@@ -225,9 +231,13 @@ def reader(conn: psycopg.Connection, uid: int, shown: str | None = None) -> dict
         raise chat.ChatError("import_needs_own_ai", L("导入帖子要用你自己的 AI", "Importing a post needs your own AI"), status=409)
     if shown is not None and shown != _ai_key(provider):
         name = catalog.display_name(provider)
-        raise chat.ChatError("import_ai_changed", L(f"现在用的 AI 是「{name}」，和刚才页面上的不一样。确认要发给它，再点一次开始识别",
-                                                   f"The AI in use is now “{name}”, not the one this page showed. To send the post to it, "
-                                                   "start reading again"), status=409, ai=_reader_view(provider))
+        if shown.split(":")[:2] == ["p", str(provider["id"])]:   # the same name may be on the page already: say what is different
+            why = L(f"「{name}」的设置可能改过（现在的模型是 {provider['model']}）。确认还要发给它，再点一次开始识别",
+                    f"The settings of “{name}” may have changed (its model is now {provider['model']}). To send the post to it, start reading again")
+        else:
+            why = L(f"现在用的 AI 是「{name}」，和刚才页面上的不一样。确认要发给它，再点一次开始识别",
+                    f"The AI in use is now “{name}”, not the one this page showed. To send the post to it, start reading again")
+        raise chat.ChatError("import_ai_changed", why, status=409, ai=_reader_view(provider))
     if chat.can_see(provider) is False:
         raise chat.ChatError("no_vision", L("这个 AI 看不了图片，换一个能看图的再导入", "This AI can't read images; pick one that can, then import"), status=422)
     chat.check_budget(conn, uid, provider)
