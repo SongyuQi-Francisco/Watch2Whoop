@@ -105,7 +105,8 @@ Nobody pushes to `main`, maintainers included; every change is a pull request.
    results, screenshots or CI links), is the review. Merging without it, with a failing or pending required check, or by
    overriding the rules is not done.
 6. **Squash merge** — by a maintainer. Never write "merged" by hand: the merge record (merge commit, CI verdict,
-   migration numbers) is posted on the PR by `merge-record.yml`.
+   migration numbers) is posted on the PR by `merge-record.yml`, on the push to `main`. If one is missing, run that workflow
+   by hand on `main` with the PR number.
 
 ### Design changes and direction changes
 - **Prototype first.** A change to interaction or motion starts as a prototype behind a flag and is measured on a

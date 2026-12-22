@@ -1,22 +1,39 @@
 # Merge record (retrospective 2026-11, rule H): when a pull request is merged this workflow leaves one comment with the
 # merge commit, the CI verdict of the merged head and the migration numbers it adds. Nobody writes "merged" by hand.
-# A failure here never affects the merge (the merge already happened; the step ends green on error).
-# pull_request_target only to get a token that can comment; it checks out nothing and runs no code from the pull request.
+# A failure here never affects the merge (the merge already happened; the job ends green on error).
+#
+# It runs on the push to main that the merge makes, not on pull_request_target (the repository blocks that event). The pushed
+# commit only counts when GitHub's API says it is the merge commit of a merged pull request into this repository's main.
+# Nothing is checked out and no code, title or text of the pull request reaches the shell: only its number, commit ids,
+# migration numbers and check names are used, each checked first.
+#
+# By hand, for a merge that has no record: Actions -> Merge record -> Run workflow on main, with the pull request's number.
+# The same checks apply, and a pull request that has its record already gets no second one.
 name: Merge record
 
 on:
-  pull_request_target:
-    types: [closed]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Number of a merged pull request that has no merge record
+        required: true
+        type: number
 
 permissions:
   contents: read
   pull-requests: write
   checks: read
 
+concurrency:
+  group: merge-record-${{ github.event_name == 'push' && github.sha || inputs.pr }}
+  cancel-in-progress: false
+
 jobs:
   record:
     name: Merge record
-    if: ${{ github.event.pull_request.merged == true }}
+    if: ${{ github.ref == 'refs/heads/main' && github.ref_protected }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -25,36 +42,74 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
-          BASE: ${{ github.event.pull_request.base.ref }}
+          EVENT: ${{ github.event_name }}
+          PUSH_SHA: ${{ github.sha }}
+          INPUT_PR: ${{ inputs.pr }}
         shell: bash
         run: |
           set -uo pipefail
           marker='<!-- merge-record -->'
-          if gh api "repos/$REPO/issues/$PR/comments" --paginate --jq '.[].body' | grep -qF "$marker"; then
-            echo "already recorded"; exit 0
+          stop() { echo "::error::$1"; exit 1; }
+          is_sha() { [[ "$1" =~ ^[0-9a-f]{40}$ ]]; }
+          is_number() { [[ "$1" =~ ^[1-9][0-9]{0,8}$ ]]; }
+
+          # 1. Which pull request: the one whose merge commit was just pushed, or the number given by hand
+          if [ "$EVENT" = push ]; then
+            is_sha "$PUSH_SHA" || stop "not a commit id"
+            pr=""
+            for pause in 0 5 10 20 30; do   # GitHub links a commit to its pull request a moment after the push
+              sleep "$pause"
+              pr="$(gh api "repos/$REPO/commits/$PUSH_SHA/pulls" --jq '.[] | select(.merged_at != null
+                and .merge_commit_sha == env.PUSH_SHA and .base.ref == "main" and .base.repo.full_name == env.REPO) | .number')" || pr=""
+              [ -z "$pr" ] || break
+            done
+            [ -n "$pr" ] || { echo "$PUSH_SHA is not the merge commit of a pull request into main"; exit 0; }
+          else
+            pr="$INPUT_PR"
           fi
-          # CI verdict of the merged head: the last check run of each name
-          checks="$(gh api "repos/$REPO/commits/$HEAD_SHA/check-runs" --paginate \
-            --jq '.check_runs[] | [.name, (.conclusion // .status)] | @tsv' 2>/dev/null \
-            | awk -F'\t' '{last[$1]=$2} END {for (n in last) print "- " n "：" last[n]}' | sort)"
+          is_number "$pr" || stop "not one pull request number"
+
+          # 2. Ask again about exactly that pull request
+          info="$(gh api "repos/$REPO/pulls/$pr" --jq '[.merged, .merged_at, .merge_commit_sha, .base.ref, .base.repo.full_name,
+            .head.sha] | map(. // "-" | tostring) | @tsv')" || stop "cannot read pull request $pr"
+          IFS=$'\t' read -r merged merged_at merge_sha base base_repo head_sha <<< "$info"
+          [ "$merged" = true ] && [ "$merged_at" != - ] || stop "pull request $pr is not merged"
+          [ "$base" = main ] && [ "$base_repo" = "$REPO" ] || stop "pull request $pr did not go into main"
+          is_sha "$merge_sha" && is_sha "$head_sha" || stop "pull request $pr has no usable commit ids"
+          [ "$EVENT" != push ] || [ "$merge_sha" = "$PUSH_SHA" ] || stop "$PUSH_SHA is not the merge commit of pull request $pr"
+          onmain="$(gh api "repos/$REPO/compare/$merge_sha...main?per_page=1" --jq .status)" || stop "cannot compare with main"
+          [ "$onmain" = identical ] || [ "$onmain" = ahead ] || stop "$merge_sha is not on main"
+
+          # 3. One record per pull request. A failed read stops here: it must not look like "no record yet".
+          # Only a record by this workflow or the owner counts, so nobody else's comment can suppress it.
+          recorded() {
+            local n
+            n="$(gh api "repos/$REPO/issues/$pr/comments?per_page=100" --paginate --jq '.[] | select((.user.login == "github-actions[bot]"
+              or .author_association == "OWNER") and (.body | contains("<!-- merge-record -->"))) | .id')" || stop "cannot read the comments"
+            [ -n "$n" ]
+          }
+          if recorded; then echo "already recorded"; exit 0; fi
+
+          # CI verdict of the merged head: the newest check run of each name (names lose what Markdown or a mention would use)
+          checks="$(gh api "repos/$REPO/commits/$head_sha/check-runs?per_page=100" --paginate \
+            --jq '.check_runs[] | [.id, (.name | gsub("[^\\p{L}\\p{N} ().,:/_+-]"; " ") | .[0:80]), (.conclusion // .status)] | @tsv' 2>/dev/null \
+            | sort -n | awk -F'\t' '{last[$2]=$3} END {for (n in last) print "- " n "：" last[n]}' | sort)"
           [ -n "$checks" ] || checks="- （没有查到检查结果）"
-          migs="$(gh api "repos/$REPO/pulls/$PR/files" --paginate --jq '.[].filename' 2>/dev/null \
+          migs="$(gh api "repos/$REPO/pulls/$pr/files?per_page=100" --paginate --jq '.[].filename' 2>/dev/null \
             | sed -nE 's#^body_engine/src/body_engine/migrations/([0-9]+)_.*\.sql$#\1#p' | sort -u | paste -sd, - | sed 's/,/、/g')"
           [ -n "$migs" ] || migs="无"
           {
             echo "$marker"
             echo "**合并记录（自动生成）**"
             echo
-            echo "- 合并提交：\`${MERGE_SHA}\`（进入 \`${BASE}\`）"
-            echo "- 合并的 PR 头：\`${HEAD_SHA}\`"
+            echo "- 合并提交：\`${merge_sha}\`（进入 \`main\`）"
+            echo "- 合并的 PR 头：\`${head_sha}\`"
             echo "- 迁移编号：${migs}"
             echo "- 合并时该提交上的检查结果："
             echo "$checks"
             echo
             echo "部署状态、验证结果不在这条记录里；需要的话由负责的会话另外写评论。"
           } > "$RUNNER_TEMP/body.md"
-          gh api -X POST "repos/$REPO/issues/$PR/comments" -F body=@"$RUNNER_TEMP/body.md" >/dev/null
-          echo "recorded"
+          if recorded; then echo "recorded meanwhile"; exit 0; fi
+          gh api -X POST "repos/$REPO/issues/$pr/comments" -F body=@"$RUNNER_TEMP/body.md" >/dev/null || stop "cannot comment on $pr"
+          echo "recorded on $pr"
