@@ -81,13 +81,13 @@ def _latest_days(conn: psycopg.Connection, user_id: int, hk: list) -> dict:
 
 def _native(conn: psycopg.Connection, user_id: int) -> tuple[bool, bool]:
     """(the phone's latest engine batch came from the native app, the server still has to switch the user for it to count):
-    rawdata/cutover.on_native_app / native_waiting. A failure reads as neither."""
+    rawdata/cutover.on_native_app / native_waiting. A failure reads as neither (a savepoint: only the failed query is undone)."""
     from . import cutover
     try:
-        native = cutover.on_native_app(conn, user_id)
-        return native, native and cutover.native_waiting(conn, user_id)
+        with conn.transaction():
+            native = cutover.on_native_app(conn, user_id)
+            return native, native and cutover.native_waiting(conn, user_id)
     except Exception:  # noqa: BLE001  the panel must answer
-        conn.rollback()
         return False, False
 
 

@@ -311,7 +311,8 @@ def test_chat_write_rejected_and_new_message_closes_pending(client, world, setup
 
 
 def test_logging_runs_directly_only_delete_asks(client, world, setup, dsn):
-    """Owner's rule: logging writes run without confirmation; deleting / undoing still asks."""
+    """Owner's rule: logging writes run without confirmation; deleting / undoing still asks, and so does what others will see
+    (circle likes, comments and invite codes)."""
     ids, tok = world
     args = {"occurred_at": "2026-10-16T20:00", "title": "测试：直接记", "category": None, "body_part": None,
             "severity": None, "note": None}
@@ -326,7 +327,8 @@ def test_logging_runs_directly_only_delete_asks(client, world, setup, dsn):
     assert chat_mod.ALWAYS_CONFIRM == {"undo_sparky_entry", "undo_meal_log", "undo_day_changes", "delete_journal_entry", "delete_lab_results", "delete_observation",
                                        "delete_supplement", "remove_product", "remove_shopping_items", "remove_staple", "delete_workout",
                                        "rollback_write", "delete_custom_exercise", "apply_memory_changes",
-                                       "remove_card_from_plan", "delete_training_card", "delete_card_plan"}
+                                       "remove_card_from_plan", "delete_training_card", "delete_card_plan",
+                                       "like_circle_post", "comment_circle_post", "create_circle_invite"}
 
 
 def test_memory_writes_without_confirmation(client, world, setup, dsn):
@@ -1270,3 +1272,69 @@ def test_api_provider_triggers_read_auto_and_caps_at_two_cards(client, world, se
     evs = sse(chat(client, tok["A"], "看看饮食目标模板和菜谱").text)
     got = [d["card"]["type"] for e, d in evs if e == "card"]
     assert got == ["goals", "templates"] and len(got) == chat_mod.MAX_CARDS_PER_TURN == 2
+
+
+@pytest.mark.parametrize("approve", [True, False])
+def test_one_page_jump_per_user_message_across_a_confirmation(client, world, setup, dsn, monkeypatch, approve):
+    """The app opens at most one page per user message: answering a confirmation goes on with the same turn, so the jump made
+    before it still counts. The next message starts again, and a jump that was refused never used up the one allowed."""
+    _, tok = world
+    monkeypatch.setattr(chat_mod, "ALWAYS_CONFIRM", chat_mod.ALWAYS_CONFIRM | {"add_event"})
+    head = {**H(tok["A"]), "X-App-Client": "ios-native", "X-App-Version": "2.2.0", "X-App-Build": "20"}
+    asked = iter(range(100))
+
+    def go(target):
+        return {"id": f"n{next(asked)}", "name": "navigate_app", "args": {"target": target, "params": None}}
+
+    def write():
+        return {"id": f"w{next(asked)}", "name": "add_event", "args": {
+            "occurred_at": "2026-10-16T21:00", "title": "测试：跳转", "category": None, "body_part": None, "severity": None, "note": None}}
+
+    def say(text, conv=None):
+        r = client.post("/v1/assistant/chat", headers=head, json={"message": text, "conversation_id": conv})
+        return sse(r.text)
+
+    def decide(evs):
+        assert evs[-1][0] == "confirm"
+        r = client.post("/v1/assistant/chat/confirm", headers=head,
+                        json={"call_id": evs[-1][1]["calls"][0]["call_id"], "approve": approve})
+        return sse(r.text)
+
+    def jumps(evs):
+        return [d["target"] for e, d in evs if e == "navigate"]
+
+    with db(dsn) as c:
+        flags.set_flag(c, "jarvis_actions", "all", actor="test")
+    try:
+        # a jump, a write that waits, and after the answer another try to jump
+        FakeAdapter.script = [{"tool_calls": [go("page.today"), write()]}]
+        first = say("打开今天页，再记一下")
+        conv = first[-1][1]["conversation_id"]
+        FakeAdapter.script = [{"tool_calls": [go("page.food"), go("page.body_all")]}, {"text": "好了"}]
+        after = decide(first)
+        assert after[-1][0] == "done"
+        assert jumps(first) == ["page.today"] and jumps(after) == []
+        assert "达到上限" in FakeAdapter.calls[-1]["history"][-1]["content"][0]["content"]   # the model is told, so it just answers
+
+        # two confirmations in one turn: still one
+        FakeAdapter.script = [{"tool_calls": [write()]}]
+        a = say("再记一条", conv)
+        FakeAdapter.script = [{"tool_calls": [go("page.food"), write()]}]
+        b = decide(a)
+        FakeAdapter.script = [{"tool_calls": [go("page.body_all")]}, {"text": "好了"}]
+        assert (jumps(a), jumps(b), jumps(decide(b))) == ([], ["page.food"], [])
+
+        # a refused jump before the confirmation does not count, the one after it goes through
+        FakeAdapter.script = [{"tool_calls": [go("page.nowhere"), write()]}]
+        a = say("打开那个页面", conv)
+        FakeAdapter.script = [{"tool_calls": [go("page.body_all")]}, {"text": "好了"}]
+        assert (jumps(a), jumps(decide(a))) == ([], ["page.body_all"])
+
+        # the next message has its own jump, also when the last one was left at its confirmation
+        FakeAdapter.script = [{"tool_calls": [go("page.today"), write()]}]
+        assert jumps(say("回今天，记一下", conv)) == ["page.today"]
+        FakeAdapter.script = [{"tool_calls": [go("page.food")]}, {"text": "好"}]
+        assert jumps(say("算了，看饮食", conv)) == ["page.food"]
+    finally:
+        with db(dsn) as c:
+            flags.set_flag(c, "jarvis_actions", "off", actor="test")

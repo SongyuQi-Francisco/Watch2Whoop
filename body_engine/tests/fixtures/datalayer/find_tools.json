@@ -190,6 +190,29 @@
      ]
     ],
     [
+     "circles",
+     "圈子：近期训练动态、排行榜、点赞、评论、生成邀请码",
+     [
+      "get_circle_feed",
+      "get_circle_leaderboard",
+      "like_circle_post",
+      "comment_circle_post",
+      "create_circle_invite"
+     ]
+    ],
+    [
+     "app",
+     "App 与个人概况：饮水查询、同步状态、消息中心、共享摘要、基础资料、开始今日训练",
+     [
+      "start_workout_session",
+      "get_water",
+      "get_sync_status",
+      "get_inbox_summary",
+      "get_sharing_summary",
+      "update_profile_basics"
+     ]
+    ],
+    [
      "training_cards",
      "训练卡片 / 跟练：把跟练博主的视频 / 图文整理成一次训练（热身 + 训练两段，带讲解要点），博主的训练计划和跟练，用户自己拼的组合，排进 / 移出周计划、删除；关注的跟练博主和更新提醒",
      [
@@ -335,6 +358,24 @@
      "home",
      "今天页首页：放上 / 移走卡片、关注点（新版首页 ui_ai_first）",
      null
+    ],
+    [
+     "circles",
+     "圈子：近期训练动态、排行榜、点赞、评论、生成邀请码",
+     [
+      "get_circle_feed",
+      "get_circle_leaderboard"
+     ]
+    ],
+    [
+     "app",
+     "App 与个人概况：饮水查询、同步状态、消息中心、共享摘要、基础资料、开始今日训练",
+     [
+      "get_water",
+      "get_sync_status",
+      "get_inbox_summary",
+      "get_sharing_summary"
+     ]
     ],
     [
      "training_cards",
@@ -483,6 +524,16 @@
    {
     "group": "home",
     "about": "今天页首页：放上 / 移走卡片、关注点（新版首页 ui_ai_first）",
+    "tools": []
+   },
+   {
+    "group": "circles",
+    "about": "圈子：近期训练动态、排行榜、点赞、评论、生成邀请码",
+    "tools": []
+   },
+   {
+    "group": "app",
+    "about": "App 与个人概况：饮水查询、同步状态、消息中心、共享摘要、基础资料、开始今日训练",
     "tools": []
    },
    {
@@ -681,6 +732,29 @@
      "今天页首页：放上 / 移走卡片、关注点（新版首页 ui_ai_first）",
      [
       "set_home"
+     ]
+    ],
+    [
+     "circles",
+     "圈子：近期训练动态、排行榜、点赞、评论、生成邀请码",
+     [
+      "get_circle_feed",
+      "get_circle_leaderboard",
+      "like_circle_post",
+      "comment_circle_post",
+      "create_circle_invite"
+     ]
+    ],
+    [
+     "app",
+     "App 与个人概况：饮水查询、同步状态、消息中心、共享摘要、基础资料、开始今日训练",
+     [
+      "start_workout_session",
+      "get_water",
+      "get_sync_status",
+      "get_inbox_summary",
+      "get_sharing_summary",
+      "update_profile_basics"
      ]
     ],
     [
@@ -883,6 +957,21 @@
     "about": "今天页首页：放上 / 移走卡片、关注点（新版首页 ui_ai_first）",
     "tools": [
      "set_home"
+    ]
+   },
+   {
+    "group": "circles",
+    "about": "圈子：近期训练动态、排行榜、点赞、评论、生成邀请码",
+    "tools": []
+   },
+   {
+    "group": "app",
+    "about": "App 与个人概况：饮水查询、同步状态、消息中心、共享摘要、基础资料、开始今日训练",
+    "tools": [
+     "start_workout_session",
+     "get_water",
+     "get_sync_status",
+     "update_profile_basics"
     ]
    },
    {
