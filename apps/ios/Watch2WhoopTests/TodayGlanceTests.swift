@@ -488,3 +488,37 @@ final class TodayL1DataTests: XCTestCase {
     XCTAssertFalse(Endpoint.sleepNight(nil).query.contains { $0.name == "date" })
   }
 }
+
+extension TodayGlanceTests {
+  func testGlanceSummaryUsesMetricRoutesAndKeepsZeroSteps() {
+    let scores = ["today": ["hrv_night_ms": 64, "rhr_night": 53, "sleep_actual_min": 452]]
+    let model = TodayModel(TodayInputs(today: ["scores": scores], activity: ["daily": ["steps": 0]],
+                                       coach: ["target_low": 10.5, "target_high": 14]))
+    let summary = TodayGlanceSummary(model)
+    XCTAssertEqual(summary.readings.map(\.id), ["hrv", "resting_hr", "steps"])
+    XCTAssertEqual(summary.readings.map(\.value), ["64", "53", "0"])
+    XCTAssertEqual(summary.readings.map(\.unit), ["ms", "bpm", nil])
+    for row in summary.readings { XCTAssertNotNil(MetricCatalog.conf(row.id)) }
+    XCTAssertEqual(summary.sleep, "7 小时 32 分")
+    XCTAssertEqual(summary.strain, "目标 10.5–14")
+    Lang.override = "en"
+    let english = TodayGlanceSummary(model)
+    XCTAssertEqual(english.sleep, "7 h 32 min")
+    XCTAssertEqual(english.strain, "Target 10.5–14")
+  }
+
+  func testGlanceSummaryNeverBorrowsAnOlderNightOrAnotherDay() {
+    let day = "2026-12-15"
+    let stale: [String: Any] = ["end": "2026-12-14", "dates": ["2026-12-14"],
+                                "series": ["hrv": ["values": [64]], "steps": ["values": [8456]]]]
+    let model = TodayModel(TodayInputs(today: ["date": day, "scores": ["last_sleep": ["sleep_actual_min": 400]]],
+                                       coach: ["target_low": 8, "target_high": 12],
+                                       userToday: "2026-12-16", trends: stale))
+    let summary = TodayGlanceSummary(model)
+    XCTAssertNil(summary.sleep)
+    XCTAssertNil(summary.strain)
+    XCTAssertTrue(summary.readings.isEmpty)
+    let partial = TodayGlanceSummary(TodayModel(json: ["scores": ["today": ["rhr_night": 57]]]))
+    XCTAssertEqual(partial.readings.map(\.id), ["resting_hr"])
+  }
+}

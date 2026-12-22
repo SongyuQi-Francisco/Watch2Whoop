@@ -13,7 +13,7 @@
       {"root": "body", "taps": 1, "kind": "gesture", "door": "swipe up on the first glance"}
     ],
     "LevelRoute.metric": [
-      {"root": "today", "taps": 1, "kind": "tap", "door": "the 睡眠 / 负荷 reading (›)"},
+      {"root": "today", "taps": 1, "kind": "tap", "door": "the 睡眠 / 负荷 reading (›), or HRV / 静息心率 / 步数 (›) when the day has them"},
       {"root": "today", "taps": 2, "kind": "tap", "door": "dial → any row of 今日详情 (31 metrics), 需要注意, 体征, 今日核心"},
       {"root": "body", "taps": 1, "kind": "tap", "door": "the hero's label (平均恢复 › and the other two scores), the 心肺 / 身体年龄 face"},
       {"root": "body", "taps": 2, "kind": "tap", "door": "bars → any row of 指标"},

@@ -405,3 +405,40 @@ extension TodayGlanceRules {
     return r > 0 ? "+\(TodayModel.fmt(r))" : r < 0 ? "−\(TodayModel.fmt(-r))" : "0"
   }
 }
+
+/// What my own first glance adds to the two readings: the night's length, the strain target and three direct metrics.
+/// Every value belongs to the selected day (the general Sleep section can fall back to an older night, this never does);
+/// one that is missing is nil or left out of `readings`.
+struct TodayGlanceSummary: Equatable {
+  struct Reading: Equatable, Identifiable {
+    let id: String
+    let label: String
+    let value: String
+    let unit: String?
+  }
+
+  let sleep: String?
+  let strain: String?
+  let readings: [Reading]
+
+  init(_ model: TodayModel) {
+    sleep = model.detail.sleepMin.map(FeedFormat.duration)
+    strain = model.glance.strain.target.map {
+      let range = "\(TodayModel.fmt($0.lowerBound, digits: 1))–\(TodayModel.fmt($0.upperBound, digits: 1))"
+      return tr("目标 \(range)", "Target \(range)")
+    }
+    // Reuse the localized labels and the phone's same-day fallback. The trend rows already
+    // reject cached series ending on another day. Steps need no repeated unit.
+    readings = model.sections.flatMap(\.metrics).compactMap { metric in
+      let id: String
+      switch metric.id {
+      case "hrv", "steps": id = metric.id
+      case "rhr": id = "resting_hr"
+      default: return nil
+      }
+      let rows = id == "steps" ? model.glance.strainRows : model.glance.recoveryRows
+      guard let value = metric.value ?? rows.first(where: { $0.id == id })?.value else { return nil }
+      return Reading(id: id, label: metric.label, value: value, unit: metric.unit)
+    }
+  }
+}

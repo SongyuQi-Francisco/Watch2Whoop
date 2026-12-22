@@ -25,6 +25,8 @@ struct MetricPage: View {
   /// The next level and the door it grows out of (`.zoomDoor`).
   let push: (LevelRoute, String?) -> Void
   let up: () -> Void
+  /// Back along the path of whoever owns the stack (今天: `LevelNav.back`); nil = the system's dismiss.
+  let back: (() -> Void)?
   let explain: (String, String) -> Void
   /// The training state (TSB) row of the strain head: the load sheet (CTL, ATL, TSB).
   var load: (() -> Void)?
@@ -43,13 +45,14 @@ struct MetricPage: View {
 
   init(id: String, end: String?, range: TrendRange, crumb: MetricCrumb, today: TodayModel?,
        push: @escaping (LevelRoute, String?) -> Void, up: @escaping () -> Void, explain: @escaping (String, String) -> Void,
-       load: (() -> Void)? = nil, bedtime: (() -> Void)? = nil, member: MemberViewStore? = nil) {
+       load: (() -> Void)? = nil, bedtime: (() -> Void)? = nil, member: MemberViewStore? = nil, back: (() -> Void)? = nil) {
     self.id = id
     self.end = end
     self.crumb = crumb
     self.today = today
     self.push = push
     self.up = up
+    self.back = back
     self.explain = explain
     self.load = load
     self.bedtime = bedtime
@@ -132,7 +135,7 @@ struct MetricPage: View {
   // MARK: header: back · the way up · › title · 非诊断 · ladder (3 of 3)
 
   private var header: some View {
-    LevelHeader(level: 3, back: { dismiss() }, up: up, upLabel: upLabel) {
+    LevelHeader(level: 3, back: back ?? { dismiss() }, up: up, upLabel: upLabel) {
       switch crumb {
       case .dial(let v, let t): MiniDial(value: v, tone: t)
       case .range(let s): Text(s).font(Typo.header).foregroundColor(Palette.text2).lineLimit(1)
