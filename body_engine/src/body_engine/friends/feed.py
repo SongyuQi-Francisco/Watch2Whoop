@@ -482,6 +482,27 @@ def add_comment(conn: psycopg.Connection, uid: int, post_id: int, text: str) -> 
     return {"id": c["id"], "user": {"id": uid, "name": name, "self": True}, "body": text, "created_at": c["created_at"]}
 
 
+def same_comment(conn: psycopg.Connection, uid: int, post_id: int, text: str) -> dict | None:
+    """The caller's own comment with exactly these words under this post, written in the last P.COMMENT_REPEAT_MIN minutes."""
+    return conn.execute(
+        """SELECT id, body FROM circle_feed_comments WHERE post_id = %s AND user_id = %s AND body = %s AND deleted_at IS NULL
+           AND created_at > now() - make_interval(mins => %s) ORDER BY id DESC LIMIT 1""",
+        (post_id, uid, clean_comment(text), P.COMMENT_REPEAT_MIN)).fetchone()
+
+
+def target(conn: psycopg.Connection, viewer_id: int, post_id: int) -> str:
+    """A post in one line, as the viewer sees it: author (their remark first) · day · title. 404 when they may not see it."""
+    p = _post_for(conn, viewer_id, post_id)
+    row = {"user_id": p["user_id"], "display_name": _name(conn, p["user_id"])}
+    blocks.mask_rows(conn, viewer_id, [row], "user_id")
+    if p["user_id"] == viewer_id:
+        who = L("你自己", "yourself")
+    else:
+        who = remarks.for_viewer(conn, viewer_id, [p["user_id"]]).get(p["user_id"]) or row["display_name"]
+    title = (content(conn, p["user_id"], p["date"]) or {}).get("title")
+    return " · ".join(str(x) for x in (who, p["date"], title) if x)
+
+
 def delete_comment(conn: psycopg.Connection, uid: int, comment_id: int) -> None:
     """Only the writer deletes a comment (the post's author can't; they can report it)."""
     row = conn.execute("UPDATE circle_feed_comments SET deleted_at = now() WHERE id = %s AND user_id = %s AND deleted_at IS NULL RETURNING id",

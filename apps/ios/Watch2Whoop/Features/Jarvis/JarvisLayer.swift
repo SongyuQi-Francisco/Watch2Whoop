@@ -1,20 +1,16 @@
 import SwiftUI
 import UIKit
 
-/// The Jarvis key at the bottom centre, above the tab bar, and everything that grows out of it. MainTabView lays it over
-/// the tabs: `.overlay { JarvisLayer(tab: $selection) }`.
+/// The Jarvis key at the bottom centre, above the tab bar, and what it opens. MainTabView lays it over the tabs:
+/// `.overlay { JarvisLayer(tab: $selection) }`.
 ///
-/// 2.0.1: the key is the cockpit (Features/Jarvis/Cockpit, docs/design/2.0.1/jarvis-cockpit.html, approved 2026-11-12):
-/// a tap fans out five panels (记一餐, 记训练, 说话, 拍照, 提问), 记一餐 and 记训练 open a second ring, the voice flow
-/// listens with the words above the core and sends itself after a pause, and the reply unfolds as a card above the core.
-/// A hold on the closed core talks at once (a question). Where the AI is not in the app (butler link, subscription, none)
-/// a tap does what the Today page's key does (JarvisRouter.tapKey). The sheets (chat, 快记, camera) and the toast stay here.
+/// 2.2.0: the key does one thing. A tap opens the conversation, full screen and in the next frame; closing it is back on
+/// the tab and level it was opened from.
 struct JarvisLayer: View {
   @Binding var tab: AppTab
   @EnvironmentObject private var session: AccountSession
   @EnvironmentObject private var app: AppModel
   @StateObject private var router = JarvisRouter()
-  @StateObject private var cockpit = CockpitController(voice: JarvisVoice())
 
   static let keySize: CGFloat = 58
   /// The height a tab's pages keep free above the tab bar for the key: the key, its 10 pt lift, and the gap iOS leaves
@@ -25,50 +21,53 @@ struct JarvisLayer: View {
     GeometryReader { g in
       let c = Self.keyCenter(in: g.size, bottomInset: g.safeAreaInsets.bottom)
       ZStack(alignment: .topLeading) {
-        CockpitView(controller: cockpit, center: c, size: g.size)
-        toast(c, width: g.size.width)
+        JarvisKey { router.tapKey() }
+        .position(c)
+        JarvisToast(text: router.toast)
+          .frame(maxWidth: g.size.width)
+          .position(x: c.x, y: c.y - Self.keySize / 2 - 34)
       }
       .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
     }
-    .sheet(item: $router.sheet) { s in sheet(s) }
-    // Detail sheets opened from the cockpit (when no Jarvis sheet is up); when the chat sheet is open, JarvisChatView
-    // presents $router.detail over itself so the conversation stays underneath without colliding with this sheet.
+    .fullScreenCover(isPresented: shows(.chat), onDismiss: { router.chatLeft() }) {
+      if let chat = router.chat {
+        JarvisChatView(chat: chat, router: router).environmentObject(session)
+      }
+    }
+    .sheet(isPresented: shows(.camera)) {   // 一键小票 (采购): the camera, then the conversation with the picture
+      CameraPicker { img in
+        router.sheet = nil
+        guard let img else { router.cancelPhoto(); return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + JarvisRouter.leaving) { router.sendPhoto(img) }
+      }
+      .ignoresSafeArea()
+    }
+    // A detail page opened while the conversation is closed; over an open one JarvisChatView presents it itself, so the
+    // conversation stays underneath.
     .sheet(item: Binding(get: { router.sheet == nil ? router.detail : nil },
                          set: { if $0 == nil && router.sheet == nil { router.detail = nil } })) { d in
       JarvisDetailSheet(detail: d) { router.detail = nil }.environmentObject(session)
     }
     .onAppear {
       router.attach(session)
-      cockpit.attach(router: router, session: session)
       router.page = tab.rawValue
       router.selectTab = { t in tab = t }
       router.openAppRoute = { r in app.route = r }
-      cockpit.voice.onInterrupted = {
-        cockpit.close()
-        router.show(tr("被系统打断，没有发送", "Interrupted by the system; nothing was sent"))
-      }
       #if DEBUG
-      JarvisDemo.run(router: router, cockpit: cockpit)
+      JarvisDemo.run(router: router)
       #endif
     }
-    .onChange(of: tab) { t in
-      router.page = t.rawValue
-      if cockpit.mode != .idle { cockpit.close() }
-    }
-    .onChange(of: router.sheet) { s in
-      if s != nil && cockpit.mode != .idle { cockpit.close() }
-    }
-    .onChange(of: router.detail) { d in
-      if d != nil && cockpit.mode != .idle { cockpit.close() }
-    }
+    .onChange(of: tab) { t in router.page = t.rawValue }
     // didBecomeActive, not willEnterForeground: a stream that drops while the app is only inactive (Control Center, a call
     // banner, the moment between background and active) is then picked up too, instead of waiting for the next return
     .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
       Task { await router.chat?.resume() }
+      if router.ai.mode == .unknown { Task { await router.chat?.loadChoices() } }   // the start had no connection
     }
-    .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
-      if cockpit.mode == .listen || cockpit.mode == .confirm { cockpit.close() }
-    }
+  }
+
+  private func shows(_ s: JarvisRouter.Sheet) -> Binding<Bool> {
+    Binding(get: { router.sheet == s }, set: { if !$0 && router.sheet == s { router.sheet = nil } })
   }
 
   /// Above the tab bar, centred. Before iOS 26 the bar is 49 pt high above the home indicator. iOS 26's floating bar keeps
@@ -87,102 +86,13 @@ struct JarvisLayer: View {
 
   /// The home indicator's safe-area height on the phones that have one.
   static let homeIndicator: CGFloat = 34
-
-  static func mmss(_ s: Double) -> String { "\(Int(s) / 60):" + String(format: "%02d", Int(s) % 60) }
-
-  // MARK: - toast and sheets
-
-  private var ink: Color { Palette.text }
-
-  @ViewBuilder private func toast(_ c: CGPoint, width: CGFloat) -> some View {
-    if let t = router.toast {
-      Text(t).font(Typo.caption).foregroundColor(Palette.bg)
-        .multilineTextAlignment(.center)
-        .padding(.vertical, 10).padding(.horizontal, 16)
-        .background(Capsule().fill(ink))
-        .frame(maxWidth: width - 48)
-        .position(x: c.x, y: c.y - Self.keySize / 2 - 34)
-        .transition(.opacity.combined(with: .move(edge: .bottom)))
-        .allowsHitTesting(false)
-    }
-  }
-
-  @ViewBuilder private func sheet(_ s: JarvisRouter.Sheet) -> some View {
-    switch s {
-    case .chat:
-      if let chat = router.chat {
-        JarvisChatView(chat: chat, router: router).environmentObject(session)
-      }
-    case .quick:
-      if let chat = router.chat {
-        QuickLogSheet(chat: chat, router: router).environmentObject(session)
-          .presentationDetents([.medium])
-          .presentationDragIndicator(.visible)
-      }
-    case .mealPhoto:
-      CockpitMealPhotoView(router: router) { router.sheet = nil }
-        .presentationDetents([.large])
-        .interactiveDismissDisabled()
-    case .templates:
-      CockpitTemplatesSheet(session: session) { router.sheet = nil }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-    case .plan:
-      CockpitPlanSheet(session: session, close: { router.sheet = nil }, start: {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { router.open(page: "record.training") }
-      })
-      .presentationDetents([.large])
-    case .backfill:
-      CockpitBackfillSheet(client: ManualWorkoutAPI(api: session.api), today: session.db.userToday(), close: { router.sheet = nil },
-                           fallback: {
-                             router.sheet = nil
-                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { router.open(page: "record.training") }
-                           })
-        .presentationDetents([.large])
-        .presentationDragIndicator(.visible)
-    case .camera:
-      CameraPicker { img in
-        router.sheet = nil
-        if let img { DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { router.sendPhoto(img) } } else { router.cancelPhoto() }
-      }
-      .ignoresSafeArea()
-    }
-  }
-}
-
-/// Loudness bars, newest on the right, one ink.
-struct Waveform: View {
-  let levels: [Double]
-  var active = true
-
-  var body: some View {
-    GeometryReader { g in
-      let n = levels.count, gap: CGFloat = 3
-      let w = max(1, (g.size.width - gap * CGFloat(n - 1)) / CGFloat(n))
-      HStack(alignment: .center, spacing: gap) {
-        ForEach(0..<n, id: \.self) { i in
-          Capsule().fill(Palette.text.opacity(active ? 1 : 0.3))
-            .frame(width: w, height: max(3, g.size.height * CGFloat(0.08 + levels[i] * 0.92)))
-        }
-      }
-      .frame(width: g.size.width, height: g.size.height)
-      .animation(.linear(duration: 0.05), value: levels)
-    }
-    .accessibilityHidden(true)
-  }
 }
 
 /// Feedback generators made once and warmed up when a finger lands on the key, so the first tick does not stall a frame.
 @MainActor
 enum JarvisHaptics {
   static let light = UIImpactFeedbackGenerator(style: .light)
-  static let medium = UIImpactFeedbackGenerator(style: .medium)
-  static let selection = UISelectionFeedbackGenerator()
   static let notice = UINotificationFeedbackGenerator()
 
-  static func prepare() {
-    light.prepare()
-    medium.prepare()
-    selection.prepare()
-  }
+  static func prepare() { light.prepare() }
 }

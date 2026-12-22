@@ -31,15 +31,18 @@ struct ChatAttachment: Identifiable, Equatable {
 final class JarvisChat: ObservableObject {
   struct Item: Identifiable, Equatable {
     enum Kind: Equatable {
-      case user(String, images: Int, voiceSeconds: Double?)
+      case user(String, images: Int)
       case assistant(String)
       case card(JSONValue)
+      case navigate(JarvisNavigateEvent)
       /// approved: nil = waiting for the user.
       case confirm(PendingCall, approved: Bool?)
       case note(String, warn: Bool, retry: Bool)
     }
     let id: Int
     var kind: Kind
+    /// Read back from an earlier conversation: its buttons never write anything others can see (JarvisActionExecutor).
+    var replayed = false
   }
 
   @Published private(set) var items: [Item] = []
@@ -56,6 +59,8 @@ final class JarvisChat: ObservableObject {
   @Published private(set) var conversations: [ConversationSummary] = []
   /// Set when the fallback AI's terms must be agreed to first; the chat view shows them.
   @Published var consent: FallbackTerms?
+  /// A deferred `event: navigate` ready after `done` (never set on `resync` / history replay or pending confirm).
+  @Published private(set) var pendingNavigate: JarvisNavigateEvent?
 
   /// The page Jarvis was opened from (ai/params.PAGE_GROUPS: extra tool groups for that page).
   var page: String?
@@ -64,12 +69,20 @@ final class JarvisChat: ObservableObject {
   /// After the AI choice changed (the key's tap goes the new way).
   var onAIChange: ((JarvisAI) -> Void)?
 
+  /// Another conversation takes this one's place (a new one, an earlier one opened): its open questions are off.
+  var onLeave: (() -> Void)?
+
   let api: APIClient
   private var nextId = 0
   private var afterConsent: (() -> Void)?
+  /// What puts the waiting message back in the box when the terms are declined.
+  private var onDecline: (() -> Void)?
   private var pendingText = ""
   private var flushScheduled = false
   private var streaming: Int?
+  /// At most one navigate event per turn; flushed into `pendingNavigate` only on clean `done`.
+  private var turnNavigate: JarvisNavigateEvent?
+  private var didResyncThisTurn = false
   /// A turn whose stream dropped before its last event: picked up with GET …/events?after=seq while it is still the
   /// conversation's latest turn (`turn`).
   private var lost: Lost?
@@ -78,13 +91,13 @@ final class JarvisChat: ObservableObject {
   /// LATEST turn, so a resume left from an earlier turn must never run once a newer one has started: on 2.0.0 it then
   /// added the newer reply (its cards and text) a second time, under the newer question (2.0.1).
   private var turn = 0
+  /// Which `open` asked last: only its answer is shown.
+  private var opening = 0
   /// A turn started while an earlier one was cut: once it ends, the conversation is read back from the server, so the
   /// earlier reply is shown complete and nothing twice.
   private var readBack = false
   /// A resume is waiting before its next try (it holds no `lost` meanwhile).
   private var resuming = false
-  /// Waits before re-sending a message the server could not take because it was restarting (502–504).
-  var restartWaits: [TimeInterval] = [3, 6]
   var sleep: (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }
   /// Whether the app is in the foreground and active (a cut stream is picked up at once only then; otherwise when the app
   /// becomes active again, JarvisLayer). A seam for the tests.
@@ -96,8 +109,29 @@ final class JarvisChat: ObservableObject {
 
   var started: Bool { items.contains { if case .user = $0.kind { return true } else { return false } } }
   var imageCount: Int { attachments.reduce(0) { $0 + $1.images.count } }
+  var hasPendingConfirm: Bool { items.contains { if case .confirm(_, nil) = $0.kind { return true } else { return false } } }
+
+  func clearPendingNavigate() {
+    pendingNavigate = nil
+  }
 
   // MARK: - sending
+
+  /// One message as it went out, kept until the server answers it: what was typed is never lost. A message is sent once.
+  /// It goes out a second time only when the user says so (「重试」, or 发送 again), never by itself: the turn may have
+  /// written something already (a meal, a comment) although no answer came back.
+  private struct Sent {
+    let text: String
+    let attachments: [ChatAttachment]
+    let purpose: String?
+    let shown: Item.Kind
+    let request: APIRequest
+  }
+
+  /// Messages that never left the phone, by their note: 「重试」 sends them.
+  private var retries: [Int: Sent] = [:]
+  /// The last message got no answer and nobody knows whether it arrived.
+  private var doubt: Sent?
 
   /// Sends the draft and the attachments (the composer's send button).
   func sendDraft() {
@@ -109,10 +143,21 @@ final class JarvisChat: ObservableObject {
     send(text, attachments: att)
   }
 
+  /// A question or a card's button that sends its words: once, however often it is tapped.
+  func tapSend(_ text: String) {
+    guard !busy else { return }
+    send(text)
+  }
+
+  /// Puts words in the box for the user to add to or send; what they were typing stays.
+  func putInBox(_ text: String) {
+    guard !draft.contains(text) else { return }
+    draft = draft.isEmpty ? text : "\(draft)\n\(text)"
+  }
+
   /// Sends one message. Video frames are announced to the model ("［视频 8 帧，约 12 秒］"), as the page does.
-  /// voiceSeconds: a recognised voice message (shown with a voice tag, marked ［语音］ for the model).
   /// purpose: what the pictures are for; posture photos are replaced on the server when the answer ends (ai/posture.py).
-  func send(_ text: String, attachments att: [ChatAttachment] = [], voiceSeconds: Double? = nil, purpose: String? = nil) {
+  func send(_ text: String, attachments att: [ChatAttachment] = [], purpose: String? = nil) {
     guard !busy else {
       // Never into the composer: from there they would go out without their purpose, as ordinary photos, which stay on the server
       if purpose != nil {
@@ -128,23 +173,65 @@ final class JarvisChat: ObservableObject {
       if case .video(let s) = a.kind { return tr("［视频 \(a.images.count) 帧，约 \(s) 秒］", "[video, \(a.images.count) frames, about \(s) s]") }
       return nil
     }.joined()
-    var message = voiceSeconds != nil ? tr("［语音］", "[voice] ") + text : text
-    if !tags.isEmpty { message = tags + (message.isEmpty ? "" : "\n" + message) }
-    let shown = [photos > 0 ? tr("［图片 \(photos) 张］", "[\(photos) photo(s)]") : "", tags].filter { !$0.isEmpty }.joined()
-    append(.user(text.isEmpty ? shown : (shown.isEmpty ? text : "\(text)\n\(shown)"), images: att.reduce(0) { $0 + $1.images.count },
-                 voiceSeconds: voiceSeconds))
+    let message = tags.isEmpty ? text : tags + (text.isEmpty ? "" : "\n" + text)
+    let marks = [photos > 0 ? tr("［图片 \(photos) 张］", "[\(photos) photo(s)]") : "", tags].filter { !$0.isEmpty }.joined()
+    let shown = Item.Kind.user(text.isEmpty ? marks : (marks.isEmpty ? text : "\(text)\n\(marks)"), images: att.reduce(0) { $0 + $1.images.count })
     let body = ChatBody(message: message, images: att.flatMap(\.images), conversation_id: conversationId, page: page, purpose: purpose)
+    guard let request = try? APIRequest.json(.post, Endpoint.assistantChat, body, idempotent: false) else { return }
+    append(shown)
+    deliver(Sent(text: text, attachments: att, purpose: purpose, shown: shown, request: request))
+  }
+
+  /// The message's bubble is on screen; now the turn.
+  private func deliver(_ s: Sent) {
     beginTurn()
     Task {
-      await run(try? .json(.post, Endpoint.assistantChat, body, idempotent: false), fresh: true)
-      await readBackIfNeeded()
+      await run(s.request, sent: s)
+      if let s = doubt {
+        doubt = nil
+        await leaveToTheUser(s)
+      } else {
+        await readBackIfNeeded()
+      }
     }
   }
 
+  /// No answer, and no way to know whether the message arrived. Nothing is sent again and nothing is guessed: the words are
+  /// back in the box, a conversation with a known id is read again (read-only), so what the server has is on screen, and
+  /// the user decides.
+  private func leaveToTheUser(_ s: Sent) async {
+    if s.purpose == nil { putBack(s) }   // posture photos never go into the box (see `send`): the message stays as it is
+    let text = tr("没收到回应，不确定有没有发到。再发之前，先看看历史对话里有没有这条", "No answer, so it may or may not have arrived. Check the conversations before you send it again")
+    note(text, warn: true)
+    if let id = conversationId, s.purpose == nil, await open(id, readBack: true) { note(text, warn: true) }
+  }
+
+  /// A message the server did not take, or may not have: its bubble goes, its words and pictures are in the box again.
+  private func putBack(_ s: Sent) {
+    if let i = items.lastIndex(where: { $0.kind == s.shown }) { items.remove(at: i) }
+    guard s.purpose == nil else { return }
+    if !s.text.isEmpty { draft = draft.isEmpty ? s.text : "\(s.text)\n\(draft)" }
+    attachments = s.attachments + attachments
+  }
+
+  /// URLError codes of a request that never left the phone: sending it later cannot write anything twice.
+  nonisolated static let neverLeft: Set<Int> = [
+    URLError.notConnectedToInternet.rawValue, URLError.cannotFindHost.rawValue, URLError.cannotConnectToHost.rawValue,
+    URLError.dnsLookupFailed.rawValue, URLError.dataNotAllowed.rawValue, URLError.internationalRoamingOff.rawValue,
+    URLError.callIsActive.rawValue, URLError.secureConnectionFailed.rawValue,
+  ]
+
   /// A new turn starts (a message, a confirmation, a retry): whatever an earlier, cut turn still had to resume is dropped
-  /// (the conversation is read back after this turn instead).
+  /// (the conversation is read back after this turn instead). Busy from this moment, not from when the request starts: a
+  /// second tap in the same frame does nothing.
   private func beginTurn() {
     turn += 1
+    busy = true
+    status = "…"
+    doubt = nil
+    turnNavigate = nil
+    pendingNavigate = nil
+    didResyncThisTurn = false
     if lost != nil || resuming {
       lost = nil
       readBack = true
@@ -155,7 +242,7 @@ final class JarvisChat: ObservableObject {
   private func readBackIfNeeded() async {
     guard readBack, !busy, lost == nil, let id = conversationId else { return }
     readBack = false
-    await open(id)
+    _ = await open(id, readBack: true)
   }
 
   /// The user's answer to a pending write (delete / undo).
@@ -165,17 +252,36 @@ final class JarvisChat: ObservableObject {
     struct Body: Encodable { let call_id: Int; let approve: Bool }   // swiftlint:disable:this identifier_name
     beginTurn()
     Task {
-      await run(try? .json(.post, Endpoint.assistantConfirm, Body(call_id: call.callId, approve: approve), idempotent: false), fresh: false, wrote: approve)
+      let started = await run(try? .json(.post, Endpoint.assistantConfirm, Body(call_id: call.callId, approve: approve), idempotent: false), wrote: approve)
+      if !started { await settle(call) }
       await readBackIfNeeded()
+    }
+  }
+
+  /// A yes or no whose answer never came: what the server has decides, not what was tapped. Still waiting there: the
+  /// question is open again. Out of reach: it stays open too (the server runs a call at most once, whatever is sent).
+  private func settle(_ call: PendingCall) async {
+    let asked = turn
+    if let id = conversationId, let d = try? await api.data(.get(Endpoint.conversation(id))), let v = JSONValue.parse(d) {
+      guard (v["pending"]?.array ?? []).compactMap(PendingCall.init).contains(where: { $0.callId == call.callId }) else { readBack = true; return }
+    }
+    guard asked == turn else { return }
+    if let i = items.firstIndex(where: { if case .confirm(call, _) = $0.kind { return true } else { return false } }) {
+      items[i].kind = .confirm(call, approved: nil)
     }
   }
 
   func newConversation() {
     guard !busy else { return }
+    onLeave?()
     conversationId = nil
     items = []
     lost = nil
     readBack = false
+    retries = [:]
+    turnNavigate = nil
+    pendingNavigate = nil
+    didResyncThisTurn = false
   }
 
   /// Back in the foreground: a turn whose connection dropped is picked up from its last event.
@@ -196,7 +302,7 @@ final class JarvisChat: ObservableObject {
     }
     var r = APIRequest.get(Endpoint.assistantEvents(l.conv), ["after": String(l.seq)])
     r.timeout = 120
-    await run(r, fresh: false, resumeFrom: l)
+    await run(r, resumeFrom: l)
   }
 
   private struct ChatBody: Encodable {
@@ -209,10 +315,14 @@ final class JarvisChat: ObservableObject {
 
   // MARK: - the stream
 
-  private func run(_ request: APIRequest?, fresh: Bool, wrote: Bool = false, resumeFrom: Lost? = nil) async {
-    guard var req = request else { busy = false; status = nil; return }
+  /// One turn's stream. `sent`: the message it carries (nil for a confirmation or a resume). Returns whether the server
+  /// started answering.
+  @discardableResult
+  private func run(_ request: APIRequest?, sent: Sent? = nil, wrote: Bool = false, resumeFrom: Lost? = nil) async -> Bool {
+    guard var req = request else { busy = false; status = nil; return false }
     let myTurn = resumeFrom?.turn ?? turn
-    req.timeout = max(req.timeout, 120)   // the idle limit between events; the server sends a keep-alive meanwhile
+    // the idle limit between events; the server sends a keep-alive meanwhile
+    req.timeout = max(req.timeout, Self.idleLimit)
     busy = true
     status = resumeFrom == nil ? "…" : tr("接着回答…", "Carrying on…")
     streaming = nil
@@ -224,18 +334,11 @@ final class JarvisChat: ObservableObject {
       if didWrite { onWrote?() }
     }
     do {
-      var (code, bytes) = try await api.eventStream(req)
-      var attempt = 0
-      while fresh, [502, 503, 504].contains(code), attempt < restartWaits.count {   // a deploy restarts the server
-        status = tr("服务器正在更新，几秒后自动重试…", "The server is updating; retrying in a few seconds…")
-        await sleep(restartWaits[attempt])
-        attempt += 1
-        (code, bytes) = try await api.eventStream(req)
-      }
+      let (code, bytes) = try await api.eventStream(req)
       guard (200..<300).contains(code) else {
         status = nil
-        await startFailed(code, bytes, request: req, fresh: fresh)
-        return
+        await startFailed(code, bytes, sent: sent)
+        return false
       }
       var parser = SSEParser()
       for try await b in bytes {
@@ -261,26 +364,29 @@ final class JarvisChat: ObservableObject {
             await self?.resume()
           }
         }
-      } else if resumeFrom == nil {
-        note(tr("连不上服务器，稍后再试", "Can't reach the server, try again later"), warn: true, retry: fresh ? req : nil)
+        return true
       }
+      if case APIError.network(let code) = error, let sent, !Self.neverLeft.contains(code) {
+        doubt = sent
+      } else if resumeFrom == nil {
+        note(tr("连不上服务器，稍后再试", "Can't reach the server, try again later"), warn: true, retry: sent)
+      }
+      return false
     }
+    return true
   }
+  /// The server sends a keep-alive every 15 s while a turn runs (ai/run_params.HEARTBEAT_SECONDS).
+  static let idleLimit: TimeInterval = 60
 
-  private var retryRequests: [Int: APIRequest] = [:]
-
-  /// The retry button on a failed message: the same request again.
+  /// The retry button on a message that never left the phone: the same message.
   func retry(_ item: Item) {
-    guard !busy, let r = retryRequests.removeValue(forKey: item.id) else { return }
+    guard !busy, let s = retries.removeValue(forKey: item.id) else { return }
     items.removeAll { $0.id == item.id }
-    beginTurn()
-    Task {
-      await run(r, fresh: true)
-      await readBackIfNeeded()
-    }
+    deliver(s)
   }
 
-  private func startFailed(_ code: Int, _ bytes: URLSession.AsyncBytes, request: APIRequest, fresh: Bool) async {
+  /// The turn did not begin: the server (or something before it) answered with an error status.
+  private func startFailed(_ code: Int, _ bytes: URLSession.AsyncBytes, sent: Sent?) async {
     var data = Data()
     do {
       for try await b in bytes {
@@ -291,16 +397,32 @@ final class JarvisChat: ObservableObject {
     let detail = JSONValue.parse(data)?["detail"]
     let msg = detail?.string ?? detail?["message"]?.string ?? tr("请求失败（\(code)）", "Request failed (\(code))")
     let errCode = detail?["code"]?.string
-    if errCode == "fallback_consent" {
-      // The terms first; agreeing sends the same message again
-      if let i = items.lastIndex(where: { if case .user = $0.kind { return true } else { return false } }) { items.remove(at: i) }
-      afterConsent = { [weak self] in Task { await self?.run(request, fresh: true) } }
-      await askConsent()
+    if errCode == "fallback_consent", let sent {
+      // The terms first; agreeing sends the same message, declining puts it back in the box
+      if let i = items.lastIndex(where: { $0.kind == sent.shown }) { items.remove(at: i) }
+      await askConsent(then: { [weak self] in
+        guard let self else { return }
+        self.append(sent.shown)
+        self.deliver(sent)
+      }, declined: { [weak self] in self?.putBack(sent) })
       return
     }
     if let p = ChatEvent.pct(detail) { quotaPct = p }
+    switch errCode {   // the AI is not the one this phone thought: the switcher and the row above the box follow
+    case "no_provider": ai.mode = .none
+    case "subscription": ai.mode = .mcp
+    default: break
+    }
     if let url = detail?["assistant_url"]?.string, let u = URL(string: url) { ai.assistantURL = u }
-    note(msg, warn: true, retry: [502, 503, 504].contains(code) && fresh ? request : nil)
+    if errCode != nil { onAIChange?(ai); Task { await loadChoices(changed: true) } }
+    // A refusal (4xx, or the server's own reason) comes before a turn begins: nothing ran. Anything else, a gateway that
+    // gave up on a restarting server, says nothing about the message.
+    guard errCode != nil || ((400..<500).contains(code) && code != 408) else {
+      if let sent { doubt = sent } else { note(msg, warn: true) }
+      return
+    }
+    if let sent { putBack(sent) }
+    note(msg, warn: true)
   }
 
   private func apply(_ e: ChatEvent) async {
@@ -330,10 +452,18 @@ final class JarvisChat: ObservableObject {
       streaming = nil
       status = nil
       if c["type"]?.string != nil { append(.card(c)) }
+    case .navigate(let nav):
+      flush()
+      streaming = nil
+      status = nil
+      append(.navigate(nav))
+      if turnNavigate == nil { turnNavigate = nav }
     case .confirm(let calls):
       flush()
       streaming = nil
       status = nil
+      turnNavigate = nil
+      pendingNavigate = nil
       for c in calls where !items.contains(where: { if case .confirm(let x, _) = $0.kind { return x == c } else { return false } }) {
         append(.confirm(c, approved: nil))
       }
@@ -344,13 +474,21 @@ final class JarvisChat: ObservableObject {
     case .error(_, let m):
       flush()
       status = nil
+      turnNavigate = nil
       note(m, warn: true)
     case .done:
       flush()
       status = nil
+      if !didResyncThisTurn, !hasPendingConfirm, let nav = turnNavigate, nav.auto {
+        pendingNavigate = nav
+      }
+      turnNavigate = nil
     case .resync(let id):
       flush()
       status = nil
+      didResyncThisTurn = true
+      turnNavigate = nil
+      pendingNavigate = nil
       await reloadTail(id)
     case .unknown:
       break
@@ -373,15 +511,15 @@ final class JarvisChat: ObservableObject {
   }
 
   @discardableResult
-  private func append(_ k: Item.Kind) -> Int {
+  private func append(_ k: Item.Kind, replayed: Bool = false) -> Int {
     nextId += 1
-    items.append(Item(id: nextId, kind: k))
+    items.append(Item(id: nextId, kind: k, replayed: replayed))
     return nextId
   }
 
-  private func note(_ text: String, warn: Bool, retry: APIRequest? = nil) {
+  private func note(_ text: String, warn: Bool, retry: Sent? = nil) {
     let id = append(.note(text, warn: warn, retry: retry != nil))
-    if let retry { retryRequests[id] = retry }
+    if let retry { retries[id] = retry }
   }
 
   // MARK: - conversations
@@ -413,23 +551,37 @@ final class JarvisChat: ObservableObject {
     conversations = (v.array ?? []).compactMap(ConversationSummary.init)
   }
 
-  /// Reopens a conversation: its messages and cards, and a write still waiting for the user.
-  func open(_ id: Int) async {
-    guard !busy, let d = try? await api.data(.get(Endpoint.conversation(id))), let v = JSONValue.parse(d) else { return }
+  /// Reopens a conversation: its messages and cards, and a write still waiting for the user. `readBack`: the one on screen,
+  /// read again after a cut; the answer to its last message is still this turn's, not an old one.
+  /// Returns whether it is on screen now; a message sent meanwhile wins.
+  @discardableResult
+  func open(_ id: Int, readBack: Bool = false) async -> Bool {
+    let asked = turn, mine = opening + 1
+    opening = mine
+    guard !busy, let d = try? await api.data(.get(Endpoint.conversation(id))), let v = JSONValue.parse(d) else { return false }
+    guard !busy, asked == turn, opening == mine, !readBack || conversationId == id else { return false }
+    if !readBack { onLeave?() }
     items = []
     lost = nil
+    retries = [:]
+    turnNavigate = nil
+    pendingNavigate = nil
+    didResyncThisTurn = false
     conversationId = id
-    for m in v["messages"]?.array ?? [] {
-      let text = m["text"]?.string ?? ""
+    let msgs = v["messages"]?.array ?? []
+    let current = readBack ? (msgs.lastIndex { $0["role"]?.string == "user" } ?? msgs.count) : msgs.count
+    for (i, m) in msgs.enumerated() {
+      let text = m["text"]?.string ?? "", old = i < current
       if m["role"]?.string == "user" {
-        append(.user(text, images: m["images"]?.int ?? 0, voiceSeconds: nil))
+        append(.user(text, images: m["images"]?.int ?? 0), replayed: old)
         if let n = m["notice"]?.string { note(n, warn: true) }
       } else {
-        if !text.isEmpty { append(.assistant(text)) }
-        for c in m["cards"]?.array ?? [] { append(.card(c)) }
+        if !text.isEmpty { append(.assistant(text), replayed: old) }
+        for c in m["cards"]?.array ?? [] { append(.card(c), replayed: old) }
       }
     }
     for p in (v["pending"]?.array ?? []).compactMap(PendingCall.init) { append(.confirm(p, approved: nil)) }
+    return true
   }
 
   func delete(_ id: Int) async {
@@ -440,10 +592,34 @@ final class JarvisChat: ObservableObject {
 
   // MARK: - which AI, and the fallback's terms
 
-  /// `GET /v1/users/me/ai-choice`: the options of the switcher and the AI in use.
-  func loadChoices() async {
-    guard let d = try? await api.data(.get(Endpoint.aiChoice)), let v = JSONValue.parse(d) else { return }
-    applyChoice(v)
+  /// The read under way: whoever asks meanwhile (the start of the app, the chat opening) waits for that one.
+  private var choicesRead: Task<Void, Never>?
+  /// Goes up whenever the AI in use may have changed: an answer to an earlier question is out of date then and dropped.
+  private var choiceEpoch = 0
+
+  /// `GET /v1/users/me/ai-choice`: the options of the switcher and the AI in use. One at a time; when it fails, what is
+  /// shown stays and the next call asks again. `changed`: something just changed the choice, a read under way is too old.
+  func loadChoices(changed: Bool = false) async {
+    if changed { choiceChanged() }
+    if let t = choicesRead { await t.value; return }
+    let epoch = choiceEpoch
+    var r = APIRequest.get(Endpoint.aiChoice)
+    r.timeout = 15
+    let t = Task { [weak self, api] in
+      let v = (try? await api.data(r)).flatMap(JSONValue.parse)
+      guard let self, self.choiceEpoch == epoch else { return }
+      self.choicesRead = nil
+      if let v { self.applyChoice(v) }
+    }
+    choicesRead = t
+    await t.value
+  }
+
+  @discardableResult
+  private func choiceChanged() -> Int {
+    choiceEpoch += 1
+    choicesRead = nil
+    return choiceEpoch
   }
 
   /// Picks an AI (takes effect at once). The fallback AI asks for its terms first when they were never agreed to.
@@ -453,15 +629,17 @@ final class JarvisChat: ObservableObject {
       await askConsent()
       return nil
     }
+    let mine = choiceChanged()   // a read that started before this must not put the old AI back
     do {
       let d = try await api.data(try .json(.put, Endpoint.aiChoice, ["key": c.key]))
+      guard mine == choiceEpoch else { return nil }   // another choice was made meanwhile
+      choiceChanged()   // nor one that started while this was on its way
       if let v = JSONValue.parse(d) { applyChoice(v) }
-      if ai.inApp { newConversation() }
+      if ai.sendsHere { newConversation() }
       return nil
-    } catch let e as APIError {
-      return e.userMessage
     } catch {
-      return String(describing: error)
+      Task { await loadChoices() }   // it may have arrived although the answer did not: what the server says now
+      return (error as? APIError)?.userMessage ?? String(describing: error)
     }
   }
 
@@ -474,10 +652,12 @@ final class JarvisChat: ObservableObject {
     }
   }
 
-  /// Shows the fallback AI's terms (`GET /ai-fallback`); `then` runs after agreeing.
-  func askConsent(then: (() -> Void)? = nil) async {
+  /// Shows the fallback AI's terms (`GET /ai-fallback`); `then` runs after agreeing, `declined` when they are closed without.
+  func askConsent(then: (() -> Void)? = nil, declined: (() -> Void)? = nil) async {
     if let then { afterConsent = then }
+    onDecline = declined
     guard let d = try? await api.data(.get(Endpoint.aiFallback)), let v = JSONValue.parse(d) else {
+      declineConsent()
       note(tr("Jarvis 暂时不可用", "Jarvis is not available right now"), warn: true)
       return
     }
@@ -495,8 +675,9 @@ final class JarvisChat: ObservableObject {
     } catch {
       return String(describing: error)
     }
+    onDecline = nil
     consent = nil
-    await loadChoices()
+    await loadChoices(changed: true)
     let next = afterConsent
     afterConsent = nil
     next?()
@@ -506,6 +687,9 @@ final class JarvisChat: ObservableObject {
   func declineConsent() {
     consent = nil
     afterConsent = nil
+    let back = onDecline
+    onDecline = nil
+    back?()
   }
 
   // MARK: - voice
@@ -529,9 +713,6 @@ final class JarvisChat: ObservableObject {
 
   // MARK: - voice: the phone's words at once, the server's better version when it comes (2.0.1)
 
-  /// How long a voice message that goes out at once (flag jarvis_voice_direct) waits for the server's version before it
-  /// is sent with the phone's words; the message is on screen from the first moment either way.
-  static let voiceSendWait: TimeInterval = 2.5
   /// How long the box waits for a correction before it keeps the phone's words for good.
   static let voiceBoxWait: TimeInterval = 4
 
@@ -578,30 +759,6 @@ final class JarvisChat: ObservableObject {
     let ns = s as NSString, len = (old as NSString).length
     guard offset >= 0, offset + len <= ns.length, ns.substring(with: NSRange(location: offset, length: len)) == old else { return nil }
     return ns.replacingCharacters(in: NSRange(location: offset, length: len), with: new)
-  }
-
-  /// A voice message that goes out at once: on screen now with the phone's words; sent with the server's version when it
-  /// comes within `voiceSendWait`, else with the phone's words (the bubble then shows exactly what was sent). While an
-  /// answer is still running it goes to the box instead, as typed messages do.
-  func sendVoice(_ text: String, seconds: Double, correction: Task<String?, Never>) {
-    guard !busy, !text.isEmpty else { insertVoice(text, correction: correction); return }
-    beginTurn()
-    let id = append(.user(text, images: 0, voiceSeconds: seconds))
-    busy = true
-    status = "…"
-    Task {
-      let better = await first(correction, within: Self.voiceSendWait)
-      let said = (better?.isEmpty == false ? better : nil) ?? text
-      if said != text, let i = items.firstIndex(where: { $0.id == id }) { items[i].kind = .user(said, images: 0, voiceSeconds: seconds) }
-      let body = ChatBody(message: tr("［语音］", "[voice] ") + said, images: [], conversation_id: conversationId, page: page, purpose: nil)
-      guard let req = try? APIRequest.json(.post, Endpoint.assistantChat, body, idempotent: false) else {
-        busy = false
-        status = nil
-        return
-      }
-      await run(req, fresh: true)
-      await readBackIfNeeded()
-    }
   }
 
   /// The task's value if it comes within `seconds` (the chat's own clock, `sleep`), else nil; the task itself is left to

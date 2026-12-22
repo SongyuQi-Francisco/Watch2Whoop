@@ -14,7 +14,7 @@ from psycopg_pool import ConnectionPool
 from body_engine import api, auth
 from body_engine.config import Settings
 from body_engine.db import migrate
-from body_engine.friends import api as friends_api, feed, params as P
+from body_engine.friends import api as friends_api, feed, params as P, tools as friends_tools
 from body_engine.rollout import flags
 from body_engine import sparky_client
 from body_engine.training import loads
@@ -342,6 +342,32 @@ def test_comment_client_id_dedups_a_resend(client, world, dsn, pair):
     assert d.json()["id"] == c.json()["id"]
     assert [x["body"] for x in client.get(url, headers=h(tok["Ann"])).json()["comments"]] == ["once", "header"]
     assert client.post(url, headers=h(tok["Ben"]), json={"body": "x", "client_id": "  "}).status_code == 422
+
+
+def test_the_ai_says_which_post_and_the_whole_comment_and_posts_it_once(client, world, dsn, pair):
+    """like_circle_post / comment_circle_post: the question before the write names the post (author, day, title) and carries the
+    comment as it will be published; the same words again within a few minutes are the first comment, not a second one."""
+    ids, tok, _ = pair
+    log_sets(dsn, ids["Ann"], [("bench-press", [(8, 60, True)])])
+    post = get_feed(client, tok["Ben"])["posts"][0]
+    pid, ben, text = post["id"], ids["Ben"], "练得真好，" * 40 + "下次一起"   # long: nothing of it may be cut
+    with psycopg.connect(dsn, row_factory=dict_row) as conn:
+        for name, args in (("like_circle_post", {"post_id": pid}), ("comment_circle_post", {"post_id": pid, "text": f" {text}\n"})):
+            said = friends_tools.confirm_text(conn, ben, name, args)
+            assert all(x in said for x in ("Ann", post["date"], post["title"])), said
+            assert "圈子里的人看得到" in said and (name == "like_circle_post" or f"「{text}」" in said)
+        gone = friends_tools.confirm_text(conn, ids["Cat"], "like_circle_post", {"post_id": pid})   # not in the circle
+        assert "找不到这条动态" in gone and "Ann" not in gone
+        assert "找不到这条动态" in friends_tools.confirm_text(conn, ben, "comment_circle_post", {"post_id": None, "text": "x"})
+        assert friends_tools.confirm_text(conn, ben, "undo_meal_log", {}) is None
+        say = lambda t: friends_tools._comment_post(conn, ben, {"_viewer_id": ben, "post_id": pid, "text": t})   # noqa: E731
+        first, again, other = say("加油"), say(" 加油 "), say("真棒")
+        assert again["comment_id"] == first["comment_id"] and again["already_posted"] and "already_posted" not in first
+        assert other["comment_id"] != first["comment_id"]
+        conn.execute("UPDATE circle_feed_comments SET created_at = now() - make_interval(mins => %s) WHERE id = %s",
+                     (P.COMMENT_REPEAT_MIN + 1, first["comment_id"]))
+        assert say("加油")["comment_id"] not in (first["comment_id"], other["comment_id"])   # much later: meant again
+    assert [c["body"] for c in client.get(f"{FEED}/posts/{pid}/comments", headers=h(tok["Ann"])).json()["comments"]] == ["加油", "真棒", "加油"]
 
 
 def test_newest_comments_preview_under_the_post(client, world, dsn, pair):

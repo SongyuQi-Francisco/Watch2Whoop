@@ -7,7 +7,7 @@ import SwiftUI
 /// the same steps (apps/ios/README.md「模拟器测流畅度」). `SIMCTL_CHILD_W2W_PERF_SCRIPT=`
 /// - `tabs`: every tab three times (cold, then warm twice), then on Today a sheet and the sleep page open and close three
 ///   times each (the reminders sheet, 今日详情, the sleep metric page; they zoom out of the dial and the reading unless
-///   `W2W_ZOOM_OFF=1`; `*-transition` counts only the first 0.4 s, the zoom or slide itself), then the Jarvis chat (when the AI is in the app); at the end the median of each step;
+///   `W2W_ZOOM_OFF=1`; `*-transition` counts only the first 0.4 s, the zoom or slide itself), then the Jarvis chat; at the end the median of each step;
 /// - `W2W_PERF_SCRIPT_DELAY=<s>`: wait that long after the tabs appear first (default 8, for the first sync).
 @MainActor
 enum PerfScript {
@@ -60,11 +60,11 @@ enum PerfScript {
         await step("today-metric-pop") { h.push(nil, nil) }
       }
     }
-    if let r = JarvisRouter.current, r.ai.inApp {
+    if let r = JarvisRouter.current, r.chat != nil {
       await step("jarvis-chat-open", wait: 2) { r.present(.chat) }
       await step("jarvis-chat-close") { r.sheet = nil }
     }
-    let all = JarvisPerf.shared.samples.filter { !$0.name.hasPrefix("jarvis-open") && !$0.name.hasPrefix("jarvis-close") }
+    let all = JarvisPerf.shared.samples
     func median(_ v: [Double]) -> Double { let s = v.sorted(); return s.isEmpty ? 0 : s[s.count / 2] }
     var names: [String] = []
     for s in all where !names.contains(s.name) { names.append(s.name) }

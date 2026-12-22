@@ -14,6 +14,17 @@ enum JarvisMedia {
   static let photoEdge: CGFloat = 1600
   static let frameEdge: CGFloat = 1024
 
+  /// The camera is switched off for this app (iOS would show a black picture). Not asked yet is not blocked: iOS asks when
+  /// the camera opens; a phone or simulator without a camera uses the photo library.
+  static func cameraBlocked(status: AVAuthorizationStatus = AVCaptureDevice.authorizationStatus(for: .video),
+                            available: Bool = UIImagePickerController.isSourceTypeAvailable(.camera)) -> Bool {
+    available && (status == .denied || status == .restricted)
+  }
+
+  static var cameraBlockedText: String {
+    tr("相机没打开：到系统「设置」里允许 Watch2Whoop 用相机", "The camera is off: allow it for Watch2Whoop in iOS Settings")
+  }
+
   static func jpeg(_ image: UIImage, edge: CGFloat, quality: CGFloat) -> ChatImage? {
     let size = image.size
     guard size.width > 0, size.height > 0 else { return nil }

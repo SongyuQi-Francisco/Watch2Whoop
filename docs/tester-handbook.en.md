@@ -177,32 +177,19 @@ The token is shown only once; when you no longer need it, "Revoke" it in the sam
 
 ## Talk to Jarvis
 
-At the bottom centre of every page is a round Jarvis icon button, with no text on it. Tapping it, holding it and the 4 keys it opens all start there.
+At the bottom centre of every page is a round Jarvis icon button, with no text on it. **Tap it and the conversation opens full screen at once, with the keyboard up**: write or talk. You can start writing with a slow connection or none. The arrow at the top left closes it and you are back on the page you were on; what you had not sent is still there.
 
-**Tap once**: a light runs once round the button and brings out 4 keys, always in the same places:
+![One tap on Jarvis opens the chat full screen](images/tester-handbook/en/jarvis-chat.jpg)
 
-| Key | What it does |
-|---|---|
-| Chat | Opens the full chat page |
-| Voice | No need to keep holding: starts recording straight away; tap "Done" when you've finished |
-| Photo | Opens the camera; the photo you take goes straight to Jarvis, handled as "log this meal from a photo" |
-| Quick log | A half sheet: your 3 most-used quick meals, "workout done as planned", weight (it only fills the box; add the number, then send), and water 250 ml if you have the water feature. One tap sends it to Jarvis to log |
+This is an example account just after the tap. The three lines are ready-made questions: tap one to ask it. The box at the bottom is for writing, with photos on the left and voice on the right. The keyboard is not in this picture; on your phone it comes up from the bottom and the box moves above it.
 
-Tap the button again, or the empty space beside it, to close the menu.
+To log a meal or a workout, start today's session or look at a metric, just say so; photos, pictures and voice are on either side of the input box.
 
-**Hold to talk**: no need to open the menu first. Hold the icon button for about half a second and it starts recording, with a waveform and a timer on screen (up to 60 seconds):
+- No AI set up yet: a line above the input box says so and has "AI settings"; your words stay.
+- Your AI is a subscription used in its own app: Send copies the question, paste it there.
+- No answer after sending: Jarvis does not send it again by itself. Your words and pictures are back in the box; check the conversation history first, then decide.
 
-- Let go when you're done: it turns your speech into text.
-- Slide up-left to "Cancel" and let go: the recording is thrown away and nothing is sent.
-- Slide up-right to "Lock" and let go: locked, so you can take your finger off and keep talking; tap "Done" when you're finished.
-
-The text appears first under "Check the text". **You can fix any mistakes, and nothing goes to Jarvis until you tap "Send"**; "Cancel" or a tap on the dimmed area beside it sends nothing. It also corrects look-alike words using your own exercises, quick meals, supplements, recipes and product names (it only reads your own data and keeps nothing).
-
-**Half-sheet answers**: for what you send by voice, photo or quick log, Jarvis's answer rises from the bottom as a half sheet (as tall as its content, at most 80% of the screen), with the same cards as the chat page; what you said shows as a bubble with a waveform icon and the length. Tap "Continue" or drag it up to go to the full chat page (still the same conversation); drag it down or tap the dimmed area to close it. Reopen it within 10 minutes and you carry on with the same conversation.
-
-That is how it works with the Jarvis fallback AI. If you picked your own AI (an API key or a subscription), the icon button just looks different: one tap opens the chat page, there is no menu, and you can't hold the icon button to talk. If no AI is set up yet, it points you to "AI settings".
-
-![Jarvis](images/tester-handbook/en/jarvis-none.jpg)
+(2.1.0 and earlier: a tap opened a ring of function keys, and holding the button talked.)
 
 > You: (photo of lunch) Log my lunch
 > AI: Logged to today's lunch: about 150 g of rice, about 120 g of steamed fish, stir-fried greens… about 620 kcal and 38 g of protein in total. Tell me if a portion is off and I'll fix it.
@@ -221,23 +208,17 @@ For logging, the AI does it straight away and tells you what it logged; if it's 
 - Workout card: today's planned exercises.
 - Metric cards: recovery, strain, stress, body age, weight, labs, the weekly report and more as small charts, compared with the previous period.
 
-Three buttons next to the input box:
+📷 is on the left of the input box and 🎤 on the right:
 
-| Button | What it does |
+| To send | How |
 |---|---|
-| 📷 Photo | Take a photo or pick from the library, up to 8 at a time (meals, the scale, lab reports, watch screenshots) |
-| 🎬 Video | Pick a video; up to 8 frames are extracted, and any speech in it is transcribed into the input box first |
-| 🎤 Hold to talk | Hold to speak, release to transcribe (up to 60 seconds). With the Jarvis fallback AI it works like the icon button: slide up-left to cancel, up-right to lock, and the text shows first under "Check the text" for you to fix, sent only when you tap "Send"; with your own AI the text goes into the input box so you can check and fix it before sending, and sliding up cancels |
+| 📷 Photo | Tap 📷, then "Camera" or "Photo or video", up to 8 at a time (meals, the scale, lab reports, watch screenshots) |
+| 🎬 Video | Tap 📷, then "Photo or video", and pick a video; up to 8 frames are taken from it. Its sound is not sent, so write down anything said that matters |
+| 🎤 Talk | Tap 🎤 and speak, the words appear as you talk; "Done" puts them in the input box to check and fix before you send (up to 60 seconds) |
 
-Speech is transcribed on the server, never sent to a third party, and the recording is deleted right after. In the app, iOS asks for the microphone the first time you hold to talk: choose Allow. If you chose Don't Allow, the page says the microphone is off; tap Open Settings and turn the microphone on. How it differs between app versions:
+The phone turns speech into text itself, so the words are there at once. A Chinese recording also goes to the Watch2Whoop server, which reads it again and fixes look-alike words using your own exercises, recipes and supplements; for English only the text goes there. The sound never goes to a third party and the recording is deleted right after. The first time, iOS asks for the microphone and speech recognition: choose Allow. If you chose Don't Allow, turn them on in iOS Settings.
 
-| App version | How voice works |
-|---|---|
-| 1.0.6 | Holding the icon button is the same as a tap, so it only opens the menu; the "Voice" key opens the half sheet and says recording isn't available here. Use the 🎤 dictation key on the keyboard: tap the input box, then the 🎤 on the keyboard |
-| 1.0.7 and later | Holding the icon button, the "Voice" key and the 🎤 in the chat page are all transcribed on the server; the result shows first, you can edit it, and it is sent only when you tap "Send" |
-| A later version | Adds recognition on the phone itself, with words appearing as you talk instead of after you let go; it isn't released yet |
-
-Whenever the page says recording isn't available here, use the 🎤 dictation key on the keyboard, whatever the app version.
+If the page says speech recognition isn't available, use the 🎤 dictation key on the keyboard.
 
 ## Pages at a glance
 

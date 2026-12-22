@@ -391,7 +391,29 @@ final class FoodParityTests: XCTestCase {
     XCTAssertEqual(JarvisRouter.scanRoute(ai(#"{"mode": "fallback", "consent": true, "available": false, "reason": "quota", "message": "used up"}"#)), .unavailable("used up"))
     XCTAssertEqual(JarvisRouter.scanRoute(ai(#"{"mode": "fallback", "consent": false, "available": false, "reason": "quota", "message": "used up"}"#)), .unavailable("used up"),
                    "the allowance is checked before the terms: no point agreeing first")
-    XCTAssertEqual(JarvisRouter.scanRoute(JarvisAI()), .none)
+  }
+
+  /// 「还没设置」 is something the server says. An answer that has not come yet is not that: the camera opens, and the
+  /// server says what is missing when the picture is sent.
+  func testNotReadYetIsNotTheSameAsNotSetUp() throws {
+    XCTAssertEqual(JarvisAI().mode, .unknown)
+    XCTAssertEqual(JarvisRouter.scanRoute(JarvisAI()), .camera, "not read yet")
+    XCTAssertEqual(JarvisRouter.scanRoute(ai(#"{"mode": "none"}"#)), .none, "read: not set up")
+    XCTAssertEqual(JarvisRouter.scanRoute(ai("{}")), .none, "an answer without a mode is not 「not read yet」")
+
+    let chat = JarvisChat(api: APIClient(baseURL: try XCTUnwrap(URL(string: "http://127.0.0.1:9")), token: { nil }))
+    let router = JarvisRouter()
+    router.prepareForTesting(chat: chat)
+    router.cameraBlocked = { false }
+    XCTAssertNil(router.scanPrices())
+    XCTAssertEqual(router.sheet, .camera)
+    XCTAssertNil(router.toast)
+
+    router.sheet = nil
+    chat.ai = ai(#"{"mode": "none"}"#)
+    let why = try XCTUnwrap(router.scanPrices())
+    XCTAssertNil(router.sheet, "no camera for an AI that is not there")
+    XCTAssertEqual(router.toast, why)
   }
 
   func testThePromptIsPlainWordsAndTheShoppingPageHasTheTool() {
