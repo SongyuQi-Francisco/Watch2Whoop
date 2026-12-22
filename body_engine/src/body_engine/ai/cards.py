@@ -32,7 +32,7 @@ from ..assistant.tools import Tool
 from ..client import policy as client_policy
 from ..rollout import flags
 from ..toolspec import nullable, schema
-from . import cards_body, cards_food, cards_product
+from . import capabilities, cards_body, cards_food, cards_product
 
 NAME = "show_card"
 FLAG = "jarvis_rich"
@@ -40,11 +40,11 @@ FLAG_V2 = "jarvis_cards_v2"
 FLAG_PRODUCT = cards_product.FLAG   # product_card
 PRODUCT_TYPE = cards_product.PRODUCT
 MAX_CARDS_PER_TURN = 2              # hard server cap per turn across show_card + write auto + read auto
-MIN_IOS_NEW_PAGES = "2.1.1"         # iOS native version that handles OPEN_PAGES_IOS_211
+MIN_IOS_NEW_PAGES = capabilities.MIN_IOS_EXTENDED_PAGES
 TYPES = ("training", "meal", "metric", "sleep", "actions", "muscle")
 FOOD_TYPES = ("goals", "suggest", "recipe", "recipes", "templates", "shopping")
 BODY_TYPES = ("recovery", "strain", "stress", "healthspan", "trend", "weight", "lab", "supplements", "water", "journal",
-              "report", "hr_zones", "vo2max", "monitor", "data_status")
+              "report", "hr_zones", "vo2max", "monitor", "data_status", "sleep_goal", "memory")
 TYPES_V2 = (*FOOD_TYPES, *BODY_TYPES)
 # metric -> (source, column / metric name, unit, digits)
 METRICS = {
@@ -55,15 +55,10 @@ METRICS = {
     "rhr": ("metrics", "resting_heart_rate", "bpm", 0),
     "weight": ("weight", "body_mass", "kg", 1),
 }
-# Legacy 14 pages supported by the frozen web page and iOS 2.0.0 / 2.1.0.
-OPEN_PAGES_BASE = ("today", "trends", "record.training", "food", "sleep", "profile",   # sleep: that night's sleep detail page; profile: 个人资料
-                   "food.recipes", "food.shopping", "recipe",                          # v2; recipe: the card's recipe sheet (its id)
-                   "healthspan", "lab", "trends.report", "supplements", "data_status") # lab: that test's trend sheet
-# 6 existing iOS app destinations added for iOS native 2.1.1+ (gated by client_policy.meets):
-#   journal: 我 → 日记 (Route.journal); circles: 圈子 (Route.circles); me: 「我」tab;
-#   sync_center: 同步中心 (Route.syncCenter); inbox: 消息中心 (Route.inbox); whats_new: 更新记录 (Route.whatsNew).
-OPEN_PAGES_IOS_211 = ("journal", "circles", "me", "sync_center", "inbox", "whats_new")
-OPEN_PAGES = (*OPEN_PAGES_BASE, *OPEN_PAGES_IOS_211)
+# Derived from ai/capabilities.py (single source of truth; order and contents preserved for backward compatibility).
+OPEN_PAGES_BASE = capabilities.OPEN_PAGES_BASE
+OPEN_PAGES_IOS_211 = capabilities.OPEN_PAGES_IOS_211
+OPEN_PAGES = capabilities.OPEN_PAGES
 SEND_KEYS = ("adjust_training", "next_meal", "explain_trend", "analyze_muscles",
              "more_meals", "log_recipe", "recipe_steps", "shopping_plan", "undo_meal",   # v2
              "explain_recovery", "explain_stress", "improve_body_age", "improve_vo2max", "explain_monitor", "explain_lab",
@@ -169,6 +164,24 @@ def _with_page_buttons(base: Tool) -> Tool:
     }})
 
 
+def _with_do_buttons(base: Tool, action_names: tuple[str, ...]) -> Tool:
+    """Variant of show_card for iOS 2.2.0+ with jarvis_actions: actions buttons may carry `action` + `params`."""
+    item = schema({
+        "label": nullable("string", "发送按钮文字（与 text 配对）"),
+        "text": nullable("string", "点击后代用户发出的消息"),
+        "page": nullable("string", "直接打开 app 页面", enum=[*OPEN_PAGES, None]),
+        "action": nullable("string", "执行 app 动作（与 params 配对）", enum=[*action_names, None]),
+        "params": nullable("object", "action 所需参数"),
+        "confirm": nullable("boolean", "需确认动作强制 true"),
+        "label_zh": nullable("string", "中文按钮文案"),
+        "label_en": nullable("string", "英文按钮文案"),
+    })
+    return replace(base, strict=False, input_schema={**base.input_schema, "properties": {
+        **base.input_schema["properties"],
+        "buttons": nullable("array", "1–4 个", items=item),
+    }})
+
+
 TOOL_EXT = _with_page_buttons(TOOL)
 TOOL_V2_EXT = _with_page_buttons(TOOL_V2)
 TOOL_PRODUCT_EXT = _with_page_buttons(TOOL_PRODUCT)
@@ -202,6 +215,12 @@ AUTO_V2 = {
     "save_product": ("product", lambda a: _product_spec(a.get("product_id"), a.get("barcode") or a.get("name"))),
     "record_store_prices": ("product", lambda a: _product_spec(None, (a["items"][0] or {}).get("name"))
                             if len(a.get("items") or []) == 1 else None),
+    # Stage 2a auto-card closures: sleep goal, long-term memory, and start_workout_session
+    "set_sleep_goal": ("sleep_goal", lambda a: {}),
+    "update_profile_card": ("memory", lambda a: {}),
+    "add_observation": ("memory", lambda a: {}),
+    "set_status_items": ("memory", lambda a: {}),
+    "start_workout_session": ("training", lambda a: {"date": a.get("date")}),
 }
 # ... and reads, for all in-app chat models (both user API providers and the fallback AI; ai/chat.py):
 # the card of what the model just looked up, deduplicated and capped at MAX_CARDS_PER_TURN per turn.
@@ -215,11 +234,13 @@ READ_AUTO = {
     "get_shopping_list": ("shopping", lambda a: {"date": a.get("week")}),
     "get_sleep": ("sleep", lambda a: {"date": a.get("end")}),
     "get_sleep_details": ("sleep", lambda a: {"date": a.get("end")}),
+    "get_sleep_goal": ("sleep_goal", lambda a: {}),
     "get_scores": ("recovery", lambda a: {"date": a.get("end")}),
     "get_strain_coach": ("strain", lambda a: {"date": a.get("date")}),
     "get_stress": ("stress", lambda a: {"date": a.get("end")}),
     "get_healthspan": ("healthspan", lambda a: {}),
     "get_weight": ("weight", lambda a: {"date": a.get("end")}),
+    "get_water": ("water", lambda a: {"date": a.get("date")}),
     "get_lab_history": ("lab", lambda a: {"metric": a.get("test")} if a.get("test") else None),
     "list_supplements": ("supplements", lambda a: {}),
     "analyze_journal": ("journal", lambda a: {"date": a.get("end"), "metric": a.get("key")}),
@@ -227,6 +248,8 @@ READ_AUTO = {
     "get_hr_zones": ("hr_zones", lambda a: {"date": a.get("end")}),
     "get_vo2max": ("vo2max", lambda a: {"date": a.get("end")}),
     "get_health_monitor": ("monitor", lambda a: {"date": a.get("date")}),
+    "get_sync_status": ("data_status", lambda a: {}),
+    "get_memory": ("memory", lambda a: {}),
     "find_products": ("product", lambda a: _product_spec(None, a.get("q"))),
     "get_price_history": ("product", lambda a: _product_spec(None, a.get("q"))),
 }
@@ -258,23 +281,34 @@ def product_enabled(conn: psycopg.Connection, user_id: int) -> bool:
 
 def supports_extended_pages(client: client_policy.Client | None) -> bool:
     """Only iOS native 2.1.1+ knows OPEN_PAGES_IOS_211; older iOS apps (2.0.0 / 2.1.0), web and headerless clients get OPEN_PAGES_BASE."""
-    return bool(client and client.platform == "ios-native"
-                and client_policy.meets(client.version, client.build, MIN_IOS_NEW_PAGES))
+    return capabilities.supports_extended_pages(client)
 
 
 def allowed_open_pages(extended: bool = False) -> tuple[str, ...]:
     return OPEN_PAGES if extended else OPEN_PAGES_BASE
 
 
-def tool(v2: bool, product: bool = False, extended_pages: bool = False) -> Tool:
-    if extended_pages:
-        return TOOL_PRODUCT_EXT if v2 and product else TOOL_V2_EXT if v2 else TOOL_EXT
-    return TOOL_PRODUCT if v2 and product else TOOL_V2 if v2 else TOOL
+def tool(v2: bool, product: bool = False, extended_pages: bool = False,
+         allowed_actions: tuple[str, ...] | set[str] | frozenset[str] | None = None) -> Tool:
+    base = (TOOL_PRODUCT_EXT if v2 and product else TOOL_V2_EXT if v2 else TOOL_EXT) if extended_pages else \
+        (TOOL_PRODUCT if v2 and product else TOOL_V2 if v2 else TOOL)
+    if allowed_actions:
+        ordered = tuple(c.action_handler for c in capabilities.CAPABILITIES
+                        if c.kind == "action" and c.action_handler in allowed_actions)
+        if ordered:
+            return _with_do_buttons(base, ordered)
+    return base
 
 
-def prompt(v2: bool, product: bool = False, extended_pages: bool = False) -> str:
+def prompt(v2: bool, product: bool = False, extended_pages: bool = False,
+           caps: tuple[capabilities.Capability, ...] | None = None) -> str:
     base = PROMPT if not v2 else f"{PROMPT}\n{PROMPT_V2}" + (f"\n{PROMPT_PRODUCT}" if product else "")
-    return f"{base}\n{PROMPT_PAGES_211}" if extended_pages else base
+    out = f"{base}\n{PROMPT_PAGES_211}" if extended_pages else base
+    if caps:
+        note = capabilities.prompt_note(caps)
+        if note:
+            out = f"{out}\n{note}"
+    return out
 
 
 def _day(conn, uid: int, value) -> date:
@@ -292,7 +326,16 @@ def _training(conn, uid: int, day: date) -> dict:
     exercises = [{k: c.get(k) for k in EXERCISE_KEYS} for s in v["sessions"] for c in s["exercises"]][:MAX_EXERCISES]
     log = v.get("log") or {}
     done = sum(1 for e in log.get("exercises") or [] for s in e.get("sets") or [] if s.get("done"))
-    actions = [{"kind": "open", "page": "record.training"}] if v["can_log"] and exercises else []
+    actions = []
+    if v["can_log"] and exercises:
+        if v["is_today"]:
+            actions.append({
+                "kind": "do", "action": "workout.start", "params": {"date": day.isoformat()},
+                "confirm": False, "label_zh": "开始今日训练", "label_en": "Start today's workout",
+                "fallback_page": "record.training",
+            })
+        else:
+            actions.append({"kind": "open", "page": "record.training"})
     if exercises and v["is_today"]:
         actions.append({"kind": "send", "key": "adjust_training"})
     return {"type": "training", "date": day.isoformat(), "is_today": v["is_today"],
@@ -396,10 +439,60 @@ def _sleep(conn, uid: int, day: date | None, v2: bool = False) -> dict:
     return {**card, **extra}
 
 
-def _actions(buttons, allowed_pages: tuple[str, ...] = OPEN_PAGES_BASE) -> dict:
+def validate_do_action(action: str, params: dict | None = None, *, confirm: bool | None = None,
+                       label_zh: str | None = None, label_en: str | None = None,
+                       allowed_actions: set[str] | frozenset[str] | tuple[str, ...] | None = None,
+                       allowed_pages: tuple[str, ...] = OPEN_PAGES_BASE,
+                       downgrade_disallowed: bool = True) -> dict | None:
+    """Validate a `kind="do"` button against capabilities.py and enforce the 3 safety tiers.
+    - `navigate_only` capabilities are forcibly converted to `{"kind": "open", "page": fallback_page}`.
+    - `confirm` capabilities always force `confirm=True`.
+    - When `allowed_actions` does not include the action (older client or flag off):
+      downgrades to `open(fallback_page)` if `downgrade_disallowed=True`, else raises ValueError."""
+    name = str(action or "").strip()
+    if not name:
+        raise ValueError("action 不能为空")
+    cap = capabilities.BY_ACTION.get(name) or capabilities.BY_ID.get(name)
+    if cap is None:
+        raise ValueError(f"不支持的动作：{name}")
+    fb = capabilities.best_fallback_page(cap, allowed_pages)
+    if cap.safety == "navigate_only" or cap.kind != "action" or not cap.action_handler:
+        return {"kind": "open", "page": fb} if fb else None
+    clean_params = capabilities.validate_params(cap, params)
+    if allowed_actions is None or cap.action_handler not in allowed_actions:
+        if not downgrade_disallowed:
+            raise ValueError(f"这个客户端不支持动作：{cap.action_handler}")
+        return {"kind": "open", "page": fb} if fb else None
+    effective_confirm = True if cap.safety == "confirm" else bool(confirm)
+    zh = (str(label_zh).strip() if label_zh else cap.label_zh)[:MAX_LABEL]
+    en = (str(label_en).strip() if label_en else cap.label_en)[:MAX_LABEL]
+    return {
+        "kind": "do",
+        "action": cap.action_handler,
+        "params": clean_params,
+        "confirm": effective_confirm,
+        "label_zh": zh or cap.label_zh,
+        "label_en": en or cap.label_en,
+        "fallback_page": fb or cap.fallback_page,
+    }
+
+
+def _actions(buttons, allowed_pages: tuple[str, ...] = OPEN_PAGES_BASE,
+             allowed_actions: set[str] | frozenset[str] | tuple[str, ...] | None = None) -> dict:
     out = []
     for b in (buttons or [])[:MAX_BUTTONS]:
         if not isinstance(b, dict):
+            continue
+        act = str(b.get("action") or "").strip()
+        if act:
+            built = validate_do_action(
+                act, b.get("params"), confirm=b.get("confirm"),
+                label_zh=b.get("label_zh"), label_en=b.get("label_en"),
+                allowed_actions=allowed_actions, allowed_pages=allowed_pages,
+                downgrade_disallowed=True,
+            )
+            if built is not None:
+                out.append(built)
             continue
         page = str(b.get("page") or "").strip()
         if page:
@@ -411,19 +504,60 @@ def _actions(buttons, allowed_pages: tuple[str, ...] = OPEN_PAGES_BASE) -> dict:
         if label and text:
             out.append({"kind": "send", "label": label[:MAX_LABEL], "text": text[:MAX_TEXT]})
     if not out:
-        raise ValueError("actions 要 1–4 个按钮，每个有 label 和 text（或 page）")
+        raise ValueError("actions 要 1–4 个按钮，每个有 label 和 text（或 page / action）")
     return {"type": "actions", "actions": out}
 
 
-def _sanitize_open_actions(card: dict, allowed_pages: tuple[str, ...]) -> dict:
-    """Drop any `open` action whose page is outside the client's supported set."""
+def sanitize_actions(card: dict, allowed_pages: tuple[str, ...],
+                     allowed_actions: set[str] | frozenset[str] | tuple[str, ...] | None = None) -> dict:
+    """Enforce client capability & safety rules on every card action before serialization:
+    - drop `open` pages unsupported by this client;
+    - validate `do` actions, enforce `navigate_only` -> `open` and `confirm` -> `confirm=True`;
+    - downgrade unsupported `do` actions to `open(fallback_page)` (or drop if no fallback page is supported)."""
     acts = card.get("actions")
     if not isinstance(acts, list):
         return card
-    kept = [a for a in acts if not (isinstance(a, dict) and a.get("kind") == "open" and a.get("page") not in allowed_pages)]
-    if len(kept) == len(acts):
+    kept: list[dict] = []
+    seen_open: set[str] = set()
+    for a in acts:
+        if not isinstance(a, dict):
+            continue
+        kind = a.get("kind")
+        if kind == "open":
+            p = a.get("page")
+            if p in allowed_pages and p not in seen_open:
+                seen_open.add(p)
+                kept.append(a)
+        elif kind == "do":
+            try:
+                converted = validate_do_action(
+                    a.get("action") or "", a.get("params"), confirm=a.get("confirm"),
+                    label_zh=a.get("label_zh"), label_en=a.get("label_en"),
+                    allowed_actions=allowed_actions, allowed_pages=allowed_pages,
+                    downgrade_disallowed=True,
+                )
+            except ValueError:
+                fb = a.get("fallback_page")
+                converted = {"kind": "open", "page": fb} if fb in allowed_pages else None
+            if converted is None:
+                continue
+            if converted.get("kind") == "open":
+                p = converted["page"]
+                if p not in seen_open:
+                    seen_open.add(p)
+                    kept.append(converted)
+            else:
+                kept.append(converted)
+        else:
+            kept.append(a)
+    if kept == acts:
         return card
     return {**card, "actions": kept}
+
+
+def _sanitize_open_actions(card: dict, allowed_pages: tuple[str, ...]) -> dict:
+    """Backward-compatible wrapper: sanitize open actions (and downgrade any `do` actions) for legacy clients."""
+    return sanitize_actions(card, allowed_pages, allowed_actions=None)
 
 
 def _build_v2(conn, uid: int, kind: str, a: dict) -> dict:
@@ -439,6 +573,10 @@ def _build_v2(conn, uid: int, kind: str, a: dict) -> dict:
         return cards_food.templates(conn, uid)
     if kind == "shopping":
         return cards_food.shopping(conn, uid, _day(conn, uid, a.get("date")) if a.get("date") else None)
+    if kind == "sleep_goal":
+        return cards_body.sleep_goal(conn, uid)
+    if kind == "memory":
+        return cards_body.memory(conn, uid)
     day = _day(conn, uid, a.get("date"))
     body = {
         "recovery": lambda: cards_body.recovery(conn, uid, day),
@@ -474,10 +612,12 @@ def plain(card: dict) -> dict:
 
 
 def build(conn: psycopg.Connection, uid: int, a: dict, v2: bool = False, auto: bool = False,
-          extended_pages: bool = False) -> dict:
+          extended_pages: bool = False,
+          allowed_actions: set[str] | frozenset[str] | tuple[str, ...] | None = None) -> dict:
     """The card for show_card's arguments (the user's own data only). ValueError / PermissionError / SparkyError on failure.
     v2: the jarvis_cards_v2 types and buttons; auto: the card follows a write (cards.AUTO), not a show_card call;
-    extended_pages: client supports OPEN_PAGES_IOS_211 (iOS native 2.1.1+)."""
+    extended_pages: client supports OPEN_PAGES_IOS_211 (iOS native 2.1.1+);
+    allowed_actions: negotiated `do` action handlers supported by the client (None = legacy client, downgrade `do` -> `open`)."""
     kind = a.get("type")
     types = (*TYPES, *TYPES_V2, PRODUCT_TYPE) if v2 else TYPES
     if kind not in types:
@@ -490,7 +630,7 @@ def build(conn: psycopg.Connection, uid: int, a: dict, v2: bool = False, auto: b
     elif kind in TYPES_V2:
         card = _build_v2(conn, uid, kind, a)
     elif kind == "actions":
-        card = _actions(a.get("buttons"), allowed)
+        card = _actions(a.get("buttons"), allowed, allowed_actions=allowed_actions)
     elif kind == "training":
         card = _training(conn, uid, _day(conn, uid, a.get("date")))
     elif kind == "meal":
@@ -501,7 +641,7 @@ def build(conn: psycopg.Connection, uid: int, a: dict, v2: bool = False, auto: b
         card = _sleep(conn, uid, _day(conn, uid, a.get("date")) if a.get("date") else None, v2)
     else:
         card = _metric(conn, uid, a.get("metric"), _day(conn, uid, a.get("date")), a.get("days"))
-    return plain({"v": 1, **_sanitize_open_actions(card, allowed)})
+    return plain({"v": 1, **sanitize_actions(card, allowed, allowed_actions=allowed_actions)})
 
 
 def auto_spec(tool: str, args: dict, v2: bool = False, reads: bool = False) -> dict | None:
@@ -568,7 +708,9 @@ def spec_key(a: dict) -> tuple:
     a = a or {}
     base = tuple(a.get(k) for k in ("type", "date", "metric", "id", "slot", "range"))
     if a.get("type") == "actions":
-        btns = tuple((str((b or {}).get("page") or ""), str((b or {}).get("label") or ""), str((b or {}).get("text") or ""))
+        btns = tuple((str((b or {}).get("page") or ""), str((b or {}).get("action") or ""),
+                      json.dumps((b or {}).get("params") or {}, sort_keys=True, ensure_ascii=False),
+                      str((b or {}).get("label") or ""), str((b or {}).get("text") or ""))
                      for b in (a.get("buttons") or []) if isinstance(b, dict))
         return (*base, btns)
     return base

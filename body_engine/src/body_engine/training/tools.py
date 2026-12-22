@@ -372,6 +372,32 @@ def _undo_day_changes(conn, uid, a):
     return day_overrides.undo_day_changes(conn, uid, _d(a.get("start")), _d(a.get("end")))
 
 
+def _start_workout_session(conn, uid, a):
+    day = _d(a.get("date")) or session_log._today(conn, uid)
+    v = session_log.view(conn, uid, uid, day)
+    exercises = [
+        {
+            "slug": e.get("slug"),
+            "name": e.get("name_zh") or e.get("name_en"),
+            "sets": (e.get("target") or {}).get("sets"),
+            "reps": (e.get("target") or {}).get("reps"),
+            "weight_kg": (e.get("target") or {}).get("weight_kg"),
+        }
+        for s in v["sessions"]
+        for e in s["exercises"]
+    ][:12]
+    return {
+        "date": day.isoformat(),
+        "is_today": bool(v["is_today"]),
+        "plan": (v.get("plan") or {}).get("name"),
+        "rest_day": bool(v.get("rest_day")),
+        "sessions": [s["name"] for s in v["sessions"]],
+        "exercise_count": len(exercises),
+        "exercises": exercises,
+        "action": {"kind": "do", "action": "workout.start", "params": {"date": day.isoformat()}},
+    }
+
+
 TOOL_SPECS += [
     dict(
         name="reschedule_day",
@@ -410,5 +436,13 @@ TOOL_SPECS += [
         group="training", scope="training",
         writes=True,
         confirm=True, confirm_label="Undo day changes to the training plan",
+    ),
+    dict(
+        name="start_workout_session",
+        description="准备今日（或指定日期）训练会话并返回动作清单，附带开始训练卡片。",
+        input_schema=_schema({"date": _n("string", "YYYY-MM-DD，null=今天")}),
+        handler=_start_workout_session,
+        group="app", scope="training",
+        writes=True,
     ),
 ]

@@ -36,9 +36,9 @@ ALL_SCOPES = ["profile", "metrics", "sleep", "scores", "events", "memory", "jour
 # ---------------------------------------------------------------- tool parity (no database)
 def _consent_excluded_by_nature() -> set[str]:
     """Tools that read what the fallback consent keeps from DeepSeek: ECG (scope ecg), the raw heart data module and
-    other people's data (the friends module)."""
-    return {t.name for t in TOOLS if t.scope == "ecg"
-            or t.handler.__module__.startswith(("body_engine.cardio", "body_engine.friends"))}
+    other people's data (the friends module, the inbox with its circle comments and invites, the names in the sharing summary)."""
+    return {t.name for t in TOOLS if t.scope == "ecg" or t.name == "get_sharing_summary"
+            or t.handler.__module__.startswith(("body_engine.cardio", "body_engine.friends", "body_engine.inbox"))}
 
 
 def test_fallback_parity_set_is_everything_but_the_consent_exclusions():
