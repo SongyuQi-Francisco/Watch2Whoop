@@ -41,6 +41,17 @@ final class LevelsTests: XCTestCase {
     XCTAssertEqual(LevelNav.up([.all(.report), .metric("hrv")], second: .all(.metrics)), [.all(.report)])
   }
 
+  /// The back button of a metric page on 今天: where it was opened from, one step, once.
+  func testBackReturnsToWhereTheMetricWasOpened() {
+    let day = LevelRoute.day(anchor: nil), hrv = LevelRoute.metric("hrv"), rhr = LevelRoute.metric("resting_hr")
+    XCTAssertEqual(LevelNav.back([hrv], from: hrv), [])                     // straight from the first glance
+    XCTAssertEqual(LevelNav.back([day, hrv], from: hrv), [day])             // through 今日详情
+    XCTAssertEqual(LevelNav.back([hrv, rhr], from: rhr), [hrv])             // through 相关
+    // a second tap while the page is leaving takes nothing more away
+    XCTAssertEqual(LevelNav.back(LevelNav.back([day, hrv], from: hrv), from: hrv), [day])
+    XCTAssertEqual(LevelNav.back([], from: hrv), [])
+  }
+
   func testTheLadderOpensLevelTwoOnlyFromTheFirstGlance() {
     XCTAssertEqual(LevelNav.down([], second: .day(anchor: nil)), [.day(anchor: nil)])
     XCTAssertEqual(LevelNav.down([.metric("hrv")], second: .day(anchor: nil)), [.metric("hrv")])
