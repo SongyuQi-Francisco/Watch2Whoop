@@ -24,8 +24,8 @@ import test_apple_sync_derive as S2
 from body_engine import batch
 from body_engine.config import Settings
 from body_engine.db import migrate
-from body_engine.importers import ow
-from body_engine.rawdata import cutover as CO, engine as EN, retire as RT
+from body_engine.importers import ow, ow_cache
+from body_engine.rawdata import cutover as CO, engine as EN, ow_archive as OA, retire as RT
 from body_engine.rollout import flags
 from body_engine.sync import ow_watch
 
@@ -233,6 +233,129 @@ def test_archive_without_resting_heart_rate(dsn, monkeypatch):
         assert "skipped" not in res["ow_archive"] and res["ow_archive"]["windows"] >= 1
         after = RT.verify(conn, uid, fake)
         assert after["fails"] == [] and after["ow_archive"]["complete"] is True
+
+
+# ---------------------------------------------------------------- the archive when the copy is far behind
+# Explicit instants, no wall clock: the import stopped after D2 (the copy ends there), the archive runs `lag` days later.
+class LaggingOW(CountingOW):
+    """OW went on receiving samples after the last import: one of every copied type every 5 days until `until`.
+    `fail_at`: the n-th timeseries request fails (OW or the process stops in the middle of an archive run)."""
+
+    def __init__(self, until: datetime):
+        super().__init__()
+        self.pulls, self.fail_at = 0, None
+        t, n = datetime.combine(D2, datetime.min.time(), S2.TZ) + timedelta(days=2, hours=9), 0
+        while t < until:
+            self.raw += [{"timestamp": t.astimezone(timezone.utc).isoformat(), "type": code, "value": 50 + n, "unit": "x",
+                          "source": self.raw[0]["source"]} for code in sorted(ow_cache.CACHE_TYPES)]
+            t, n = t + timedelta(days=5), n + 1
+
+    def paginate(self, path, **params):
+        if path.endswith("/timeseries"):
+            self.pulls += 1
+            if self.pulls == self.fail_at:
+                raise ConnectionError("OW stopped (test)")
+        return super().paginate(path, **params)
+
+
+def lagging_user(conn, name, lag: int) -> tuple[int, LaggingOW, datetime]:
+    now = datetime.combine(D2 + timedelta(days=1), datetime.min.time(), S2.TZ) + timedelta(days=lag, hours=14, minutes=27)
+    fake = LaggingOW(now)
+    uid = new_user(conn, name, f"ow-{name}")
+    ow.run(conn, fake, uid, D1, D2)
+    return uid, fake, now
+
+
+def copy_ranges(conn, uid) -> dict:
+    return {r["type"]: (r["covered_from"], r["covered_to"]) for r in conn.execute(
+        "SELECT type, covered_from, covered_to FROM ow_sample_cache_range WHERE user_id = %s", (uid,))}
+
+
+def assert_copy_is_ow(conn, uid, fake, ranges):
+    """In each type's claimed range the copy holds exactly OW's samples: none lost, none twice, no range claimed without them."""
+    for code, (lo, hi) in ranges.items():
+        want = ow_cache.fetch(fake, "x", [code], lo, hi).get(code, [])
+        got = OA.samples(conn, uid, [code], lo, hi).get(code, [])
+        assert sorted((s.ts, s.value, s.source) for s in got) == sorted((s.ts, s.value, s.source) for s in want), code
+
+
+@pytest.mark.parametrize("lag", [59, 60, 61, 130, 200])   # 60 = one window (rawdata/params.ARCHIVE_WINDOW)
+def test_archive_of_a_copy_several_windows_behind(dsn, lag):
+    with conn_of(dsn) as conn:
+        uid, fake, now = lagging_user(conn, f"示例滞后{lag}", lag)
+        assert max(to for _, to in copy_ranges(conn, uid).values()) < now - timedelta(days=lag)
+        for at in (now, now + timedelta(seconds=5), now + timedelta(days=1)):   # the first run is complete; so is any later one
+            res = OA.archive(conn, fake, uid, now=at)
+            chk = OA.check(conn, uid)
+            assert chk["complete"] is True and chk["gaps"] == [] and chk["covered_to"] == at.replace(microsecond=0)
+            ranges = copy_ranges(conn, uid)
+            assert all(lo <= res["covered_from"] and hi >= res["covered_to"] for lo, hi in ranges.values())
+            assert_copy_is_ow(conn, uid, fake, ranges)
+        newest = OA.samples(conn, uid, ["heart_rate"], now - timedelta(days=6), now)["heart_rate"]
+        assert newest, "the newest window is in the archive"
+
+
+def test_archive_repairs_a_copy_the_old_order_left_short(dsn):
+    """Before the fix the newest window was skipped and the row still said "up to now"; running it again moved the hole along."""
+    with conn_of(dsn) as conn:
+        uid, fake, now = lagging_user(conn, "示例旧缺口", 130)
+        OA.archive(conn, fake, uid, now=now)
+        short = now - timedelta(days=60)
+        conn.execute("UPDATE ow_sample_cache_range SET covered_to = %s WHERE user_id = %s", (short, uid))
+        conn.execute("DELETE FROM ow_sample_cache WHERE user_id = %s AND day >= %s", (uid, short.astimezone(timezone.utc).date()))
+        assert OA.check(conn, uid)["complete"] is False
+        OA.archive(conn, fake, uid, now=now + timedelta(days=3))
+        assert OA.check(conn, uid)["complete"] is True
+        assert_copy_is_ow(conn, uid, fake, copy_ranges(conn, uid))
+
+
+def test_interrupted_archive_claims_nothing_and_goes_on(dsn):
+    with conn_of(dsn) as conn:
+        uid, fake, now = lagging_user(conn, "示例中断", 200)
+        kept = 0
+        for step in range(6):   # every run stops at its second request
+            fake.pulls, fake.fail_at = 0, 2
+            before = copy_ranges(conn, uid)
+            with pytest.raises(ConnectionError):
+                OA.archive(conn, fake, uid, now=now + timedelta(hours=step))
+            assert OA.check(conn, uid) == {"archived": False}
+            after = copy_ranges(conn, uid)
+            assert all(after[c][0] <= before[c][0] and after[c][1] >= before[c][1] for c in before), "never shrinks"
+            assert_copy_is_ow(conn, uid, fake, after)
+            kept += after != before
+        fake.fail_at = None
+        OA.archive(conn, fake, uid, now=now + timedelta(hours=6))
+        assert kept >= 3, "an interrupted run keeps the windows it stored"
+        assert OA.check(conn, uid)["complete"] is True
+        assert_copy_is_ow(conn, uid, fake, copy_ranges(conn, uid))
+
+
+def test_archive_when_the_types_end_at_different_times(dsn):
+    """Heart rate nearly up to date, steps several windows behind, SpO2 without any copy, the others where the import stopped."""
+    with conn_of(dsn) as conn:
+        uid, fake, now = lagging_user(conn, "示例各类型", 200)
+        first = copy_ranges(conn, uid)
+        lo, hi = first["heart_rate"][1], now - timedelta(days=1)
+        ow_cache.store(conn, uid, "ow-示例各类型", ow_cache.fetch(fake, "x", ["heart_rate"], lo, hi), lo, hi, ["heart_rate"], now=now)
+        lo, hi = first["steps"][1], now - timedelta(days=90)
+        ow_cache.store(conn, uid, "ow-示例各类型", ow_cache.fetch(fake, "x", ["steps"], lo, hi), lo, hi, ["steps"], now=now)
+        for table in ("ow_sample_cache", "ow_sample_cache_range"):
+            conn.execute(f"DELETE FROM {table} WHERE user_id = %s AND type = 'oxygen_saturation'", (uid,))
+        assert len({to for _, to in copy_ranges(conn, uid).values()}) == 3
+        OA.archive(conn, fake, uid, now=now)
+        assert OA.check(conn, uid)["complete"] is True
+        ranges = copy_ranges(conn, uid)
+        assert set(ranges) == set(ow_cache.CACHE_TYPES)
+        assert_copy_is_ow(conn, uid, fake, ranges)
+
+
+def test_archive_is_not_recorded_when_a_window_was_not_stored(dsn, monkeypatch):
+    with conn_of(dsn) as conn:
+        uid, fake, now = lagging_user(conn, "示例没存上", 130)
+        monkeypatch.setattr(ow_cache, "store", lambda *a, **kw: None)
+        with pytest.raises(RuntimeError, match="没有存全"):
+            OA.archive(conn, fake, uid, now=now)
+        assert OA.check(conn, uid) == {"archived": False}
 
 
 def test_shortcut_files_and_users_without_legacy_data(dsn, tmp_path, monkeypatch):
