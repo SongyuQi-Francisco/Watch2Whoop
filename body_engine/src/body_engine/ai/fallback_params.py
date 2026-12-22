@@ -45,6 +45,8 @@ CONSENT_EXCLUDED = {
     "like_circle_post": "家人的数据",
     "comment_circle_post": "家人的数据",
     "create_circle_invite": "家人的数据",
+    "get_inbox_summary": "家人的数据",     # who liked or commented, and the comment's text; invites with the inviter's name
+    "get_sharing_summary": "家人的数据",   # the names of who shares with whom, and what
 }
 
 MODEL = "deepseek-flash"

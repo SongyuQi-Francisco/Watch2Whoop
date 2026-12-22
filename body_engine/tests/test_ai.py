@@ -311,7 +311,8 @@ def test_chat_write_rejected_and_new_message_closes_pending(client, world, setup
 
 
 def test_logging_runs_directly_only_delete_asks(client, world, setup, dsn):
-    """Owner's rule: logging writes run without confirmation; deleting / undoing still asks."""
+    """Owner's rule: logging writes run without confirmation; deleting / undoing still asks, and so does what others will see
+    (circle likes, comments and invite codes)."""
     ids, tok = world
     args = {"occurred_at": "2026-10-16T20:00", "title": "测试：直接记", "category": None, "body_part": None,
             "severity": None, "note": None}
@@ -326,7 +327,8 @@ def test_logging_runs_directly_only_delete_asks(client, world, setup, dsn):
     assert chat_mod.ALWAYS_CONFIRM == {"undo_sparky_entry", "undo_meal_log", "undo_day_changes", "delete_journal_entry", "delete_lab_results", "delete_observation",
                                        "delete_supplement", "remove_product", "remove_shopping_items", "remove_staple", "delete_workout",
                                        "rollback_write", "delete_custom_exercise", "apply_memory_changes",
-                                       "remove_card_from_plan", "delete_training_card", "delete_card_plan"}
+                                       "remove_card_from_plan", "delete_training_card", "delete_card_plan",
+                                       "like_circle_post", "comment_circle_post", "create_circle_invite"}
 
 
 def test_memory_writes_without_confirmation(client, world, setup, dsn):

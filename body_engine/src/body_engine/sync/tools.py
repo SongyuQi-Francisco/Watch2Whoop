@@ -10,7 +10,7 @@ _SENSITIVE_KINDS = {"ecg", "heartbeats"}
 def _sync_status(ctx, _a: dict) -> dict:
     if ctx.owner_id != ctx.viewer_id:
         raise PermissionError("只能查自己的同步状态")
-    ov = overview.collect(ctx.conn, ctx.viewer_id, in_app=True)
+    ov = overview.collect(ctx.conn, ctx.viewer_id, in_app=True, persist=False)   # inside the tool's transaction: reads only
     miss = missing_days.collect(ctx.conn, ctx.viewer_id)
     types = [
         {"key": t["key"], "status": t["status"], "last_date": t["last_date"], "days": t["days"]}

@@ -193,7 +193,7 @@ FLAGS: dict[str, str] = {
                     "旧的网页 / Flutter app 没有规则页，所以 2.0.0 强制升级之后再开；关着时和以前一样不用同意",
     "jarvis_actions": "Jarvis 方案 B 阶段 2a（docs/jarvis-actions-design.md）：单一来源能力清单（ai/capabilities.py）、按客户端版本协商、"
                       "页内对话 navigate_app 工具（SSE event: navigate，每轮最多 1 次）与卡片 do 动作（含旧版客户端自动降级）；"
-                      "关着时沿用现有 open / send 按钮，不注入 navigate_app",
+                      "关着时沿用现有 open / send 按钮，不注入 navigate_app。退出条件见 issue #497",
 }
 
 

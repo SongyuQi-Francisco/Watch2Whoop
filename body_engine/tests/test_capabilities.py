@@ -372,9 +372,9 @@ def test_new_tools_registered_strict_and_readonly_blocked():
         assert t.input_schema["additionalProperties"] is False
         assert set(t.input_schema["required"]) == set(t.input_schema["properties"])
 
-    # Fallback consent exclusion covers all 5 new circle tools
+    # Fallback consent exclusion covers all 5 new circle tools and the two others that carry other people's names or words
     for cname in ("get_circle_feed", "get_circle_leaderboard", "like_circle_post",
-                  "comment_circle_post", "create_circle_invite"):
+                  "comment_circle_post", "create_circle_invite", "get_inbox_summary", "get_sharing_summary"):
         assert cname in fallback.CONSENT_EXCLUDED
 
     # Read-only access rejects every new write tool via run_write_tool
@@ -411,7 +411,7 @@ def test_new_tool_handlers_enforce_self_only_and_permissions(monkeypatch):
 
     # get_sync_status strips ecg and heartbeats
     from body_engine.sync import missing_days, overview
-    monkeypatch.setattr(overview, "collect", lambda conn, uid, in_app=True: {
+    monkeypatch.setattr(overview, "collect", lambda conn, uid, in_app=True, persist=True: {
         "state": "ok", "label": "同步正常", "engine": "app", "last_sync_at": "2026-04-12T08:00:00+10:00",
         "minutes_ago": 5, "issue": None,
         "types": [
