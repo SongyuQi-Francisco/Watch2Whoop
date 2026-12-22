@@ -35,6 +35,11 @@ extension TrainingStore {
     ImportBatch.parse(try await api.json(.get(CardImportAPI.batch(id))))
   }
 
+  /// Which AI would read a post now; throws when the server cannot be asked.
+  func importReader() async throws -> ImportReader? {
+    ImportLimits.parse(try await api.json(RecordAPI.follow)["import"])?.reader
+  }
+
   /// One post goes to the user's AI; the answer is the item, being read.
   func sendPost(_ batch: Int, body: [String: Any]) async throws -> ImportItem? {
     let j = try await importCall(.post, CardImportAPI.items(batch), body, timeout: 120)
@@ -149,15 +154,21 @@ final class CardImportFlow: ObservableObject {
   @Published private(set) var batch: ImportBatch?
   /// The voice-over of a video is turned into text on this phone.
   @Published var listen = true
+  /// The AI the posts go to, as the page names it (nil: the server did not say).
+  @Published private(set) var reader: ImportReader?
+  /// Why the waiting posts were not sent (no AI of the user's own, another one than the page named, its budget …). They
+  /// keep waiting: the user decides and starts again.
+  @Published private(set) var held: String?
   private var task: Task<Void, Never>?
 
   init(store: TrainingStore, creator: FollowCreator, limits: ImportLimits) {
     self.store = store
     self.creator = creator
     self.limits = limits
+    reader = limits.reader
   }
 
-  var running: Bool { posts.contains { $0.stage == .waiting || $0.stage.working } }
+  var running: Bool { posts.contains { ($0.stage == .waiting && held == nil) || $0.stage.working } }
 
   /// Posts can still be added (the server's limit per import).
   var room: Bool {
@@ -194,8 +205,14 @@ final class CardImportFlow: ObservableObject {
 
   /// The creator's open import, when one is left from earlier (its drafts show again).
   func resume() async {
+    await askReader()
     guard batch == nil, let open = try? await store.openImports() else { return }
     if batch == nil { batch = open.first { self.mine($0) } }
+  }
+
+  /// Which AI is in use now (the user may have changed it in AI settings meanwhile); as before when it cannot be asked.
+  func askReader() async {
+    if let now = try? await store.importReader() { reader = now }
   }
 
   private func ensureBatch() async throws -> ImportBatch {
@@ -230,6 +247,7 @@ final class CardImportFlow: ObservableObject {
   /// Reads the waiting posts, one after another.
   func run() {
     guard task == nil else { return }
+    held = nil
     task = Task { [weak self] in
       await self?.work()
       self?.task = nil
@@ -240,10 +258,34 @@ final class CardImportFlow: ObservableObject {
     while let next = posts.first(where: { $0.stage == .waiting }) {
       if Task.isCancelled { return }
       await read(next)
+      if held != nil { return }
+    }
+  }
+
+  /// The post waits on, with the reason: nothing of it was sent.
+  private func hold(_ id: UUID, _ why: String) {
+    held = why
+    set(id) { $0.stage = .waiting }
+  }
+
+  /// Where a post stands when the server's item is in `status`: only a post that was not recognised has failed.
+  nonisolated static func outcome(_ status: String, card: Int?) -> Stage {
+    switch status {
+    case "draft": return .draft
+    case "reading": return .reading
+    case "discarded": return .dropped
+    case "saved": return card.map { .saved($0) } ?? .failed("")
+    default: return .failed("")
     }
   }
 
   private func read(_ p: Post) async {
+    if reader?.ready == false { await askReader() }
+    let to = reader
+    if let to, !to.ready {
+      hold(p.id, to.message ?? tr("先在「我 → AI 设置」里接入你自己的 AI", "Set up your own AI in Me → AI settings first"))
+      return
+    }
     set(p.id) { $0.stage = .frames }
     do {
       let b = try await ensureBatch()
@@ -272,11 +314,23 @@ final class CardImportFlow: ObservableObject {
       if let d = prepared.durationSec { body["duration_sec"] = d }
       if let transcript { body["transcript"] = transcript }
       if let text = p.pageText { body["page_text"] = text }
-      guard let item = try await store.sendPost(b.id, body: body) else { throw APIError.decoding("item") }
+      if let key = to?.key { body["ai"] = key }
+      let item: ImportItem
+      do {
+        guard let sent = try await store.sendPost(b.id, body: body) else { throw APIError.decoding("item") }
+        item = sent
+      } catch let e as APIError {
+        // refused for the AI's sake (the server keeps nothing of the post then): ask the user, not the next AI
+        await askReader()
+        guard to != nil, let now = reader, now != to else { throw e }
+        hold(p.id, now.ready ? e.userMessage : now.message ?? e.userMessage)
+        return
+      }
       set(p.id) { $0.itemId = item.id }
       // the AI reads on the server; a few minutes at most
       var status = item.status
       var why: String?
+      var card: Int?
       var tries = 0
       while status == "reading", tries < 150 {
         try await Task.sleep(nanoseconds: 2_000_000_000)
@@ -286,11 +340,20 @@ final class CardImportFlow: ObservableObject {
         if let it = now.item(item.id) {
           status = it.status
           why = it.error
+          card = it.cardId
         }
       }
-      switch status {
-      case "draft": set(p.id) { $0.stage = .draft }
-      case "reading": set(p.id) { $0.stage = .failed(tr("识别还没完成，过一会儿回到这里再看", "Still being read; look again here in a while")) }
+      switch CardImportFlow.outcome(status, card: card) {
+      case .draft: set(p.id) { $0.stage = .draft }
+      case .saved(let card):   // kept already: on another phone, or by the AI of a server that still let it save
+        if let now = posts.first(where: { $0.id == p.id }) {
+          set(p.id) { $0.stage = .saving }
+          await keepMedia(now, card: card, draft: nil)
+        }
+        set(p.id) { $0.stage = .saved(card) }
+        await store.reloadFollow()
+      case .dropped: set(p.id) { $0.stage = .dropped }
+      case .reading: set(p.id) { $0.stage = .failed(tr("识别还没完成，过一会儿回到这里再看", "Still being read; look again here in a while")) }
       default:
         let text = why ?? tr("没认出来", "Could not be read")
         set(p.id) { $0.stage = .failed(text) }

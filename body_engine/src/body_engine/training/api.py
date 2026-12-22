@@ -780,10 +780,15 @@ class FollowPlanIn(BaseModel):
 def follow_along(user: str, conn=Depends(get_conn), viewer=Depends(current_user)):
     """The follow-along page: the creators (their combos, plans, body parts, days a week, whether the week follows them) and
     the user's own combos. With the rollout flag card_import also on: each creator's `follow` record (profile link, reminder,
-    due for a look), followed creators that have no combo yet, and `import` (the phone may add posts). Self-only."""
+    due for a look), followed creators that have no combo yet, and `import` (the phone may add posts, and `ai`: which AI of the
+    user's would read them, or why none can). Self-only."""
     uid = _own_cards(conn, viewer, user)
     page = card_plans.overview(conn, uid)
-    return creators.onto_follow(conn, uid, page) if flags.enabled(conn, uid, P.CARD_IMPORT_FLAG) else page
+    if not flags.enabled(conn, uid, P.CARD_IMPORT_FLAG):
+        return page
+    page = creators.onto_follow(conn, uid, page)
+    page["import"]["ai"] = card_imports.reader_status(conn, uid)
+    return page
 
 
 @router.post("/card-plans", dependencies=CARDS)
@@ -850,6 +855,7 @@ class CardImportItemIn(BaseModel):
     duration_sec: int | None = Field(default=None, ge=1, le=P.CARD_MAX_CLIP_AT_SEC)   # a video's length, measured on the phone
     transcript: str | None = Field(default=None, max_length=P.CARD_IMPORT_MAX_TRANSCRIPT)   # the voice-over as text with times (on-device)
     page_text: str | None = Field(default=None, max_length=P.CARD_IMPORT_MAX_PAGE_TEXT)     # what POST .../card-imports/link read, if anything
+    ai: str | None = Field(default=None, max_length=40)   # the AI the page named (`import.ai.key` of GET .../follow): 409 if it is another by now
 
 
 class CardImportLinkIn(BaseModel):
@@ -937,26 +943,25 @@ def discard_card_import(user: str, iid: int, conn=Depends(get_conn), viewer=Depe
 @router.post("/card-imports/{iid}/items", dependencies=IMPORTS)
 def add_card_import_item(user: str, iid: int, body: CardImportItemIn, viewer=Depends(current_user)):
     """One post: its link (attribution), the frames of the video the user saved (timestamped sheets) or its pictures, and what
-    the phone heard in it. Starts a chat turn of the user's AI that reads them and proposes a card with a cue and the clip
-    seconds per exercise; answers at once with the item in status `reading` (poll GET .../card-imports/{id}). The turn runs in
-    the background like a chat message (ai/runs.py): 409 `busy` while another turn of the user runs, the provider / budget /
-    vision errors of POST /v1/assistant/chat, and 409 `import_needs_own_ai` when the user's AI cannot reach the card tools.
-    The frames are deleted with the turn's conversation when it ends."""
+    the phone heard in it. Starts a chat turn of the user's own AI that reads them and proposes a card with a cue and the clip
+    seconds per exercise, and can do nothing else (card_imports.errand); answers at once with the item in status `reading`
+    (poll GET .../card-imports/{id}). The turn runs in the background like a chat message (ai/runs.py): 409 `busy` while
+    another turn of the user runs, the provider / budget / vision errors of POST /v1/assistant/chat, 409
+    `import_needs_own_ai` when Jarvis is on the built-in AI, and 409 `import_ai_changed` when `ai` is not the AI in use now.
+    The AI is chosen once, here, and the turn runs on that one. The frames are deleted with the turn's conversation when it ends."""
     uid = _self(viewer, user)
     from .. import api as app_api
     from ..ai import chat, runs
     cm = app_api.pool.connection()
     conn = cm.__enter__()
     try:
-        if not chat.reaches(conn, uid, chat.resolve_provider(conn, uid), card_imports.PROPOSE):
-            raise chat.ChatError("import_needs_own_ai", L("内置的 AI 还不能整理训练卡片：先在「我 → AI 设置」里接入你自己的 AI",
-                                                         "The built-in AI can't build training cards yet: set up your own AI "
-                                                         "in Me → AI settings first"), status=409)
+        provider = card_imports.reader(conn, uid, body.ai)
         batch, item = card_imports.add_item(conn, uid, iid, body.source_kind, body.label, len(body.images),
                                             source_url=body.source_url, duration_sec=body.duration_sec)
         text = card_imports.prompt(batch, body.source_kind, body.caption, transcript=body.transcript, page_text=body.page_text,
                                    duration_sec=item["duration_sec"])
-        conv_id, events = chat.start_chat(conn, viewer, text, [i.model_dump() for i in body.images], None, page=P.CARD_IMPORT_PAGE)
+        conv_id, events = chat.start_chat(conn, viewer, text, [i.model_dump() for i in body.images], None, page=P.CARD_IMPORT_PAGE,
+                                          errand=card_imports.errand(conn, uid, provider))
         card_imports.attach(conn, uid, item["id"], conv_id)
         runs.start(uid, conv_id, card_imports.watched(conn, uid, item["id"], conv_id, events), cm)   # owns cm from here on
     except chat.ChatError as e:

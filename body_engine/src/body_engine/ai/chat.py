@@ -37,6 +37,12 @@ short-answer rules as a per-call extra of the system prompt (every provider, the
 reaches conversations its watch started (ai_conversations.client), and its calls are marked in ai_usage.client and in
 the audit channel (`api:<kind>:watch`). Nothing else differs.
 
+Errands (Errand, start_chat(errand=...)): a turn the app starts for one job instead of the user typing it (the import of a
+training card). It runs on the AI its caller chose and showed, with its own short system prompt, and may run only the read
+tools it names. That is decided where a call is about to run (_turns), not by the prompt or by the tools the model was
+shown: any other name, a write, a call through the meta tools, a card or a page jump is refused with an error the model
+reads. Ordinary messages and MCP clients never pass through it.
+
 Events (produced by chat_events / start_chat, run to the end in the background and numbered by runs.py, streamed as SSE by api.py):
 conversation, text, tool, card, confirm, usage, notice, error, done.
 """
@@ -91,6 +97,15 @@ class ChatError(Exception):
 
 def ev(_event: str, **data) -> dict:
     return {"event": _event, "data": data}
+
+
+@dataclasses.dataclass(frozen=True)
+class Errand:
+    """A turn the app starts for one job: `provider` = the AI it runs on (already chosen by the caller, never chosen again),
+    `tools` = the read tools it may run, `system` = its whole system prompt (nothing of the user's long-term memory)."""
+    provider: dict
+    tools: tuple[str, ...]
+    system: str
 
 
 # ---------------------------------------------------------------- providers and budget
@@ -470,11 +485,6 @@ def _tool_sets(conn, user_id: int, provider: dict, own_only: bool = False) -> tu
     return tuple(allowed), web.server_tools(conn, user_id, provider)
 
 
-def reaches(conn, user_id: int, provider: dict, tool_name: str) -> bool:
-    """Can this user's chat call the tool at all (the fallback AI only reaches its whitelist, _tool_sets)."""
-    return any(t.name == tool_name for t in _tool_sets(conn, user_id, provider)[0])
-
-
 def _card(conn, user_id: int, args: dict, v2: bool = False, auto: bool = False,
           extended_pages: bool = False, allowed_actions=None) -> tuple[dict | None, str, str]:
     """(card, status, text for the model) for show_card. A failure only costs the card: the savepoint keeps the turn's transaction."""
@@ -616,8 +626,9 @@ def compose_system(stored: str, extras: list[str], parity_prompt: str | None) ->
 
 
 def _loop(conn, viewer: dict, provider: dict, conv: dict, adapter: adapters.Adapter,
-          extended_pages: bool = False, client=None, cap_header: str | None = None) -> Iterator[dict]:
-    kw = {"extended_pages": extended_pages}
+          extended_pages: bool = False, client=None, cap_header: str | None = None,
+          errand: Errand | None = None) -> Iterator[dict]:
+    kw = {"extended_pages": extended_pages, "errand": errand}
     if client is not None:
         kw["client"] = client
         kw["cap_header"] = cap_header
@@ -629,23 +640,26 @@ def _loop(conn, viewer: dict, provider: dict, conv: dict, adapter: adapters.Adap
 
 def _turns(conn, viewer: dict, provider: dict, conv: dict, adapter: adapters.Adapter, scrub: bool,
            *, extended_pages: bool = False, shown: set | None = None,
-           client=None, cap_header: str | None = None, navigates: int = 0) -> Iterator[dict]:
-    can_write = "write" in (viewer.get("token_scopes") or [])
+           client=None, cap_header: str | None = None, navigates: int = 0, errand: Errand | None = None) -> Iterator[dict]:
+    can_write = "write" in (viewer.get("token_scopes") or []) and errand is None
     fb = fallback.is_fallback(provider)
     if fb and _moved(conn, conv, viewer["id"]):   # begun with another AI: its full system prompt is not the fallback's
         conv = {**conv, "system_prompt": prompt.build_system_prompt(conn, viewer["id"], lite=True)}
-    allowed, web_tools = _tool_sets(conn, viewer["id"], provider, bool(conv.get("own_only")))
+    if errand is None:
+        allowed, web_tools = _tool_sets(conn, viewer["id"], provider, bool(conv.get("own_only")))
+    else:
+        allowed, web_tools = tuple(t for t in _own_tools() if t.name in errand.tools and not t.writes), []
     access = toolsets.Access({t.name: t for t in (*allowed, *web_tools)}, can_write)
     budget, per_page = _page_cut(conn, viewer["id"], provider)
     tools = toolsets.for_page(allowed, toolsets.fit_pages(allowed, conv.get("pages") or [], budget, per_page),
-                              per_page) + web_tools
+                              per_page) + web_tools if errand is None else list(allowed)
     ext = extended_pages or capabilities.supports_extended_pages(client)
-    caps = capabilities.negotiated_caps(conn, viewer["id"], client, cap_header) if client is not None else ()
+    caps = capabilities.negotiated_caps(conn, viewer["id"], client, cap_header) if client is not None and errand is None else ()
     allowed_actions = frozenset(c.action_handler for c in caps if c.kind == "action" and c.action_handler) or None
     nav_tool = capabilities.navigate_tool(caps) if caps else None
     nav_pages = {c.id: c for c in caps if c.kind == "page"} if nav_tool is not None else {}
     allowed_open = cards.allowed_open_pages(ext)
-    rich = cards.enabled(conn, viewer["id"])
+    rich = errand is None and cards.enabled(conn, viewer["id"])
     v2 = rich and cards.v2_enabled(conn, viewer["id"])
     scoped = fb and scope_guard.on(conn, viewer["id"])   # jarvis_scope_guard: the scope rules join the system prompt
     product = v2 and cards.product_enabled(conn, viewer["id"])   # FB-12: show_card also takes type=product
@@ -791,7 +805,7 @@ def _turns(conn, viewer: dict, provider: dict, conv: dict, adapter: adapters.Ada
                 else:
                     yield _tool_event(c["name"], status, text)
                 continue
-            if c["name"] == toolsets.FIND:   # only lists tool definitions: no user data, no audit
+            if c["name"] == toolsets.FIND and errand is None:   # only lists tool definitions: no user data, no audit
                 try:
                     status, text = "done", _result_text(toolsets.find(access, args.get("group"), args.get("query")))
                 except ValueError as e:
@@ -808,6 +822,11 @@ def _turns(conn, viewer: dict, provider: dict, conv: dict, adapter: adapters.Ada
             writes = bool(tool and tool.writes)
             if error is None and writes and not can_write:
                 error = "这次登录是只读的，不能写"
+            if errand is not None:
+                if error is None and (writes or name not in errand.tools):   # the last word, whatever `access` let through
+                    error = f"这一步不能用这个工具：{name}"
+                elif error is None:
+                    args = APP.views[fallback.VIEW].call_args(TOOLS_BY_NAME[name], args)   # the user's own data, no shares
             confirm = error is None and writes and name in ALWAYS_CONFIRM
             row_id = conn.execute(
                 """INSERT INTO ai_tool_calls (conversation_id, message_id, user_id, call_id, tool, args, writes, status, result)
@@ -853,7 +872,13 @@ def chat_events(conn: psycopg.Connection, viewer: dict, message: str, images: li
                 extended_pages=extended_pages, client=client, cap_header=cap_header)
 
 
-def prepare_chat(conn, viewer, message, images, conversation_id, allow_owner_fallback=False, page=None, purpose=None):
+def can_see(provider: dict) -> bool | None:
+    """Does this AI read pictures: False = no, None = not known (an OpenAI-compatible endpoint; it depends on the model)."""
+    return fp.VISION if fallback.is_fallback(provider) else catalog.kind_info(provider["kind"]).get("vision")
+
+
+def prepare_chat(conn, viewer, message, images, conversation_id, allow_owner_fallback=False, page=None, purpose=None,
+                 errand: Errand | None = None):
     if purpose is not None and purpose not in posture_params.PURPOSES:   # never an ordinary chat photo by mistake: those stay
         raise ChatError("bad_purpose", L("不认识这个图片用途", "Unknown picture purpose"), status=422)
     message = (message or "").strip()
@@ -862,9 +887,9 @@ def prepare_chat(conn, viewer, message, images, conversation_id, allow_owner_fal
         raise ChatError("empty", L("说点什么，或者发一张图", "Say something, or send a picture"), status=422)
     if len(message) > MAX_TEXT:
         raise ChatError("too_long", L(f"一条消息不超过 {MAX_TEXT} 字", f"At most {MAX_TEXT} characters per message"), status=422)
-    provider = resolve_provider(conn, viewer["id"], allow_owner_fallback=allow_owner_fallback)
+    provider = errand.provider if errand else resolve_provider(conn, viewer["id"], allow_owner_fallback=allow_owner_fallback)
     fb = fallback.is_fallback(provider)
-    vision = fp.VISION if fb else catalog.kind_info(provider["kind"]).get("vision")
+    vision = can_see(provider)
     if imgs and vision is False:
         raise ChatError("no_vision", L("Jarvis 暂不支持图片，用文字描述一下", "Jarvis can't read images yet; describe it in words")
                         if fb else L("这个提供商的模型不支持图片", "This provider's model can't read images"), status=422)
@@ -873,12 +898,14 @@ def prepare_chat(conn, viewer, message, images, conversation_id, allow_owner_fal
                         status=403)
     check_budget(conn, viewer["id"], provider)
     adapter = make_adapter(provider, viewer["id"])
+    if errand:
+        adapter.web = False   # nor the vendor's own web search
     if conversation_id is None:
         conv = conn.execute("""INSERT INTO ai_conversations (user_id, provider_id, images_for, title, system_prompt, pages, own_only,
                                                             client)
                                VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
                             (viewer["id"], provider["id"], posture.ai_key(provider), (message or "图片")[:40],
-                             prompt.build_system_prompt(conn, viewer["id"], lite=fb),
+                             errand.system if errand else prompt.build_system_prompt(conn, viewer["id"], lite=fb),
                              [page] if toolsets.known_page(page) else [],
                              not _shared_with(conn, viewer["id"]), watch.client_of(viewer))).fetchone()
     else:
@@ -895,12 +922,17 @@ def prepare_chat(conn, viewer, message, images, conversation_id, allow_owner_fal
 
 def start_chat(conn: psycopg.Connection, viewer: dict, message: str, images: list[dict] | None,
                conversation_id: int | None, page: str | None = None, purpose: str | None = None,
-               extended_pages: bool = False, client=None, cap_header: str | None = None) -> tuple[int, Iterator[dict]]:
-    """chat_events for the Today page: also returns the conversation id, which keys the background turn (runs.py, #114)."""
+               extended_pages: bool = False, client=None, cap_header: str | None = None,
+               errand: Errand | None = None) -> tuple[int, Iterator[dict]]:
+    """chat_events for the Today page: also returns the conversation id, which keys the background turn (runs.py, #114).
+    errand: a turn the app starts for one job, on the AI and with the tools it names (Errand); always a conversation of its own."""
+    if errand and conversation_id is not None:
+        raise ValueError("an errand starts its own conversation")
     viewer = watch.for_request(viewer, page)
-    provider, adapter, conv, content = prepare_chat(conn, viewer, message, images, conversation_id, page=page, purpose=purpose)
+    provider, adapter, conv, content = prepare_chat(conn, viewer, message, images, conversation_id, page=page, purpose=purpose,
+                                                    errand=errand)
     return conv["id"], _run(conn, viewer, provider, adapter, conv, content, _scope_check(conn, viewer, provider, message, content),
-                            extended_pages=extended_pages, client=client, cap_header=cap_header)
+                            extended_pages=extended_pages, client=client, cap_header=cap_header, errand=errand)
 
 
 def _scope_check(conn, viewer: dict, provider: dict, message: str, content: list) -> str | None:
@@ -922,7 +954,8 @@ def _decline(conn, viewer: dict, conv: dict, category: str) -> Iterator[dict]:
 
 
 def _run(conn, viewer, provider, adapter, conv, content, declined: str | None = None,
-         extended_pages: bool = False, client=None, cap_header: str | None = None) -> Iterator[dict]:
+         extended_pages: bool = False, client=None, cap_header: str | None = None,
+         errand: Errand | None = None) -> Iterator[dict]:
     yield ev("conversation", id=conv["id"], provider=provider["kind"], model=provider["model"],
              display_name=catalog.display_name(provider),
              **({"quota": {k: v for k, v in fallback.summary(conn, viewer["id"]).items()
@@ -938,7 +971,7 @@ def _run(conn, viewer, provider, adapter, conv, content, declined: str | None = 
         if posture.is_posture(content):
             yield ev("notice", code="posture", message=posture.notice())
         yield from _loop(conn, viewer, provider, conv, adapter, extended_pages=extended_pages,
-                         client=client, cap_header=cap_header)
+                         client=client, cap_header=cap_header, errand=errand)
     finally:   # however the turn ended: answered, failed, stopped for taking too long (gen.close)
         posture.finish_turn(conn, conv["id"], viewer["id"])
 

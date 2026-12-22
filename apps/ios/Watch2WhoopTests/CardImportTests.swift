@@ -326,4 +326,183 @@ final class CardImportTests: XCTestCase {
     XCTAssertFalse(CardImportFlow.Stage.draft.working)
     XCTAssertFalse(CardImportFlow.Stage.saved(3).working)
   }
+
+  // MARK: a superset is one thing with one prescription (each of its exercises shows it)
+
+  func testASupersetIsChangedAsAWholeFromAnyOfItsExercises() throws {
+    let d = try XCTUnwrap(ImportDraft.parse(json(draftJSON)))
+    let second = d.main[2]
+    XCTAssertEqual(d.together(second).map(\.exercise), ["fly", "push_up"])
+    XCTAssertEqual(d.together(d.main[0]).map(\.exercise), ["bench_press"], "an exercise alone")
+
+    var form = ImportRowForm(row: second)
+    form.sets = "5"
+    form.clipStart = "0:10"
+    form.clipEnd = "0:15"
+    let row = try XCTUnwrap(form.apply(to: second, maxClip: 300, duration: 58).row)
+    let edited = try XCTUnwrap(d.replacing(second.key, with: row))
+    for r in edited.together(edited.main[1]) {
+      XCTAssertEqual(r.sets, 5, r.name)
+      XCTAssertEqual(r.clip, "0:10\u{2013}0:15", r.name)
+      XCTAssertEqual(r.group, "A", "still done together")
+    }
+    XCTAssertEqual(edited.main[1].exercise, "fly")
+    XCTAssertEqual(edited.main[1].status, "active", "what belongs to the exercise itself stays")
+    XCTAssertEqual(edited.main[2].status, "banned")
+    XCTAssertEqual(edited.main[0], d.main[0], "the exercises outside the set stay as they were")
+
+    // what goes to the server: one item, with what was set on its second exercise
+    let main = try XCTUnwrap(edited.body()["main"] as? [[String: Any]])
+    XCTAssertEqual(main.map { $0["exercise"] as? String }, ["bench_press", "fly + push_up", "Mystery move"])
+    XCTAssertEqual(main[1]["sets"] as? Int, 5)
+    XCTAssertEqual(main[1]["clip_start_sec"] as? Int, 10)
+    XCTAssertEqual(main[1]["clip_end_sec"] as? Int, 15)
+
+    // emptying a field is a change of the whole set too
+    form.clipStart = ""
+    form.clipEnd = ""
+    let bare = try XCTUnwrap(edited.replacing(second.key, with: XCTUnwrap(form.apply(to: row, maxClip: 300, duration: 58).row)))
+    XCTAssertEqual(bare.together(second).map(\.clip), [nil, nil])
+    let without = try XCTUnwrap((bare.body()["main"] as? [[String: Any]])?[1])
+    XCTAssertNil(without["clip_start_sec"])
+    XCTAssertEqual(without["sets"] as? Int, 5)
+  }
+
+  func testTheAnswerIsReadBackAgainstWhatWasSet() throws {
+    let d = try XCTUnwrap(ImportDraft.parse(json(draftJSON)))
+    var row = d.main[2]
+    row.sets = 5
+    row.clipStart = 10
+    row.clipEnd = 15
+    let sent = try XCTUnwrap(d.replacing(row.key, with: row))
+    XCTAssertTrue(sent.kept(row.key, in: sent))
+    XCTAssertFalse(sent.kept(row.key, in: d), "the server answered with the old sets and no clip")
+
+    var half = sent
+    half.rows[2].sets = 3
+    XCTAssertFalse(sent.kept(row.key, in: half), "one exercise of the set is not as it was set")
+    var filled = sent
+    for i in [2, 3] { filled.rows[i].restSec = 60 }
+    XCTAssertTrue(sent.kept(row.key, in: filled), "a field left empty may be filled in by the server")
+    var fewer = sent
+    fewer.rows.removeLast()
+    XCTAssertFalse(sent.kept(row.key, in: fewer))
+    XCTAssertFalse(sent.kept(99, in: sent))
+  }
+
+  // MARK: which AI reads a post
+
+  func testThePageSaysWhichAIGetsThePostAndOnWhoseBill() throws {
+    let limits = try XCTUnwrap(ImportLimits.parse(json(#"{"max_items": 20, "ai": {"ready": true, "key": "p:7", "name": "Example AI", "model": "m-1", "sees": true}}"#)))
+    let own = try XCTUnwrap(limits.reader)
+    XCTAssertEqual(own, ImportReader(ready: true, key: "p:7", name: "Example AI", sees: true, message: nil))
+    XCTAssertTrue(ImportReader.note(own).contains("Example AI"))
+    let unsure = try XCTUnwrap(ImportReader.parse(json(#"{"ready": true, "key": "p:8", "name": "Example AI", "sees": null}"#)))
+    XCTAssertNil(unsure.sees)
+    XCTAssertGreaterThan(ImportReader.note(unsure).count, ImportReader.note(own).count, "it also says the pictures depend on the model")
+    let none = try XCTUnwrap(ImportReader.parse(json(#"{"ready": false, "code": "import_needs_own_ai", "message": "set one up"}"#)))
+    XCTAssertFalse(none.ready)
+    XCTAssertEqual(none.message, "set one up")
+    XCTAssertNil(try XCTUnwrap(ImportLimits.parse(json(#"{"max_items": 20}"#))).reader, "a server that does not say")
+    XCTAssertFalse(ImportReader.note(nil).isEmpty)
+  }
+
+  func testOnlyAPostThatWasNotRecognisedHasFailed() {
+    XCTAssertEqual(CardImportFlow.outcome("draft", card: nil), .draft)
+    XCTAssertEqual(CardImportFlow.outcome("reading", card: nil), .reading)
+    XCTAssertEqual(CardImportFlow.outcome("saved", card: 6), .saved(6))
+    XCTAssertEqual(CardImportFlow.outcome("discarded", card: nil), .dropped)
+    XCTAssertEqual(CardImportFlow.outcome("failed", card: nil), .failed(""))
+  }
+
+  private static let ownAI = #"{"ready": true, "key": "p:7", "name": "Example AI", "sees": true}"#
+  private static let otherAI = #"{"ready": true, "key": "p:8", "name": "Other AI", "sees": true}"#
+  private static let noAI = #"{"ready": false, "code": "import_needs_own_ai", "message": "set up your own AI"}"#
+
+  /// A server with one open import: `ai` is what the follow page names, `post` answers the post itself.
+  @MainActor private func flow(shown: String, now ai: @escaping () -> String, post: StubProtocol.Reply) throws -> CardImportFlow {
+    StubProtocol.reset([])
+    StubProtocol.route = { r in
+      let path = r.url?.path ?? ""
+      if path == CardImportAPI.items(3) { return post }
+      if path == CardImportAPI.imports {
+        return .init(status: 200, body: #"{"imports": [{"id": 3, "creator": "Creator A", "platform": "", "state": "open", "max_items": 20, "items": []}]}"#)
+      }
+      if path == TrainingCardAPI.follow { return .init(status: 200, body: #"{"creators": [], "mine": [], "platforms": [], "import": {"max_items": 20, "ai": \#(ai())}}"#) }
+      if path == CardImportAPI.batch(3) {
+        return .init(status: 200, body: #"{"id": 3, "creator": "Creator A", "platform": "", "state": "open", "max_items": 20, "items": [{"id": 9, "position": 1, "source_kind": "image_text", "label": "", "status": "draft", "title": "Push day"}]}"#)
+      }
+      return .init(status: 404)
+    }
+    var cfg = AccountConfig(server: "https://body.example.com")
+    cfg.userId = 1
+    let api = APIClient(baseURL: URL(string: "https://body.example.com")!, token: { "example-token" }, session: StubProtocol.session(), sleep: { _ in })
+    let store = TrainingStore(session: AccountSession(config: cfg, api: api, db: try AppDatabase.inMemory(), flags: []))
+    let creator = try XCTUnwrap(FollowCreator.parse(json(#"{"key": "creator a", "creator": "Creator A", "platform": "", "cards": [], "plans": []}"#)))
+    return CardImportFlow(store: store, creator: creator, limits: try XCTUnwrap(ImportLimits.parse(json(#"{"max_items": 20, "ai": \#(shown)}"#))))
+  }
+
+  @MainActor private func add(_ f: CardImportFlow) {
+    let picture = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 60)).image { c in
+      UIColor.gray.setFill()
+      c.fill(CGRect(x: 0, y: 0, width: 40, height: 60))
+    }
+    f.add(link: nil, pageText: nil, media: .pictures([picture]))
+  }
+
+  private func sent() -> [URLRequest] { StubProtocol.requests.filter { $0.httpMethod == "POST" && $0.url?.path == CardImportAPI.items(3) } }
+
+  @MainActor private func until(_ what: String, _ cond: () -> Bool) async throws {
+    let deadline = Date().addingTimeInterval(30)
+    while !cond() {
+      guard Date() < deadline else { return XCTFail("timed out: \(what)") }
+      try await Task.sleep(nanoseconds: 10_000_000)
+    }
+  }
+
+  @MainActor func testWithoutAnAIOfTheirOwnNothingLeavesThePhoneAndThePostWaits() async throws {
+    var now = Self.noAI
+    let f = try flow(shown: Self.noAI, now: { now }, post: .init(status: 200, body: #"{"item": {"id": 9, "position": 1, "source_kind": "image_text", "label": "", "status": "draft"}}"#))
+    defer { StubProtocol.reset([]) }
+    add(f)
+    f.run()
+    try await until("held") { f.held != nil }
+    XCTAssertEqual(f.held, "set up your own AI")
+    XCTAssertEqual(f.posts.map(\.stage), [.waiting])
+    XCTAssertFalse(f.running, "the page can be used again")
+    XCTAssertTrue(StubProtocol.requests.allSatisfy { $0.httpMethod == "GET" }, "no frame, no text, not even an import")
+
+    // the user picked their own AI and starts again: the same post goes, to that AI
+    now = Self.ownAI
+    try await until("draft") {
+      f.run()   // does nothing while the last run is still ending
+      return f.posts.first?.stage == .draft
+    }
+    XCTAssertEqual(sent().count, 1)
+    let r = try XCTUnwrap(sent().first)
+    let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(r.httpBodyStream.map(DeltaRemoteTests.read) ?? r.httpBody)) as? [String: Any])
+    XCTAssertEqual(body["ai"] as? String, "p:7", "the server checks it against the AI in use")
+  }
+
+  @MainActor func testAnotherAIThanThePageNamedIsAskedAboutFirst() async throws {
+    let refused = StubProtocol.Reply(status: 409, body: #"{"detail": {"code": "import_ai_changed", "message": "now it is Other AI"}}"#)
+    let f = try flow(shown: Self.ownAI, now: { Self.otherAI }, post: refused)
+    defer { StubProtocol.reset([]) }
+    add(f)
+    f.run()
+    try await until("held") { f.held != nil }
+    XCTAssertEqual(f.held, "now it is Other AI")
+    XCTAssertEqual(f.posts.map(\.stage), [.waiting], "not failed: it goes when the user starts again")
+    XCTAssertEqual(f.reader?.name, "Other AI", "the page names the AI that would get it now")
+    XCTAssertEqual(sent().count, 1, "not sent again by itself")
+  }
+
+  @MainActor func testARefusalThatIsNotAboutTheAIEndsThatPostOnly() async throws {
+    let f = try flow(shown: Self.ownAI, now: { Self.ownAI }, post: .init(status: 409, body: #"{"detail": {"code": "busy", "message": "still answering"}}"#))
+    defer { StubProtocol.reset([]) }
+    add(f)
+    f.run()
+    try await until("failed") { f.posts.first?.stage == .failed("still answering") }
+    XCTAssertNil(f.held)
+  }
 }

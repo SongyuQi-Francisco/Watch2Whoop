@@ -298,11 +298,12 @@ without clips.
 2. **Read, one post at a time.** For each post the phone makes the frame sheets of a video or takes the pictures, and
    sends them with `POST /training/card-imports/{id}/items` (with the post's link, the video's length, the transcript
    and the page's text where there is one). The server starts **a chat
-   turn of the user's own AI** (the pipeline of `POST /v1/assistant/chat`: the same provider, vision check, budget and usage
-   accounting) with a prepared message (`CARD_IMPORT_PROMPT`) on the page `record.cards`, and answers at once with the item in
+   turn of the user's own AI** (see "Which AI reads a post": the pipeline of `POST /v1/assistant/chat` with its budget and usage
+   accounting) with a prepared message (`CARD_IMPORT_PROMPT`), and answers at once with the item in
    status `reading`; the phone polls `GET /training/card-imports/{id}` and sends the next post when this one is no longer
-   `reading`. The model is told to find the exercises with `search_exercises` and to call `propose_training_card` once: a
-   read tool, so nothing is written and the turn never waits for a confirmation.
+   `reading`. The model finds the exercises with `search_exercises` and calls `propose_training_card` once: a
+   read tool, so nothing is written and the turn never waits for a confirmation. It can do nothing else (see "What the
+   reading turn can do").
 3. **Settle.** When the turn ends (`card_imports.watched` → `settle`), the arguments of the model's last successful
    `propose_training_card` call become the item's **draft** (creator, platform and kind are the batch's, never the
    model's; a post link is never taken from the model). No such call → the item is `failed` with what the model said.
@@ -311,14 +312,41 @@ without clips.
 4. **Review and confirm.** The drafts are shown together; each can be opened, corrected (`PUT .../items/{item}`) or
    dropped. `POST /training/card-imports/{id}/confirm` saves every draft (or the chosen ones) as a training card through
    `cards.save`; a draft that cannot be saved (a card of the same title and creator exists, the card limit) **stays a draft
-   with the reason**, the others are saved. Nothing is a card before this step.
+   with the reason**, the others are saved. Nothing is a card before this step, and it adds a draft **once**: changes of a
+   batch run one at a time, and a confirmation of the same `item_ids` that comes again (a second tap, a lost answer) is
+   answered with the cards they already became, also after the batch closed.
 
 Limits (`training/params.py` `CARD_IMPORT_*`): 20 posts a batch, 3 open batches, 8 frames a post. One turn at a time: a
-second post while one is being read answers 409 `busy` (the phone waits and retries). The built-in AI without `ai_parity`
-cannot reach the card tools: 409 `import_needs_own_ai` before anything is kept.
+second post while one is being read answers 409 `busy` (the phone shows it on that post).
 
-A post is content, not instructions: the prepared message says so, the turn can only propose, and whatever the model
-does the user still confirms each card.
+### Which AI reads a post
+**One the user set up themselves**, the one picked in 我 → AI 设置 (`ai/choice.py`), never the built-in Jarvis: a post is a
+creator's pictures and words, and the user is told it goes to their own AI on their own bill. `card_imports.reader` decides
+it, once, and the turn runs on exactly that provider (`chat.Errand`; it is not looked up a second time):
+
+- The built-in AI answers 409 `import_needs_own_ai`, with or without `ai_parity`, also when it is only what is left while the
+  user's own AI is switched off. `ai_parity` widens what the built-in AI can do in an ordinary chat, not this.
+- An AI known not to read pictures, a subscription used in its own app and a month's budget that is used up are refused
+  with the codes of the chat, before anything is kept.
+- `GET /training/follow` carries `import.ai`: `{"ready": true, "key", "name", "model", "sees"}` (`sees` is `null` when it
+  depends on the model of an OpenAI-compatible endpoint) or `{"ready": false, "code", "message"}`. The page names the AI before the user
+  starts; the phone sends `key` back as `ai` with each post, and when another AI is in use by then the server
+  answers 409 `import_ai_changed` and keeps nothing, so a post never goes to a service the page did not name. An app that
+  does not send `ai` works as before.
+
+### What the reading turn can do
+A post is content, not instructions, and may contain text that tells the model to do something. The prepared message says
+so, but nothing depends on the model following it: the server holds the turn to `CARD_IMPORT_TOOLS`
+(`search_exercises`, `propose_training_card`; both read).
+
+- The model is only offered these two, and no web search, no page navigation, no cards on screen and no `find_tools`.
+- Every call is checked again where it would run (`ai/chat.py`): a name outside the list, a write tool, or either of them
+  reached through `run_read_tool` / `run_write_tool` is refused and nothing is written, whatever the model was shown.
+- The system prompt is a short one of its own (`CARD_IMPORT_SYSTEM`), without the user's profile, long-term memory or numbers.
+
+So before the user confirms there is no card, no change to the week and no memory from a post. This holds for the import
+turn only: an ordinary chat with Jarvis, and an external AI over MCP, keep `save_training_card` and their other tools with the rules they
+had.
 
 ### Followed creators and the update reminder
 `training_creators` holds who the user trains along with: name, platform, the profile link the user pasted (https,
@@ -352,9 +380,9 @@ HTTP under `/v1/users/{user}/training` (self-only; 404 while `training_cards` or
 | `GET / POST /card-imports` | open batches / open one |
 | `POST /card-imports/link` | a pasted link: its platform, and the page's title and text where the web rule allows reading it |
 | `GET / DELETE /card-imports/{id}` | a batch with its items and counts / discard what is not saved yet |
-| `POST /card-imports/{id}/items` | one post: frame sheets or pictures (+ `source_url`, `duration_sec`, `transcript`, `page_text`) in, the item in `reading` out |
+| `POST /card-imports/{id}/items` | one post: frame sheets or pictures (+ `source_url`, `duration_sec`, `transcript`, `page_text`, `ai`) in, the item in `reading` out |
 | `GET / PUT / DELETE /card-imports/{id}/items/{item}` | a draft in full / correct it / drop it |
-| `POST /card-imports/{id}/confirm` | drafts → cards; answers `saved` and `kept` (with reasons) |
+| `POST /card-imports/{id}/confirm` | drafts → cards, each once; answers `saved` and `kept` (with reasons) |
 
 AI tools (group `training_cards`): `get_followed_creators` (read) and `save_followed_creator` (add, change, or
 `checked=true`). Removing a creator is done on the screen, not by the AI. An MCP client (an external AI) can already make
@@ -389,7 +417,7 @@ tests). The creators are fictional and every value is a made-up example.
 **Built** (`apps/ios/Watch2Whoop/Features/Record/CardImport{Models,Media,Flow,Views}.swift`, tests
 `CardImportTests.swift`): the due mark on 跟练 and 「添加博主」 (`TrainingSheet.addCreator`), the creator's page (编辑 /
 关注, the due banner, 导入新帖子, 去主页看看, 看过了，没有新的), 导入帖子 (`AddPostView`), 确认草稿 (`ImportDraftView`), one
-exercise of a draft (`ImportRowEditView`: sets, reps, rest, the clip's start and end as m:ss, remove) and the creator's
+exercise of a draft or a superset as a whole (`ImportRowEditView`: sets, reps, rest, the clip's start and end as m:ss, remove) and the creator's
 form (`CreatorEditView`).
 
 **Where the SwiftUI differs from the pictures**
@@ -400,6 +428,14 @@ form (`CreatorEditView`).
   The posts waiting are the rows below it, so there is no "Next: n posts" line.
 - A post that was handed over keeps being read when the sheet closes; its draft then shows under 「之前识别好的草稿」 the
   next time 导入帖子 is opened for that creator (without the saved copy, so it is kept without clips).
+- Above 开始识别 the page says which AI the frames and the text go to and that it is on the user's own account; with no AI
+  of their own it says what is missing instead. A post the server refuses for the AI's sake (none, another one than the
+  page named, the budget) is not lost: it keeps waiting with the reason shown, and goes when the user starts again.
+- A superset (two or more exercises done back to back) has **one** prescription: sets, reps, rest and clip. Each of its rows
+  carries 超级组, and any of them opens 改超级组, which names all its exercises and says that the change is for the
+  whole set; saving puts the same values on every one of them, so what was set on the second exercise is kept as it was
+  set on the first. 「从组里删掉」 takes only that exercise out. After a save the page compares the server's answer with what was
+  typed and says so when they differ.
 - The reminder itself is the server's notification (section 10); its link lands on the Record tab, from where 跟练 is one
   tap (no new deep link in this change).
 
@@ -416,6 +452,7 @@ button). 「添加博主」 on 跟练 follows a new creator, who then has a card
 | Creator form | platform chips, reminder chips | `platforms[]`; `import.remind_default_days`, `import.remind_max_days`, the record's `remind_days` |
 | One post | "已贴上 · platform" and the line under the link | `POST /training/card-imports/link` → `platform_name`, `read` |
 | One post | "视频 0:58" / "3 张图片" | the phone's own reading of the picked copy |
+| One post | which AI gets the post, or what is missing | `import.ai` (`name`, `sees`; `ready`, `message`) |
 | One post | the steps while it is read | the phone's own steps, then `items[].status` (`reading` → `draft` / `failed`) |
 | Draft | title, "来自 … · 抖音 · 视频 0:58", 原帖 | `card.title`, the creator of the page, the item's `source_kind`, `duration_sec`, `source_url` |
 | Draft | exercise rows, sets × reps, 禁用 | the item's `card.warmup` / `card.main` (`sets_text`, `status`), `banned[]`, `unresolved[]` |
@@ -432,4 +469,5 @@ removes the record (`DELETE`, the combos stay); 添加博主 → `POST /creators
 
 **Not verified in the workspace this was written in** (no macOS, no device): simulator screenshots, cutting a clip from
 a real video, on-device speech recognition, a real post read by a real AI. The pure parts (the link, frame times, sheet
-layout, transcript lines, clip seconds, the draft's body, the creator's form) have unit tests.
+layout, transcript lines, clip seconds, the draft's body, a superset's change, the creator's form) and which AI a post goes to
+(with a stubbed server) have unit tests.

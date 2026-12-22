@@ -10,16 +10,19 @@ or several by the same creator, and confirms the combos in one go. The server ne
 - The link (`read_link`) names the platform by its host and is kept as the combo's source. Its page is read only where the
   project's web rule allows it (ai/web/fetch.py: public, no login, robots.txt, and only when the user's `ai_web` is on);
   for the platforms that sit behind a login and request signing (params.CARD_LINK_NOT_READ) no request is made at all.
-- Each item is read by the user's own AI in a chat turn of its own (`start_item`): the same pipeline as a message typed
-  to Jarvis (ai/chat.py: the user's provider, budget, scope guard, tool audit), with a prepared message
-  (params.CARD_IMPORT_PROMPT) and the page `record.cards`, which carries the training-card tools. The turn runs in the
-  background (ai/runs.py); the phone sends the next item when this one is done, so one import never takes more than one
-  of the user's parallel turns.
-- The model only proposes. When the turn ends, `settle` takes the arguments of its last successful propose_training_card
+- Each item is read by the user's own AI (`reader`: a provider they set up themselves, never the built-in one) in a chat
+  turn of its own: the pipeline of a message typed to Jarvis (ai/chat.py: budget, usage, tool audit), started as an errand
+  (`errand`): a prepared message (params.CARD_IMPORT_PROMPT), a short system prompt without the user's memory, and
+  only the tools in params.CARD_IMPORT_TOOLS, all reads. chat.py refuses every other call where it would run, also through
+  the meta tools, so nothing the frames or the page's text say can write anything. The turn runs in the background
+  (ai/runs.py); the phone sends the next item when this one is done, so one import never takes more than one of the
+  user's parallel turns.
+- The model can only propose. When the turn ends, `settle` takes the arguments of its last successful propose_training_card
   call as the item's draft (`_card_args`: attribution is the batch's creator and platform and the link the user pasted;
   a clip that runs past the video's end, or a picture index the post does not have, is dropped), or marks the item failed
   with the reason, and deletes the turn's conversation: the frames and the transcript do not stay on the server.
-- Nothing is a training card until the user confirms (`confirm`): each draft is saved with cards.save, so the library's
+- Nothing is a training card until the user confirms (`confirm`, one at a time per batch; asked again for an item already
+  saved it answers with the same card): each draft is saved with cards.save, so the library's
   rules (same name, the per-user limit, banned exercises marked) hold; an item that cannot be saved stays a draft with the
   reason. A draft can be edited (`edit_item`) or discarded first. The phone then cuts each exercise's clip out of the
   saved video by the draft's seconds and keeps it on the device.
@@ -34,19 +37,21 @@ from typing import Iterator
 
 import psycopg
 
-from ..i18n import L
+from ..i18n import L, is_en
 from . import cards, creators, params as P
 
 _ITEM_COLS = ("id, import_id, user_id, position, source_kind, label, frames, source_url, duration_sec, conversation_id, status, draft, "
               "error, card_id, updated_at")
 _CARD_KEYS = ("title", "focus", "creator", "platform", "source_url", "source_kind", "notes", "warmup", "main")
-PROPOSE, SAVE = "propose_training_card", "save_training_card"
+PROPOSE = "propose_training_card"
 
 
-def _batch_row(conn: psycopg.Connection, uid: int, import_id, *, open_only: bool = False) -> dict:
+def _batch_row(conn: psycopg.Connection, uid: int, import_id, *, open_only: bool = False, lock: bool = False) -> dict:
+    """lock (and every change, open_only): one change of a batch at a time, so two confirmations cannot both save a draft."""
     row = None
     if isinstance(import_id, int) or str(import_id).isdigit():
-        row = conn.execute("SELECT * FROM training_card_imports WHERE id = %s AND user_id = %s", (int(import_id), uid)).fetchone()
+        row = conn.execute("SELECT * FROM training_card_imports WHERE id = %s AND user_id = %s" + (" FOR UPDATE" if lock or open_only else ""),
+                           (int(import_id), uid)).fetchone()
     if row is None:
         raise LookupError(L("没有这次导入", "No such import"))
     if open_only and row["state"] != "open":
@@ -200,6 +205,58 @@ def prompt(batch: dict, kind: str, caption: str | None, *, transcript: str | Non
                                        platform=platform, caption=note, marks=P.CARD_IMPORT_MARKS_ZH[kind])
 
 
+def _ai_key(provider: dict) -> str:
+    return f"p:{provider['id']}"   # as ai/choice.py names an option
+
+
+def reader(conn: psycopg.Connection, uid: int, shown: str | None = None) -> dict:
+    """The AI that reads an import: the provider of their own the user has picked (ai/choice.py). The built-in AI is refused,
+    also when it is the user's pick or what is left while their own is switched off: an import sends a creator's
+    pictures and words, for which the user was told their own AI and their own bill. Everything that would stop the turn
+    (no AI, a subscription used in its own app, no pictures, the month's budget) raises ChatError here, before anything
+    is kept. `shown`: the AI the page named; another one now is asked about first (import_ai_changed)."""
+    from ..ai import catalog, chat, choice, fallback
+    if choice.effective(conn, uid)["source"] == "fallback":
+        raise chat.ChatError("import_needs_own_ai", L("导入帖子要用你自己的 AI：先在「我 → AI 设置」里接入并选用它。内置的 Jarvis 不读导入的帖子",
+                                                     "Importing a post needs your own AI: set one up and pick it in Me → AI settings. "
+                                                     "The built-in Jarvis doesn't read imported posts"), status=409)
+    provider = chat.resolve_provider(conn, uid)
+    if fallback.is_fallback(provider):   # changed between the two reads
+        raise chat.ChatError("import_needs_own_ai", L("导入帖子要用你自己的 AI", "Importing a post needs your own AI"), status=409)
+    if shown is not None and shown != _ai_key(provider):
+        name = catalog.display_name(provider)
+        raise chat.ChatError("import_ai_changed", L(f"现在用的 AI 是「{name}」，和刚才页面上的不一样。确认要发给它，再点一次开始识别",
+                                                   f"The AI in use is now “{name}”, not the one this page showed. To send the post to it, "
+                                                   "start reading again"), status=409, ai=_reader_view(provider))
+    if chat.can_see(provider) is False:
+        raise chat.ChatError("no_vision", L("这个 AI 看不了图片，换一个能看图的再导入", "This AI can't read images; pick one that can, then import"), status=422)
+    chat.check_budget(conn, uid, provider)
+    return provider
+
+
+def _reader_view(provider: dict) -> dict:
+    """`sees`: null when it depends on the model (an OpenAI-compatible endpoint)."""
+    from ..ai import catalog, chat
+    return {"ready": True, "key": _ai_key(provider), "name": catalog.display_name(provider), "model": provider["model"],
+            "sees": chat.can_see(provider)}
+
+
+def reader_status(conn: psycopg.Connection, uid: int) -> dict:
+    """For the import page, before the phone prepares anything: which AI would get the post, or why none can."""
+    from ..ai import chat
+    try:
+        return _reader_view(reader(conn, uid))
+    except chat.ChatError as e:
+        return {"ready": False, "code": e.code, "message": e.message}
+
+
+def errand(conn: psycopg.Connection, uid: int, provider: dict):
+    """The turn that reads one post: this AI, the look-up and the proposal, nothing else (ai/chat.py Errand)."""
+    from ..ai import chat
+    lang = (conn.execute("SELECT language FROM users WHERE id = %s", (uid,)).fetchone() or {}).get("language") or ("en" if is_en() else "zh")
+    return chat.Errand(provider=provider, tools=P.CARD_IMPORT_TOOLS, system=P.CARD_IMPORT_SYSTEM.format(language=lang))
+
+
 def add_item(conn: psycopg.Connection, uid: int, import_id, kind: str, label: str | None, frames: int, *,
              source_url: str | None = None, duration_sec: int | None = None) -> tuple[dict, dict]:
     """The row of a new item in status `reading` (its turn is started by the caller); returns (batch, item). `source_url` is
@@ -255,6 +312,7 @@ def watched(conn: psycopg.Connection, uid: int, item_id: int, conv_id: int, even
             conn.execute("""UPDATE training_card_import_items SET status = 'failed', error = %s, updated_at = now()
                             WHERE id = %s AND user_id = %s AND status = 'reading'""",
                          (L("识别结果没能保存，可以重试这一条", "The result could not be kept; try this one again"), item_id, uid))
+            conn.execute("DELETE FROM ai_conversations WHERE id = %s AND user_id = %s", (conv_id, uid))   # the frames never stay
             conn.commit()
 
 
@@ -280,24 +338,19 @@ def _card_args(args: dict, batch: dict, item: dict) -> dict:
 
 
 def settle(conn: psycopg.Connection, uid: int, item_id: int, conv_id: int | None, said: str = "", failed: str | None = None) -> str:
-    """Close an item whose turn ended: draft (a card was proposed), saved (the model saved it although told not to),
-    failed (with the reason), or left alone when the user discarded it meanwhile. Deletes the turn's conversation."""
+    """Close an item whose turn ended: draft (a card was proposed), failed (with the reason), or left alone when the user
+    discarded it meanwhile. Only `confirm` makes it `saved`. Deletes the turn's conversation."""
     item = conn.execute(f"SELECT {_ITEM_COLS} FROM training_card_import_items WHERE id = %s AND user_id = %s FOR UPDATE",
                         (item_id, uid)).fetchone()
     if item is None:
         return "gone"
-    status, draft, error, card_id = item["status"], None, None, None
+    status, draft, error = item["status"], None, None
     if status == "reading":
         batch = conn.execute("SELECT * FROM training_card_imports WHERE id = %s AND user_id = %s", (item["import_id"], uid)).fetchone()
-        calls = conn.execute(
-            """SELECT tool, args FROM ai_tool_calls WHERE conversation_id = %s AND user_id = %s AND status = 'done'
-               AND tool = ANY(%s) ORDER BY id DESC""", (conv_id, uid, [PROPOSE, SAVE])).fetchall() if conv_id else []
-        saved = next((c for c in calls if c["tool"] == SAVE), None)
-        proposed = next((c for c in calls if c["tool"] == PROPOSE), None)
-        if saved:   # already in the library: show it as saved instead of a second copy to confirm
-            twin = cards._same_named(conn, uid, str(saved["args"].get("title") or ""), saved["args"].get("creator"))
-            status, card_id, draft = "saved", twin["id"] if twin else None, {"title": saved["args"].get("title")}
-        elif proposed:
+        proposed = conn.execute(
+            """SELECT args FROM ai_tool_calls WHERE conversation_id = %s AND user_id = %s AND status = 'done'
+               AND tool = %s ORDER BY id DESC LIMIT 1""", (conv_id, uid, PROPOSE)).fetchone() if conv_id else None
+        if proposed:
             draft = _card_args(proposed["args"], batch, item)
             try:
                 cards.propose(conn, uid, draft)
@@ -308,9 +361,9 @@ def settle(conn: psycopg.Connection, uid: int, item_id: int, conv_id: int | None
             status = "failed"
             error = failed or _clip(said, P.CARD_IMPORT_MAX_ERROR) or L("没有认出一次训练", "No workout was recognised")
         conn.execute(
-            """UPDATE training_card_import_items SET status = %s, draft = %s::jsonb, error = %s, card_id = %s, updated_at = now()
+            """UPDATE training_card_import_items SET status = %s, draft = %s::jsonb, error = %s, updated_at = now()
                WHERE id = %s AND user_id = %s""",
-            (status, json.dumps(draft, ensure_ascii=False) if draft else None, _clip(error, P.CARD_IMPORT_MAX_ERROR), card_id, item_id, uid))
+            (status, json.dumps(draft, ensure_ascii=False) if draft else None, _clip(error, P.CARD_IMPORT_MAX_ERROR), item_id, uid))
     if conv_id:   # the frames go with it (ai_messages cascade); the usage rows stay (ai_usage.conversation_id becomes NULL)
         conn.execute("DELETE FROM ai_conversations WHERE id = %s AND user_id = %s", (conv_id, uid))
     return status
@@ -343,8 +396,17 @@ def discard_item(conn: psycopg.Connection, uid: int, import_id, item_id) -> dict
 def confirm(conn: psycopg.Connection, uid: int, import_id, item_ids: list[int] | None = None, now: datetime | None = None) -> dict:
     """Save the drafts (all of them, or only `item_ids`) as training cards. An item that cannot be saved (the same name as
     another card, the card limit) stays a draft with the reason. The batch closes when no draft and nothing being read is
-    left; a confirmed import also restarts the creator's reminder."""
-    b = _batch_row(conn, uid, import_id, open_only=True)
+    left; a confirmed import also restarts the creator's reminder. An item named in `item_ids` that is saved already (tapped
+    twice, or the answer was lost) is answered with the card it became, also after the batch closed; nothing is saved again."""
+    b = _batch_row(conn, uid, import_id, lock=True)
+    before = conn.execute("""SELECT id, card_id, draft FROM training_card_import_items WHERE import_id = %s AND user_id = %s
+                             AND status = 'saved' AND card_id IS NOT NULL AND id = ANY(%s) ORDER BY position""",
+                          (b["id"], uid, item_ids or [])).fetchall()
+    already = [{"item_id": r["id"], "card_id": r["card_id"], "title": (r["draft"] or {}).get("title")} for r in before]
+    if b["state"] != "open":
+        if already and {r["id"] for r in before} == set(item_ids):
+            return {**get(conn, uid, b["id"]), "saved": already, "kept": []}
+        raise ValueError(L("这次导入已经结束了", "This import is already closed"))
     rows = conn.execute(f"""SELECT {_ITEM_COLS} FROM training_card_import_items WHERE import_id = %s AND user_id = %s AND status = 'draft'
                             ORDER BY position""", (b["id"], uid)).fetchall()
     if item_ids is not None:
@@ -370,4 +432,4 @@ def confirm(conn: psycopg.Connection, uid: int, import_id, item_ids: list[int] |
             creators.mark_checked(conn, uid, b["creator_id"], imported=True, now=now)
         except LookupError:   # the creator was removed meanwhile
             pass
-    return {**get(conn, uid, b["id"]), "saved": saved, "kept": kept}
+    return {**get(conn, uid, b["id"]), "saved": already + saved, "kept": kept}

@@ -123,6 +123,7 @@ struct AddPostView: View {
         postRow(p)
       }
     }
+    if let held = flow.held { Banner(text: held, tone: .mid) }
   }
 
   @ViewBuilder private func postRow(_ p: CardImportFlow.Post) -> some View {
@@ -221,6 +222,11 @@ struct AddPostView: View {
         ToggleRow(title: tr("把讲解转成文字", "Voice-over to text"),
                   subtitle: tr("在这台手机上识别，声音不上传；能帮 AI 找到每个动作的讲解位置", "Recognised on this phone, the audio is not uploaded; it helps the AI find where each exercise is explained"), isOn: $flow.listen)
       }
+    }
+    if let r = flow.reader, !r.ready {
+      if flow.held == nil { Banner(text: r.message ?? tr("先在「我 → AI 设置」里接入你自己的 AI", "Set up your own AI in Me → AI settings first"), tone: .mid) }
+    } else {
+      ImportNote(text: ImportReader.note(flow.reader))
     }
     PrimaryButton(title: tr("开始识别", "Start reading"), busy: loading) { submit(start: true) }
     if !flow.running {
@@ -483,6 +489,7 @@ struct ImportDraftView: View {
         }
       }
       Spacer(minLength: 4)
+      if r.group != nil { Badge(label: tr("超级组", "Superset")) }
       Text(r.setsText).font(Typo.body).monospacedDigit().foregroundColor(Palette.text2).lineLimit(1)
       Icon(.chevronRight, size: 14).foregroundColor(Palette.text3)
     }
@@ -574,16 +581,20 @@ struct ImportRowEditView: View {
   }
 
   private var video: Bool { draft.item.sourceKind == "video" }
+  /// The exercises the page changes: one, or a superset as a whole.
+  private var set: [ImportDraft.Row] { draft.together(row) }
 
   var body: some View {
-    TrainingPage(nav: nav, title: tr("改动作", "Edit exercise")) {
+    TrainingPage(nav: nav, title: set.count > 1 ? tr("改超级组", "Edit superset") : tr("改动作", "Edit exercise")) {
       VStack(alignment: .leading, spacing: 12) {
-        HStack(spacing: 6) {
-          Text(row.name).font(.system(size: 22, weight: .semibold)).foregroundColor(Palette.text).fixedSize(horizontal: false, vertical: true)
-          if row.known { ExerciseStatusBadge(status: row.status) } else { Badge(label: tr("库里没有", "Not in library"), tone: .mid) }
+        ForEach(set) { r in
+          HStack(spacing: 6) {
+            Text(r.name).font(.system(size: 22, weight: .semibold)).foregroundColor(Palette.text).fixedSize(horizontal: false, vertical: true)
+            if r.known { ExerciseStatusBadge(status: r.status) } else { Badge(label: tr("库里没有", "Not in library"), tone: .mid) }
+          }
         }
-        if row.group != nil {
-          ImportNote(text: tr("这是超级组里的动作：组数和片段按这一组的第一个动作算。", "Part of a superset: the sets and the clip are those of the first exercise of the set."))
+        if set.count > 1 {
+          ImportNote(text: tr("这 \(set.count) 个动作连着做。下面改的是整组：组数、次数、休息和片段对每个动作都一样。", "These \(set.count) exercises are done back to back. What you set below is for the whole set: the same sets, reps, rest and clip for each."))
         }
         HStack(alignment: .bottom, spacing: 8) {
           FormField(label: tr("组数", "Sets"), text: $form.sets, keyboard: .numberPad, background: Palette.inSheet)
@@ -599,7 +610,7 @@ struct ImportRowEditView: View {
           ImportNote(text: clipNote)
         }
         PrimaryButton(title: busy ? tr("保存中…", "Saving…") : tr("保存", "Save"), busy: busy) { save() }
-        SecondaryButton(icon: .trash, title: tr("删掉这个动作", "Remove this exercise"), tone: .bad, background: Palette.inSheet) { send(draft.replacing(row.key, with: nil)) }
+        SecondaryButton(icon: .trash, title: set.count > 1 ? tr("从组里删掉「\(row.name)」", "Take “\(row.name)” out of the set") : tr("删掉这个动作", "Remove this exercise"), tone: .bad, background: Palette.inSheet) { send(draft.replacing(row.key, with: nil)) }
       }
     }
     .keyboardDoneBar()
@@ -616,11 +627,12 @@ struct ImportRowEditView: View {
       if let e = out.error { nav.say(Toast(e)) }
       return
     }
-    send(draft.replacing(row.key, with: changed))
+    send(draft.replacing(row.key, with: changed), check: row.key)
   }
 
-  /// The corrected draft goes to the server; the page behind shows the server's answer.
-  private func send(_ next: ImportDraft?) {
+  /// The corrected draft goes to the server; the page behind shows the server's answer. `check`: the row whose values must
+  /// be in that answer, or the user is told.
+  private func send(_ next: ImportDraft?, check key: Int? = nil) {
     guard let next else {
       nav.say(Toast(tr("训练组合至少留一个动作", "The training phase needs at least one exercise")))
       return
@@ -632,6 +644,9 @@ struct ImportRowEditView: View {
         guard let saved = try await nav.store.saveDraft(batch.id, draft.item.id, body: next.body()) else { throw APIError.decoding("item") }
         busy = false
         done(saved)
+        if let key, !next.kept(key, in: saved) {
+          nav.say(Toast(tr("存下来的和你填的不完全一样，看一眼再存成组合", "What was saved differs from what you set; check it before keeping the combo")))
+        }
         dismiss()
       } catch {
         busy = false
