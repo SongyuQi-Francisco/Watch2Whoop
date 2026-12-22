@@ -943,6 +943,15 @@ def _run(conn, viewer, provider, adapter, conv, content, declined: str | None = 
         posture.finish_turn(conn, conv["id"], viewer["id"])
 
 
+def _navigated(conn, conv_id: int, user_id: int) -> int:
+    """Page jumps the app was sent since the user's last message (a refused one is stored as an error and is not one)."""
+    return conn.execute("""SELECT count(*) AS n FROM ai_tool_calls
+                            WHERE conversation_id = %s AND user_id = %s AND tool = %s AND status = 'done'
+                              AND message_id > (SELECT coalesce(max(id), 0) FROM ai_messages
+                                                 WHERE conversation_id = %s AND user_id = %s AND role = 'user')""",
+                        (conv_id, user_id, capabilities.NAVIGATE_NAME, conv_id, user_id)).fetchone()["n"]
+
+
 def prepare_confirm(conn, viewer: dict, call_id: int, approve: bool):
     row = conn.execute("SELECT * FROM ai_tool_calls WHERE id = %s AND user_id = %s FOR UPDATE",
                        (call_id, viewer["id"])).fetchone()
@@ -1003,6 +1012,7 @@ def _confirm_events(conn, viewer, row, conv, provider, adapter, approve: bool,
         if client is not None:
             turn_kw["client"] = client
             turn_kw["cap_header"] = cap_header
+            turn_kw["navigates"] = _navigated(conn, conv["id"], viewer["id"])   # the same turn goes on: its jump still counts
         yield from _turns(conn, viewer, provider, conv, adapter, parity.on(conn, viewer["id"]), **turn_kw)
     finally:
         posture.finish_turn(conn, conv["id"], viewer["id"])
