@@ -881,9 +881,9 @@ N8 的登录、同意书、我、同步中心（iPhone 17 模拟器，合成数�
 
 <img src="images/ios-native/n8-signin.png" width="200" alt="N8 登录"> <img src="images/ios-native/n8-consent.png" width="200" alt="N8 同意书"> <img src="images/ios-native/n8-me.png" width="200" alt="N8 我"> <img src="images/ios-native/n8-sync-center.png" width="200" alt="N8 同步中心">
 
-N6 的 Jarvis（2.0.0 的样子；菜单和按住说话在 2.2.0 已去掉）：菜单（浅色 / 深色）、按住说话、对话（浅色 / 深色）（iPhone 17 Pro Max 模拟器，iOS 26，假服务器，合成数据）：
+N6 的 Jarvis 对话里的回答和卡片（2.0.0 时拍的，浅色 / 深色；iPhone 17 Pro Max 模拟器，iOS 26，假服务器，合成数据）。现在点一下 Jarvis 键就整屏打开对话，刚打开的样子见 [`tester-handbook.md`](tester-handbook.md#和-jarvis-对话)：
 
-<img src="images/ios-native/n6-dial-light.png" width="180" alt="N6 Jarvis 菜单，浅色"> <img src="images/ios-native/n6-dial-dark.png" width="180" alt="N6 Jarvis 菜单，深色"> <img src="images/ios-native/n6-hold-light.png" width="180" alt="N6 按住说话"> <img src="images/ios-native/n6-chat-light.png" width="180" alt="N6 对话，浅色"> <img src="images/ios-native/n6-chat-dark.png" width="180" alt="N6 对话，深色">
+<img src="images/ios-native/n6-chat-light.png" width="180" alt="N6 对话，浅色"> <img src="images/ios-native/n6-chat-dark.png" width="180" alt="N6 对话，深色">
 
 N0 的今天 tab（iPhone 17 模拟器，合成数据，浅色 / 深色）：
 

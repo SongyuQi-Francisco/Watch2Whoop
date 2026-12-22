@@ -12,6 +12,7 @@
 // Writes docs/images/tester-handbook/en/src/<name>.jpg and en/spec.json: the boxes to draw (iPhone points = CSS px) found from
 // the page itself, so the red frames follow the layout. The 402 x 874 viewport is the iPhone 17 Pro in points. The status bar
 // is not part of a web capture; the page content starts where it does on the phone (safe area 59 pt).
+// jarvis-chat is not taken here: Jarvis opens in the native app only, so it is an iPhone simulator screenshot (see handbook_images.py).
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -90,7 +91,7 @@ if (want("today")) await session(CODE, async (c) => {
   note("today", []);
 });
 
-if (want("me-ai", "ai-settings", "ai-kinds", "ai-api", "ai-mcp", "jarvis-none")) await session(CODE_AI, async (c) => {
+if (want("me-ai", "ai-settings", "ai-kinds", "ai-api", "ai-mcp")) await session(CODE_AI, async (c) => {
   await c.eval(`document.querySelector("#sheet-close")?.click(); 1`);
   await sleep(600);
   await c.eval(`$tab("me")`);
@@ -142,15 +143,6 @@ if (want("me-ai", "ai-settings", "ai-kinds", "ai-api", "ai-mcp", "jarvis-none"))
   note("ai-mcp", [await c.eval(`(() => { const a = [...document.querySelectorAll("#sheet .kv, #sheet .card, #sheet div")].find((e) => /\\/mcp/.test(e.textContent) && e.getBoundingClientRect().height < 80 && e.getBoundingClientRect().height > 20); return a ? $box(a, 2) : null; })()`),
                   await c.eval(`$box($t("#sheet button", "Create token"), 2)`)].filter(Boolean));
   await c.eval(`$closeSheet()`);
-
-  // Jarvis with no AI set up
-  await c.eval(`$tab("today")`);
-  await c.eval(`(() => { const j = document.querySelector("#jarvis-entry, .jarvis-entry, [data-jarvis], #ai-fab, .ai-fab"); if (j) j.click(); })()`);
-  await sleep(1200);
-  await c.eval(`(() => { const b = $t("button", "Chat"); if (b) b.click(); })()`);
-  await sleep(1200);
-  await c.shot("jarvis-none");
-  note("jarvis-none", [await c.eval(`(() => { const b = $t("button", "Not set"); return b ? $box(b, 4) : null; })()`)].filter(Boolean));
 });
 
 const specFile = join(dirname(OUT), "spec.json");

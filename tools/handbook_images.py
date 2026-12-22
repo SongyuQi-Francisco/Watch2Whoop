@@ -3,6 +3,7 @@
 
     python3 tools/handbook_images.py            # src/*.jpg -> docs/images/tester-handbook/*.jpg
     python3 tools/handbook_images.py --lang en  # en/src/*.jpg + en/spec.json -> docs/images/tester-handbook/en/*.jpg
+    python3 tools/handbook_images.py [--lang en] --only jarvis-chat   # just these (comma-separated), the others stay as they are
 
 Sources: docs/images/tester-handbook/src/ (iOS 27 simulator in Simplified Chinese, iPhone 17, half size; the Today
 page screens use a placeholder test account with Quick Start's synthetic data, never a real user). The spec below
@@ -11,6 +12,8 @@ measuring pixels. consent.jpg (the one-tap first-run screen) is a headless Chrom
 CSS px, 1.5x (same size, no status bar). Output: 420 px wide JPEG (~30-60 KB each) so the single-file personal handbook stays < 2 MB.
 English: the sources are captured by tools/handbook_shots_en.mjs (headless Chrome, synthetic data only), which also writes the
 boxes (en/spec.json, in the same points); the 802-px-wide activation page is kept at its own size.
+jarvis-chat.jpg, in both languages, is the native app right after one tap on the Jarvis key: an iPhone 17 simulator screenshot of
+a fictional account, half size (its entry in en/spec.json is kept by hand).
 Needs Pillow (`pip install pillow`; macOS /usr/bin/python3 has it).
 """
 import json
@@ -57,7 +60,8 @@ SPEC = {
     "ai-kinds":      [("box", 98, 444, 324, 652)],
     "ai-api":        [("box", 14, 378, 388, 612)],
     "ai-mcp":        [("box", 14, 604, 388, 646), ("box", 18, 772, 384, 822)],
-    "jarvis-none":   [("box", 18, 772, 384, 822)],
+    "jarvis-chat":   [],
+    "jarvis-none":   [("box", 18, 772, 384, 822)],   # the old web page: only docs/archive/tester-handbook-web-shortcut.md shows it
 }
 
 
@@ -98,6 +102,11 @@ def main():
         items = [(n, [("box", *b) for b in boxes], en / "src", en, n == "activate") for n, boxes in spec.items()]
     else:
         items = [(n, shapes, SRC, DIR, False) for n, shapes in SPEC.items()]
+    if "--only" in sys.argv:
+        only = set(sys.argv[sys.argv.index("--only") + 1].split(","))
+        if missing := only - {i[0] for i in items}:
+            sys.exit(f"not in the list: {', '.join(sorted(missing))}")
+        items = [i for i in items if i[0] in only]
     for name, shapes, src, out_dir, keep in items:
         out = render(name, shapes, src, out_dir, keep)
         if out_dir.name == "en":   # the rendered English handbook carries the same files

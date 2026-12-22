@@ -179,7 +179,11 @@ The token is shown only once; when you no longer need it, "Revoke" it in the sam
 
 At the bottom centre of every page is a round Jarvis icon button, with no text on it. **Tap it and the conversation opens full screen at once, with the keyboard up**: write or talk. You can start writing with a slow connection or none. The arrow at the top left closes it and you are back on the page you were on; what you had not sent is still there.
 
-To log a meal or a workout, start today's session or look at a metric, just say so; photos, pictures and voice are next to the input box.
+![One tap on Jarvis opens the chat full screen](images/tester-handbook/en/jarvis-chat.jpg)
+
+This is an example account just after the tap. The three lines are ready-made questions: tap one to ask it. The box at the bottom is for writing, with photos on the left and voice on the right. The keyboard is not in this picture; on your phone it comes up from the bottom and the box moves above it.
+
+To log a meal or a workout, start today's session or look at a metric, just say so; photos, pictures and voice are on either side of the input box.
 
 - No AI set up yet: a line above the input box says so and has "AI settings"; your words stay.
 - Your AI is a subscription used in its own app: Send copies the question, paste it there.
@@ -204,17 +208,17 @@ For logging, the AI does it straight away and tells you what it logged; if it's 
 - Workout card: today's planned exercises.
 - Metric cards: recovery, strain, stress, body age, weight, labs, the weekly report and more as small charts, compared with the previous period.
 
-Three buttons next to the input box:
+📷 is on the left of the input box and 🎤 on the right:
 
-| Button | What it does |
+| To send | How |
 |---|---|
-| 📷 Photo | Take a photo or pick from the library, up to 8 at a time (meals, the scale, lab reports, watch screenshots) |
-| 🎬 Video | Pick a video; up to 8 frames are extracted, and any speech in it is transcribed into the input box first |
-| 🎤 Talk | Tap and speak, the words appear as you talk; "Done" puts them in the input box to check and fix before you send (up to 60 seconds) |
+| 📷 Photo | Tap 📷, then "Camera" or "Photo or video", up to 8 at a time (meals, the scale, lab reports, watch screenshots) |
+| 🎬 Video | Tap 📷, then "Photo or video", and pick a video; up to 8 frames are taken from it. Its sound is not sent, so write down anything said that matters |
+| 🎤 Talk | Tap 🎤 and speak, the words appear as you talk; "Done" puts them in the input box to check and fix before you send (up to 60 seconds) |
 
 The phone turns speech into text itself, so the words are there at once. A Chinese recording also goes to the Watch2Whoop server, which reads it again and fixes look-alike words using your own exercises, recipes and supplements; for English only the text goes there. The sound never goes to a third party and the recording is deleted right after. The first time, iOS asks for the microphone and speech recognition: choose Allow. If you chose Don't Allow, turn them on in iOS Settings.
 
-Whenever the page says recording isn't available here, use the 🎤 dictation key on the keyboard, whatever the app version.
+If the page says speech recognition isn't available, use the 🎤 dictation key on the keyboard.
 
 ## Pages at a glance
 
