@@ -291,8 +291,21 @@ struct TrainingCardDetail: Equatable {
   /// Working sets of the training phase (the warm-up is not counted, as on the server).
   var mainSets: Int { main.reduce(0) { $0 + $1.sets } }
 
-  /// The card's item for a library exercise (the training phase first: the session logs that one).
-  func item(slug: String) -> Item? { (main + warmup).first { $0.slug == slug } }
+  /// The card's item for a library exercise: the row that was tapped (`Item.id`), else the training phase first (the session
+  /// logs that one). An exercise can be in both phases with other sets and another cue. A row that moved since is still
+  /// looked for in its phase.
+  func item(slug: String, row: String? = nil) -> Item? {
+    let all = (main + warmup).filter { $0.slug == slug }
+    guard let row else { return all.first }
+    return all.first { $0.id == row } ?? all.first { row.hasPrefix($0.phase + ":") } ?? all.first
+  }
+
+  /// The combo that explains a row, and the row there. In the user's own combo that is the combo the exercise was taken
+  /// from: this combo's rows are not its rows, so none is named.
+  func explained(_ x: Item) -> (card: Int, row: String?) {
+    if let from = x.from { return (from.cardId, nil) }
+    return (id, x.id)
+  }
 
   /// Whose combo the exercise comes from: the card's creator, or in the user's own combo the creator it was taken from.
   func credit(_ x: Item) -> String? {

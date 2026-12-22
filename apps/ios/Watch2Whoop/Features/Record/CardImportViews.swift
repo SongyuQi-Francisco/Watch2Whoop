@@ -100,6 +100,10 @@ struct AddPostView: View {
       VStack(alignment: .leading, spacing: 12) {
         Text(tr("来自 \(flow.creator.name)", "From \(flow.creator.name)")).font(Typo.caption).foregroundColor(Palette.text2)
         if !flow.posts.isEmpty { progress }
+        if !flow.room {   // the limit stops new posts, not the ones that wait
+          if flow.canStart { start }
+          ImportNote(text: tr("一次导入最多 \(flow.limits.maxItems) 条，这次已经满了。处理完这里的帖子和草稿，就能再加新的。", "An import takes at most \(flow.limits.maxItems) posts, and this one is full. Once its posts and drafts are dealt with, new ones can be added."))
+        }
         if !flow.earlier.isEmpty { earlier }
         if flow.room { compose }
       }
@@ -123,6 +127,12 @@ struct AddPostView: View {
         postRow(p)
       }
     }
+    if let held = flow.held { Banner(text: held, tone: .mid) }
+    if let idle = flow.idle {   // only while no import can be opened for the waiting posts
+      ImportNote(text: tr("\(idle.who)的那次导入里没有草稿，也没有正在识别的帖子。结束它可以空出位置，已经存好的组合不受影响。", "The import of \(idle.who) has no draft and nothing being read. Ending it makes room; the combos already kept stay."))
+      SecondaryButton(title: flow.ending ? tr("正在结束…", "Ending…") : tr("结束\(idle.who)的那次导入", "End the import of \(idle.who)"), background: Palette.inSheet) { Task { await flow.end(idle) } }
+        .disabled(flow.ending)
+    }
   }
 
   @ViewBuilder private func postRow(_ p: CardImportFlow.Post) -> some View {
@@ -140,13 +150,14 @@ struct AddPostView: View {
         PostThumb(cover: p.cover, video: p.media.isVideo)
         VStack(alignment: .leading, spacing: 2) {
           Text(p.name).font(Typo.body).foregroundColor(Palette.text).lineLimit(1)
-          Text(p.media.name).font(Typo.caption).foregroundColor(Palette.text2).lineLimit(1)
+          if let detail = p.detail { Text(detail).font(Typo.caption).foregroundColor(Palette.text2).lineLimit(1) }
         }
         Spacer(minLength: 4)
         stageMark(p)
       }
       if p.stage.working { ImportSteps(stage: p.stage, video: p.media.isVideo, listen: flow.listen) }
       if case .failed(let why) = p.stage { ImportNote(text: why, tone: .bad) }
+      if let note = p.clipNote { ImportNote(text: note, tone: .mid) }
     }
     .padding(.vertical, 12)
     .contentShape(Rectangle())
@@ -222,10 +233,21 @@ struct AddPostView: View {
                   subtitle: tr("在这台手机上识别，声音不上传；能帮 AI 找到每个动作的讲解位置", "Recognised on this phone, the audio is not uploaded; it helps the AI find where each exercise is explained"), isOn: $flow.listen)
       }
     }
-    PrimaryButton(title: tr("开始识别", "Start reading"), busy: loading) { submit(start: true) }
+    start
     if !flow.running {
       SecondaryButton(icon: .plus, title: tr("再加一条帖子", "Add another post"), background: Palette.inSheet) { submit(start: false) }
     }
+  }
+
+  /// Which AI gets the posts and on whose bill, right above the button that sends them.
+  @ViewBuilder private var start: some View {
+    if let r = flow.reader, !r.ready {
+      if flow.held == nil { Banner(text: r.message ?? tr("先在「我 → AI 设置」里接入你自己的 AI", "Set up your own AI in Me → AI settings first"), tone: .mid) }
+    } else {
+      ImportNote(text: ImportReader.note(flow.reader))
+      if flow.edited, flow.held == nil { ImportNote(text: tr("它的设置可能改过，确认后再开始。", "Its settings may have changed; check before you start."), tone: .mid) }
+    }
+    PrimaryButton(title: tr("开始识别", "Start reading"), busy: loading || flow.ending) { submit(start: true) }
   }
 
   @ViewBuilder private var linkNote: some View {
@@ -297,12 +319,11 @@ struct AddPostView: View {
     loading = true
     defer { loading = false }
     if let movie = items.first(where: { $0.supportedContentTypes.contains { $0.conforms(to: .movie) } }) {
-      guard let m = try? await movie.loadTransferable(type: ImportedMovie.self) else {
+      guard let file = await movie.movie() else {
         nav.say(Toast(tr("这份视频读不出来", "This video cannot be read")))
         return
       }
-      let file = ImportedFile(m.url)
-      let seconds = await CardImportMedia.length(m.url)
+      let seconds = await CardImportMedia.length(file.url)
       media = .video(file, seconds: seconds)
       return
     }
@@ -319,7 +340,7 @@ struct AddPostView: View {
 
   /// Hands the post in the form over; `start` also begins reading.
   private func submit(start: Bool) {
-    if let m = media {
+    if let m = media, flow.room {
       var url: String?
       var text: String?
       if !link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -380,6 +401,8 @@ struct ImportDraftView: View {
   @State private var draft: ImportDraft?
   @State private var title = ""
   @State private var failed: String?
+  /// It is not a draft any more, and why: nothing to try again.
+  @State private var gone: String?
   @State private var busy = false
   @State private var asking = false
 
@@ -387,6 +410,8 @@ struct ImportDraftView: View {
     TrainingPage(nav: nav, title: tr("确认草稿", "Check the draft")) {
       if let d = draft {
         content(d)
+      } else if let gone {
+        ImportNote(text: gone)
       } else if let failed {
         RetryNote(text: failed, retry: { Task { await load() } })
       } else {
@@ -483,6 +508,7 @@ struct ImportDraftView: View {
         }
       }
       Spacer(minLength: 4)
+      if r.group != nil { Badge(label: tr("超级组", "Superset")) }
       Text(r.setsText).font(Typo.body).monospacedDigit().foregroundColor(Palette.text2).lineLimit(1)
       Icon(.chevronRight, size: 14).foregroundColor(Palette.text3)
     }
@@ -493,12 +519,14 @@ struct ImportDraftView: View {
   private func load() async {
     failed = nil
     guard let batch = flow.batch else {
-      failed = tr("这次导入已经结束了", "This import is over")
+      gone = tr("这次导入已经结束了", "This import is over")
       return
     }
     do {
       guard let d = try await nav.store.importDraft(batch.id, itemId) else {
-        failed = tr("暂无", "None")
+        await flow.refresh()   // kept or dropped elsewhere: it leaves the list too
+        guard flow.batch?.item(itemId)?.status != "draft" else { throw APIError.decoding("item") }
+        gone = flow.batch == nil ? tr("这次导入已经结束了", "This import is over") : tr("这份草稿已经处理过了", "This draft was dealt with already")
         return
       }
       draft = d
@@ -509,7 +537,11 @@ struct ImportDraftView: View {
   }
 
   private func keep() {
-    guard let current = draft, let batch = flow.batch else { return }
+    guard let current = draft else { return }
+    guard let batch = flow.batch else {
+      nav.say(Toast(tr("这次导入已经结束了", "This import is over")))
+      return
+    }
     let name = title.trimmingCharacters(in: .whitespaces)
     guard !name.isEmpty else {
       nav.say(Toast(tr("先给组合起个名字", "Give the combo a name first")))
@@ -531,12 +563,12 @@ struct ImportDraftView: View {
           return
         }
       }
-      let error = await flow.keep(itemId, draft: d)
+      let kept = await flow.keep(itemId, draft: d)
       busy = false
-      if let error {
-        nav.say(Toast(error))
-      } else {
-        nav.say(Toast(tr("已存成组合", "Kept as a combo")))
+      switch kept {
+      case .no(let why): nav.say(Toast(why))
+      case .combo(let note):
+        nav.say(Toast(note.map { tr("组合已存好，", "Kept. ") + $0 } ?? tr("已存成组合", "Kept as a combo")))
         dismiss()
       }
     }
@@ -574,16 +606,20 @@ struct ImportRowEditView: View {
   }
 
   private var video: Bool { draft.item.sourceKind == "video" }
+  /// The exercises the page changes: one, or a superset as a whole.
+  private var set: [ImportDraft.Row] { draft.together(row) }
 
   var body: some View {
-    TrainingPage(nav: nav, title: tr("改动作", "Edit exercise")) {
+    TrainingPage(nav: nav, title: set.count > 1 ? tr("改超级组", "Edit superset") : tr("改动作", "Edit exercise")) {
       VStack(alignment: .leading, spacing: 12) {
-        HStack(spacing: 6) {
-          Text(row.name).font(.system(size: 22, weight: .semibold)).foregroundColor(Palette.text).fixedSize(horizontal: false, vertical: true)
-          if row.known { ExerciseStatusBadge(status: row.status) } else { Badge(label: tr("库里没有", "Not in library"), tone: .mid) }
+        ForEach(set) { r in
+          HStack(spacing: 6) {
+            Text(r.name).font(.system(size: 22, weight: .semibold)).foregroundColor(Palette.text).fixedSize(horizontal: false, vertical: true)
+            if r.known { ExerciseStatusBadge(status: r.status) } else { Badge(label: tr("库里没有", "Not in library"), tone: .mid) }
+          }
         }
-        if row.group != nil {
-          ImportNote(text: tr("这是超级组里的动作：组数和片段按这一组的第一个动作算。", "Part of a superset: the sets and the clip are those of the first exercise of the set."))
+        if set.count > 1 {
+          ImportNote(text: tr("这 \(set.count) 个动作连着做。下面改的是整组：组数、次数、休息和片段对每个动作都一样。", "These \(set.count) exercises are done back to back. What you set below is for the whole set: the same sets, reps, rest and clip for each."))
         }
         HStack(alignment: .bottom, spacing: 8) {
           FormField(label: tr("组数", "Sets"), text: $form.sets, keyboard: .numberPad, background: Palette.inSheet)
@@ -599,7 +635,7 @@ struct ImportRowEditView: View {
           ImportNote(text: clipNote)
         }
         PrimaryButton(title: busy ? tr("保存中…", "Saving…") : tr("保存", "Save"), busy: busy) { save() }
-        SecondaryButton(icon: .trash, title: tr("删掉这个动作", "Remove this exercise"), tone: .bad, background: Palette.inSheet) { send(draft.replacing(row.key, with: nil)) }
+        SecondaryButton(icon: .trash, title: set.count > 1 ? tr("从组里删掉「\(row.name)」", "Take “\(row.name)” out of the set") : tr("删掉这个动作", "Remove this exercise"), tone: .bad, background: Palette.inSheet) { send(draft.replacing(row.key, with: nil)) }
       }
     }
     .keyboardDoneBar()
@@ -616,22 +652,29 @@ struct ImportRowEditView: View {
       if let e = out.error { nav.say(Toast(e)) }
       return
     }
-    send(draft.replacing(row.key, with: changed))
+    send(draft.replacing(row.key, with: changed), check: row.key)
   }
 
-  /// The corrected draft goes to the server; the page behind shows the server's answer.
-  private func send(_ next: ImportDraft?) {
+  /// The corrected draft goes to the server; the page behind shows the server's answer. `check`: the row whose values must
+  /// be in that answer, or the user is told.
+  private func send(_ next: ImportDraft?, check key: Int? = nil) {
     guard let next else {
       nav.say(Toast(tr("训练组合至少留一个动作", "The training phase needs at least one exercise")))
       return
     }
-    guard let batch = flow.batch else { return }
+    guard let batch = flow.batch else {
+      nav.say(Toast(tr("这次导入已经结束了", "This import is over")))
+      return
+    }
     busy = true
     Task {
       do {
         guard let saved = try await nav.store.saveDraft(batch.id, draft.item.id, body: next.body()) else { throw APIError.decoding("item") }
         busy = false
         done(saved)
+        if let key, !next.kept(key, in: saved) {
+          nav.say(Toast(tr("存下来的和你填的不完全一样，看一眼再存成组合", "What was saved differs from what you set; check it before keeping the combo")))
+        }
         dismiss()
       } catch {
         busy = false

@@ -57,12 +57,25 @@ struct TrainingClipStore {
     try still.write(to: stillURL(card: card, slug: slug), options: .atomic)
   }
 
+  private func lengthURL(_ card: Int) -> URL { folder(card).appendingPathComponent("_source.txt") }
+
+  /// How long the video the combo was made from was (whole seconds): told apart from another one picked later. Not the video.
+  func keep(sourceLength seconds: Int, card: Int) {
+    try? fm.createDirectory(at: folder(card), withIntermediateDirectories: true,
+                            attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+    try? Data("\(seconds)".utf8).write(to: lengthURL(card), options: .atomic)
+  }
+
+  func sourceLength(card: Int) -> Int? {
+    (try? String(contentsOf: lengthURL(card), encoding: .utf8)).flatMap { Int($0) }
+  }
+
   /// A combo went: so do its clips.
   func remove(card: Int) {
     try? fm.removeItem(at: folder(card))
   }
 
-  /// The combos that have clips here.
+  /// The combos that have a folder here.
   func cards() -> [Int] {
     ((try? fm.contentsOfDirectory(atPath: root.path)) ?? []).compactMap { Int($0) }
   }

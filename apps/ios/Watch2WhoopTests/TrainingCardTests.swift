@@ -125,6 +125,41 @@ final class TrainingCardTests: XCTestCase {
     XCTAssertFalse(FollowPlanForm(plan: plan([1, 2, 3, 4, 5, 6, 7])).canRest(1), "seven combos leave no day to move to")
   }
 
+  /// One exercise in the warm-up and in the training, with other sets and another cue: each row explains itself.
+  func testEachRowOfTheSameExerciseHasItsOwnSetsAndCue() throws {
+    let c = try XCTUnwrap(TrainingCardDetail.parse(json("""
+    {"card": {"id": 7, "title": "Pull day", "creator": "Creator A", "source_kind": "video",
+              "warmup": [{"exercise": "band_pull", "name": "Band pull", "sets_text": "1 x 20", "sets": 1, "status": "active"},
+                         {"exercise": "face_pull", "name": "Face pull", "sets_text": "2 x 15", "sets": 2, "status": "active", "note": "Go light",
+                          "clip_start_sec": 1, "clip_end_sec": 3}],
+              "main": [{"exercise": "face_pull", "name": "Face pull", "sets_text": "5 x 12-15", "sets": 5, "rest_sec": 60, "status": "active",
+                        "note": "Pause for a second", "clip_start_sec": 4, "clip_end_sec": 9},
+                       {"exercise": "row", "name": "Row", "sets_text": "4 x 8", "sets": 4, "status": "active",
+                        "from": {"card_id": 3, "title": "Back day", "creator": "Creator B"}},
+                       {"exercise": "face_pull", "name": "Face pull", "sets_text": "1 x 30", "sets": 1, "status": "active", "note": "Finisher"}]}}
+    """)))
+    let shown = [c.warmup[1], c.main[0], c.main[2]].map { x -> TrainingCardDetail.Item? in
+      let at = c.explained(x)
+      XCTAssertEqual(at.card, 7)
+      return c.item(slug: "face_pull", row: at.row)
+    }
+    XCTAssertEqual(shown.map { $0?.setsText }, ["2 x 15", "5 x 12-15", "1 x 30"])
+    XCTAssertEqual(shown.map { $0?.cues }, [["Go light"], ["Pause for a second"], ["Finisher"]])
+    XCTAssertEqual(shown[0]?.prescription, "2 x 15", "not the training's rest")
+    XCTAssertEqual(c.clipMarks.first { $0.slug == "face_pull" }?.start, 4, "one clip per exercise, the training's")
+
+    // from a workout no row is named; a row that moved is still looked for in its phase
+    XCTAssertEqual(c.item(slug: "face_pull")?.setsText, "5 x 12-15")
+    XCTAssertEqual(c.item(slug: "face_pull", row: "warmup:0")?.setsText, "2 x 15")
+    XCTAssertEqual(c.item(slug: "band_pull", row: "main:0")?.setsText, "1 x 20")
+    XCTAssertNil(c.item(slug: "nope", row: "main:0"))
+
+    // another combo's exercise: its combo, and none of this one's row numbers
+    let from = c.explained(c.main[1])
+    XCTAssertEqual(from.card, 3)
+    XCTAssertNil(from.row)
+  }
+
   func testAnExerciseKeepsTheCreatorsCueTheClipTimesAndWhereItCameFrom() throws {
     let c = try XCTUnwrap(TrainingCardDetail.parse(json("""
     {"card": {"id": 7, "title": "My mix", "creator": "", "warmup": [],

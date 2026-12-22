@@ -9,7 +9,9 @@ migration 1250, training/card_imports.py and training/creators.py).
 All names below are fictional examples (「示例」): no real creator, post or person's data.
 """
 import base64
+import json
 import os
+import re
 import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -20,7 +22,7 @@ from fastapi.testclient import TestClient
 from psycopg.rows import dict_row
 
 from body_engine import api, auth
-from body_engine.ai import adapters, chat, crypto
+from body_engine.ai import adapters, chat, crypto, fallback, providers
 from body_engine.ai.adapters.fake import FakeAdapter
 from body_engine.assistant import toolsets
 from body_engine.assistant.tools import TOOLS, run_tool
@@ -375,19 +377,14 @@ def test_import_edges(client, world, conn, monkeypatch):
     r = client.post(f"{BASE}/card-imports/{cid}/items", headers=H(tok["C"]), json={"source_kind": "video", "images": frames()})
     assert r.status_code in (402, 409) and "code" in r.json()["detail"]
     assert client.get(f"{BASE}/card-imports/{cid}", headers=H(tok["C"])).json()["import"]["items"] == []
-    # the user's AI cannot reach the card tools (the built-in AI without ai_parity): refused before anything is kept
-    with monkeypatch.context() as m:
-        m.setattr(chat, "reaches", lambda *a: False)
-        r = client.post(f"{BASE}/card-imports/{iid}/items", headers=H(tok["B"]), json={"source_kind": "video", "images": frames()})
-        assert r.status_code == 409 and r.json()["detail"]["code"] == "import_needs_own_ai"
-    assert client.get(f"{BASE}/card-imports/{iid}", headers=H(tok["B"])).json()["import"]["items"] == []
     # a read-only login cannot import
     assert client.post(f"{BASE}/card-imports", headers=H(tok["A_ro"]), json={}).status_code == 403
-    # the model saved the card although told not to: the item shows as saved, with the card
-    done = turn(client, tok["B"], iid, [{"tool_calls": [{"id": "s1", "name": "save_training_card",
-                                                         "args": {**card("腿（示例）", creator="示例博主 D", platform="xiaohongshu"), "card_id": None}}]},
-                                        {"text": "存好了。"}])
-    assert done["status"] == "saved" and done["card_id"] and done["title"] == "腿（示例）"
+    # one is kept, by the user
+    done = turn(client, tok["B"], iid, [propose(card("腿（示例）")), {"text": "好"}])
+    stays = turn(client, tok["B"], iid, [propose(card("臀（示例）")), {"text": "好"}])   # so the import stays open
+    out = client.post(f"{BASE}/card-imports/{iid}/confirm", headers=H(tok["B"]), json={"item_ids": [done["id"]]}).json()
+    assert out["saved"][0]["title"] == "腿（示例）" and out["import"]["state"] == "open"
+    assert next(i for i in out["import"]["items"] if i["id"] == stays["id"])["status"] == "draft"
     # a proposal the library refuses (no training exercise) -> the tool errors, nothing proposed -> failed with the model's words
     bad = turn(client, tok["B"], iid, [propose(card("空（示例）", main=[])), {"text": "没认出训练动作。"}])
     assert bad["status"] == "failed" and bad["error"].endswith("没认出训练动作。")
@@ -397,7 +394,7 @@ def test_import_edges(client, world, conn, monkeypatch):
     assert client.delete(f"{BASE}/card-imports/{iid}/items/{done['id']}", headers=H(tok["B"])).status_code == 422
     e = turn(client, tok["B"], iid, [propose(card("手臂（示例）")), {"text": "好"}])
     out = client.delete(f"{BASE}/card-imports/{iid}", headers=H(tok["B"])).json()["import"]
-    assert out["state"] == "closed" and out["counts"] == {"reading": 0, "draft": 0, "failed": 0, "saved": 1, "discarded": 3}
+    assert out["state"] == "closed" and out["counts"] == {"reading": 0, "draft": 0, "failed": 0, "saved": 1, "discarded": 4}
     assert next(i for i in out["items"] if i["id"] == e["id"]).get("title") is None
     assert [c["title"] for c in client.get(f"{BASE}/cards", headers=H(tok["B"])).json()["cards"]] == ["腿（示例）"]
     # limits: open batches, posts per batch
@@ -538,3 +535,473 @@ def test_a_post_by_its_link_keeps_the_link_and_the_clip_seconds(client, world, c
     client.delete(f"{BASE}/card-imports/{iid2}", headers=H(tok["A"]))
     who = next(c for c in client.get(f"{BASE}/follow", headers=H(tok["A"])).json()["creators"] if c["creator"] == "示例博主 F")
     assert who["card_count"] == 1 and who["follow"]["last_imported_at"] and not who["follow"]["due"]
+
+
+def test_a_full_import_with_nothing_left_makes_room_and_no_other(client, world, conn, monkeypatch):
+    """Dropping a draft never closes its import: one that took all its posts and has nothing left must not keep the user from
+    opening the next. One with room left stays open for it, also while another phone is adding the last post to it."""
+    import threading
+    ids, tok = world
+    uid = ids["A"]
+    monkeypatch.setattr(P, "CARD_IMPORT_MAX_ITEMS", 2)
+    unread = [{"text": "这条不是训练内容。"}]
+    opened = lambda creator: client.post(f"{BASE}/card-imports", headers=H(tok["A"]), json={"creator": creator, "platform": "douyin"})   # noqa: E731
+    got = lambda i: client.get(f"{BASE}/card-imports/{i}", headers=H(tok["A"])).json()["import"]   # noqa: E731
+
+    full = new_import(client, tok["A"], "示例博主 M1")
+    d = turn(client, tok["A"], full, [propose(card("满一（示例）")), {"text": "好"}])
+    turn(client, tok["A"], full, unread)
+    waits = opened("示例博主 M2").json()["import"]["id"]   # full too, with a draft the user still has to decide on
+    turn(client, tok["A"], waits, [propose(card("满二（示例）")), {"text": "好"}])
+    turn(client, tok["A"], waits, unread)
+    room = opened("示例博主 M3").json()["import"]["id"]
+    assert turn(client, tok["A"], room, unread)["status"] == "failed"
+    assert opened("示例博主 M4").status_code == 422, "nothing to close: the first still has its draft"
+    out = client.delete(f"{BASE}/card-imports/{full}/items/{d['id']}", headers=H(tok["A"])).json()["import"]
+    assert (out["state"], out["counts"]["discarded"], out["counts"]["draft"]) == ("open", 1, 0)
+
+    # another phone is sending the last post of the third import: it holds that import and has not committed
+    conn.rollback()
+    _, late = card_imports.add_item(conn, uid, room, "video", None, 2)
+    answers = []
+    other = threading.Thread(target=lambda: answers.append(opened("示例博主 M4")))
+    other.start()
+    other.join(10)
+    waited = other.is_alive()
+    conn.commit()
+    other.join(30)
+    assert not waited, "the import in use is not touched, so nothing waits for it"
+    assert answers[0].status_code == 200, answers[0].text
+    assert [got(i)["state"] for i in (full, waits, room, answers[0].json()["import"]["id"])] == ["closed", "open", "open", "open"]
+    assert next(i for i in got(room)["items"] if i["id"] == late["id"])["status"] == "reading"
+    card_imports.settle(conn, uid, late["id"], None, said="示例")   # and its turn ends as usual
+    conn.commit()
+    assert opened("示例博主 M5").status_code == 200, "now the third is full with nothing left"
+    assert got(room)["state"] == "closed"
+    assert opened("示例博主 M6").status_code == 422, "a draft and two without a post yet: the limit stays"
+    assert got(waits)["state"] == "open"
+    monkeypatch.setattr(P, "CARD_IMPORT_MAX_ITEMS", 20)
+    new_import(client, tok["A"])   # closes what is left
+
+
+def test_an_empty_confirmation_ends_only_an_import_with_nothing_left(client, world, conn):
+    """The way out when every import has room left and nothing in it: the app ends one the user picked with `item_ids: []`.
+    It saves and drops nothing, and an import with a draft or a post being read stays as it is."""
+    ids, tok = world
+    uid = ids["A"]
+    end = lambda i: client.post(f"{BASE}/card-imports/{i}/confirm", headers=H(tok["A"]), json={"item_ids": []})   # noqa: E731
+    opened = lambda creator: client.post(f"{BASE}/card-imports", headers=H(tok["A"]), json={"creator": creator, "platform": "douyin"})   # noqa: E731
+    got = lambda i: client.get(f"{BASE}/card-imports/{i}", headers=H(tok["A"])).json()["import"]   # noqa: E731
+    was = owned(conn, uid)
+    drafts = new_import(client, tok["A"], "示例博主 N1")
+    d = turn(client, tok["A"], drafts, [propose(card("还没定（示例）")), {"text": "好"}])
+    unread = opened("示例博主 N2").json()["import"]["id"]
+    assert turn(client, tok["A"], unread, [{"text": "这条不是训练内容。"}])["status"] == "failed"
+    reading = opened("示例博主 N3").json()["import"]["id"]
+    conn.rollback()
+    _, item = card_imports.add_item(conn, uid, reading, "video", None, 2)
+    conn.commit()
+    listed = client.get(f"{BASE}/card-imports", headers=H(tok["A"])).json()
+    assert listed["max_open"] == P.CARD_IMPORT_MAX_OPEN == len(listed["imports"])
+    assert opened("示例博主 N4").status_code == 422
+
+    before = client.get(f"{BASE}/card-imports/{drafts}/items/{d['id']}", headers=H(tok["A"])).json()
+    for i in (drafts, reading):
+        out = end(i).json()
+        assert (out["import"]["state"], out["saved"], out["kept"]) == ("open", [], [])
+    assert client.get(f"{BASE}/card-imports/{drafts}/items/{d['id']}", headers=H(tok["A"])).json() == before
+    assert [i["status"] for i in got(reading)["items"]] == ["reading"]
+    assert opened("示例博主 N4").status_code == 422
+
+    out = end(unread).json()
+    assert (out["import"]["state"], out["saved"], out["kept"], out["import"]["counts"]["failed"]) == ("closed", [], [], 1)
+    again = end(unread)   # a second tap, or the answer was lost: refused, and the import says that it is over
+    assert again.status_code == 422 and got(unread)["state"] == "closed"
+    empty = opened("示例博主 N4")
+    assert empty.status_code == 200, empty.text
+    assert end(empty.json()["import"]["id"]).json()["import"]["state"] == "closed", "one without any post"
+    assert owned(conn, uid) == was, "no card, no plan, no creator"
+
+    # no `item_ids` still means every draft; the post being read keeps its import open
+    card_imports.settle(conn, uid, item["id"], None, said="示例")
+    conn.commit()
+    out = client.post(f"{BASE}/card-imports/{drafts}/confirm", headers=H(tok["A"]), json={}).json()
+    assert (out["import"]["state"], len(out["saved"])) == ("closed", 1)
+    new_import(client, tok["A"])   # closes what is left
+
+
+@pytest.mark.parametrize("first", ["the post", "the end"])
+def test_a_post_and_the_end_of_its_import_at_the_same_time(client, world, conn, first):
+    """One phone sends a post while another ends the import: the post is in an open import, or it is refused as a whole."""
+    import threading
+    ids, tok = world
+    uid = ids["A"]
+    iid = new_import(client, tok["A"], "示例博主 O")
+    conn.rollback()
+    answers = []
+    if first == "the post":
+        card_imports.add_item(conn, uid, iid, "video", None, 2)   # not committed yet
+        call = lambda: client.post(f"{BASE}/card-imports/{iid}/confirm", headers=H(tok["A"]), json={"item_ids": []})   # noqa: E731
+    else:
+        assert card_imports.confirm(conn, uid, iid, [])["import"]["state"] == "closed"
+        call = lambda: client.post(f"{BASE}/card-imports/{iid}/items", headers=H(tok["A"]), json={"source_kind": "video", "images": frames()})   # noqa: E731
+    other = threading.Thread(target=lambda: answers.append(call()))
+    other.start()
+    other.join(1)
+    assert other.is_alive(), "one change of an import at a time"
+    conn.commit()
+    other.join(30)
+    now = client.get(f"{BASE}/card-imports/{iid}", headers=H(tok["A"])).json()["import"]
+    if first == "the post":
+        assert answers[0].status_code == 200 and answers[0].json()["import"]["state"] == "open"
+        assert (now["state"], [i["status"] for i in now["items"]]) == ("open", ["reading"])
+    else:
+        assert answers[0].status_code == 422
+        assert (now["state"], now["items"]) == ("closed", [])
+        assert FakeAdapter.calls == []
+
+
+def test_an_exercise_in_both_phases_keeps_the_seconds_of_each(client, world, conn):
+    ids, tok = world
+    iid = new_import(client, tok["A"])
+    one = turn(client, tok["A"], iid, [propose(card("两段（示例）", warmup=[{"exercise": "machine_chest_press", "sets": 1, "clip_start_sec": 2, "clip_end_sec": 6}],
+                                                    main=[{"exercise": "cable_face_pull", "sets": 3, "clip_start_sec": 30, "clip_end_sec": 44},
+                                                          {"exercise": "machine_chest_press", "sets": 4, "clip_start_sec": 12, "clip_end_sec": 25}])),
+                                       {"text": "好"}], duration_sec=95)
+    out = client.post(f"{BASE}/card-imports/{iid}/confirm", headers=H(tok["A"]), json={"item_ids": [one["id"]]}).json()
+    assert out["import"]["state"] == "closed"
+    saved = client.get(f"{BASE}/cards/{out['saved'][0]['card_id']}", headers=H(tok["A"])).json()["card"]
+    marks = lambda phase: [(x["exercise"], x["clip_start_sec"], x["clip_end_sec"]) for x in saved[phase]]   # noqa: E731
+    assert marks("warmup") == [("machine_chest_press", 2, 6)]
+    assert marks("main") == [("cable_face_pull", 30, 44), ("machine_chest_press", 12, 25)]
+
+
+# ---------------------------------------------------------------- what an import turn may do, and which AI gets the frames
+def ordinary(client, token, script, **body):
+    """One message typed to Jarvis (not an import), run to its end."""
+    FakeAdapter.script = script
+    r = client.post("/v1/assistant/chat", headers=H(token), json={"message": "示例消息", **body})
+    assert r.status_code == 200, r.text
+    return r.text
+
+
+def owned(conn, uid) -> dict:
+    """What an import must not touch before the user confirms."""
+    conn.rollback()
+    count = lambda t: conn.execute(f"SELECT count(*) AS n FROM {t} WHERE user_id = %s", (uid,)).fetchone()["n"]   # noqa: E731
+    return {t: count(t) for t in ("training_cards", "training_card_plans", "training_plans", "training_creators", "assistant_observations")}
+
+
+def new_import(client, token, creator="示例博主 K") -> int:
+    for left in client.get(f"{BASE}/card-imports", headers=H(token)).json()["imports"]:   # what an earlier test left open
+        client.delete(f"{BASE}/card-imports/{left['id']}", headers=H(token))
+    r = client.post(f"{BASE}/card-imports", headers=H(token), json={"creator": creator, "platform": "douyin"})
+    assert r.status_code == 200, r.text
+    return r.json()["import"]["id"]
+
+
+def test_an_import_turn_looks_up_and_proposes_and_nothing_else(client, world, conn, monkeypatch):
+    """The server decides, not the prompt and not the list of tools the model was shown: whatever else the model calls, by
+    its name or through the meta tools, before or after the proposal, is refused and nothing of the user's changes."""
+    ids, tok = world
+    iid = new_import(client, tok["A"])
+    ran = []
+    real = chat.run_tool
+    monkeypatch.setattr(chat, "run_tool", lambda conn, uid, channel, name, args, **kw: ran.append((name, args)) or real(conn, uid, channel, name, args, **kw))
+    before = owned(conn, ids["A"])
+    save = {**card("偷存（示例）"), "card_id": None}
+    plan = {"card_id": 1, "day_of_week": 1, "date": None, "mode": "replace", "auto_swap_banned": True}
+    calls = [("save_training_card", save), ("run_write_tool", {"name": "save_training_card", "args": save}),
+             ("run_read_tool", {"name": "save_training_card", "args": save}), ("add_card_to_plan", plan),
+             ("run_write_tool", {"name": "add_card_to_plan", "args": plan}), ("delete_training_card", {"card_id": 1}),
+             ("run_write_tool", {"name": "save_followed_creator", "args": {"name": "示例博主 Z"}}),
+             ("get_memory", {}), ("run_read_tool", {"name": "get_briefing", "args": {}}), ("find_tools", {"group": "training_cards", "query": None}),
+             ("web_search", {"query": "x"}), ("show_card", {"type": "today"}), ("navigate_app", {"target": "page.me"}), ("no_such_tool", {})]
+    script = [{"text": "", "tool_calls": [{"id": f"x{i}", "name": n, "args": a} for i, (n, a) in enumerate(calls)]},
+              {"tool_calls": [{"id": "s", "name": "search_exercises", "args": {"query": "推胸", "user": str(ids["B"])}},
+                              *propose(card("推（示例 K）"))["tool_calls"],
+                              {"id": "late", "name": "save_training_card", "args": save}]},
+              {"text": "草案好了。"}]
+    got = turn(client, tok["A"], iid, script)
+    assert (got["status"], got["title"]) == ("draft", "推（示例 K）")
+    assert [n for n, _ in ran] == ["search_exercises", "propose_training_card"]
+    assert ran[0][1].get("user") in (None, "me"), "the user's own library, never someone else's"
+    assert owned(conn, ids["A"]) == before
+    # the refusals were told to the model; the turn never stopped to wait for a confirmation
+    told = {b["name"]: b for m in FakeAdapter.calls[1]["history"] if m["role"] == "tool" for b in m["content"]}
+    assert all(b["is_error"] for b in told.values()) and len(told) == len({n for n, _ in calls})
+    # what it was shown: the two tools and no web search of the vendor's, with nothing of the user's long-term memory
+    first = FakeAdapter.calls[0]
+    assert first["tools"] == ["search_exercises", "propose_training_card"] and first["web"] is False
+    assert "长期记忆" not in first["system"] and "propose_training_card" in first["system"]
+    # confirmed: exactly this one, once
+    out = client.post(f"{BASE}/card-imports/{iid}/confirm", headers=H(tok["A"]), json={"item_ids": [got["id"]]}).json()
+    assert [s["title"] for s in out["saved"]] == ["推（示例 K）"]
+    assert owned(conn, ids["A"]) == {**before, "training_cards": before["training_cards"] + 1}
+
+
+def test_a_turn_that_only_tried_to_save_leaves_nothing(client, world, conn):
+    ids, tok = world
+    iid = new_import(client, tok["A"])
+    before = owned(conn, ids["A"])
+    got = turn(client, tok["A"], iid, [{"tool_calls": [{"id": "s1", "name": "save_training_card", "args": {**card("偷存 2（示例）"), "card_id": None}}]},
+                                       {"text": "存好了。"}])
+    assert (got["status"], got["card_id"]) == ("failed", None) and owned(conn, ids["A"]) == before
+    client.delete(f"{BASE}/card-imports/{iid}", headers=H(tok["A"]))
+
+
+def test_ordinary_chat_keeps_its_card_tools(client, world, conn):
+    """The limit is the import turn's: typed to Jarvis on the same page, the same calls work as before."""
+    ids, tok = world
+    before = owned(conn, ids["A"])["training_cards"]
+    ordinary(client, tok["A"], [{"tool_calls": [{"id": "s1", "name": "save_training_card", "args": {**card("聊天里存的（示例）"), "card_id": None}}]},
+                                {"text": "存好了。"}], page=P.CARD_IMPORT_PAGE)
+    assert owned(conn, ids["A"])["training_cards"] == before + 1
+    shown = FakeAdapter.calls[0]
+    assert {"save_training_card", "find_tools", "run_write_tool"} <= set(shown["tools"]) and "长期记忆" in shown["system"]
+    # an outside agent (MCP) goes through run_tool, which the import does not touch
+    made = run_tool(conn, ids["A"], "mcp", "save_training_card", {**card("外部存的（示例）"), "card_id": None})
+    assert made["saved"]
+    conn.rollback()
+
+
+@pytest.fixture()
+def built_in(tmp_path, monkeypatch, conn, world):
+    """The built-in AI is set up on this server, and everyone here agreed to its terms."""
+    (tmp_path / "deepseek_api_key").write_text("sk-fallback-test-0000")
+    monkeypatch.setenv("BODY_DEEPSEEK_API_KEY_FILE", str(tmp_path / "deepseek_api_key"))
+    monkeypatch.setitem(adapters.ADAPTERS, fallback.KIND, lambda: FakeAdapter)
+    monkeypatch.setattr(fallback, "paused_reason", lambda *a, **k: None)
+    conn.execute("UPDATE users SET consent_at = now()")
+    for uid in world[0].values():
+        fallback.accept_consent(conn, uid, fallback.CONSENT_VERSION)
+    conn.commit()
+    yield
+    conn.rollback()
+    conn.execute("DELETE FROM ai_fallback_consents")
+    conn.execute("DELETE FROM ai_choice")
+    conn.commit()
+
+
+def refused(client, token, iid, **body):
+    FakeAdapter.calls = []
+    r = client.post(f"{BASE}/card-imports/{iid}/items", headers=H(token), json={"source_kind": "video", "images": frames(), **body})
+    assert FakeAdapter.calls == [], "no picture left the server"
+    assert client.get(f"{BASE}/card-imports/{iid}", headers=H(token)).json()["import"]["items"] == []
+    return r.status_code, r.json()["detail"]
+
+
+def test_the_frames_only_go_to_the_users_own_ai(client, world, conn, built_in):
+    """The built-in AI could reach the card tools (ordinary chat uses them) and read pictures, and its terms are agreed to:
+    an import is still not sent to it, whether it is all the user has, the user's pick, or what is left when their own AI
+    is switched off."""
+    ids, tok = world
+    from body_engine.ai import choice
+    assert chat.resolve_provider(conn, ids["C"])["kind"] == fallback.KIND
+    page = lambda n: client.get(f"{BASE}/follow", headers=H(tok[n])).json()["import"]["ai"]   # noqa: E731
+
+    iid = new_import(client, tok["C"])                                # C: no AI of their own
+    status, why = refused(client, tok["C"], iid)
+    assert (status, why["code"]) == (409, "import_needs_own_ai") and page("C") == {"ready": False, "code": why["code"], "message": why["message"]}
+
+    iid = new_import(client, tok["B"])                                # B: an own AI, but Jarvis picked
+    choice.choose(conn, ids["B"], "fallback")
+    conn.commit()
+    assert refused(client, tok["B"], iid)[1]["code"] == "import_needs_own_ai"
+    own = providers.default_provider(conn, ids["B"])
+    choice.choose(conn, ids["B"], f"p:{own['id']}")
+    conn.commit()
+    assert page("B")["ready"] and page("B")["key"].startswith(f"p:{own['id']}:") and page("B")["name"]
+    got = turn(client, tok["B"], iid, [propose(card("自己的 AI（示例）")), {"text": "好"}], ai=page("B")["key"])
+    assert got["status"] == "draft" and {c["api_key"] for c in FakeAdapter.calls} == {"sk-ant-test-B-0000-secret"}
+    client.delete(f"{BASE}/card-imports/{iid}", headers=H(tok["B"]))
+
+    iid = new_import(client, tok["B"])                                # B's own AI is switched off: not the built-in one instead
+    providers.update_provider(conn, ids["B"], own["id"], {"status": "disabled"})
+    conn.commit()
+    assert chat.resolve_provider(conn, ids["B"])["kind"] == fallback.KIND
+    assert refused(client, tok["B"], iid)[1]["code"] == "import_needs_own_ai"
+    providers.update_provider(conn, ids["B"], own["id"], {"status": "active"})
+    conn.commit()
+    client.delete(f"{BASE}/card-imports/{iid}", headers=H(tok["B"]))
+    # typed to Jarvis, the built-in AI still builds a combo with the user (#490)
+    text = ordinary(client, tok["C"], [propose(card("一起拼（示例）")), {"text": "这样可以吗？"}], page=P.CARD_IMPORT_PAGE)
+    assert "这样可以吗" in text and FakeAdapter.calls[0]["api_key"] == "sk-fallback-test-0000"
+
+
+def test_the_ai_that_was_checked_is_the_one_that_reads(client, world, conn, built_in, monkeypatch):
+    """The AI is settled once per post. A change between the check and the turn cannot send the frames elsewhere, and an AI
+    other than the one the page named is asked about first."""
+    ids, tok = world
+    iid = new_import(client, tok["B"])
+    real, asked = chat.resolve_provider, []
+
+    def once(*a, **k):
+        asked.append(1)
+        return real(*a, **k) if len(asked) == 1 else fallback.provider()
+    with monkeypatch.context() as m:
+        m.setattr(chat, "resolve_provider", once)
+        got = turn(client, tok["B"], iid, [propose(card("只选一次（示例）")), {"text": "好"}])
+    assert got["status"] == "draft" and len(asked) == 1 and {c["api_key"] for c in FakeAdapter.calls} == {"sk-ant-test-B-0000-secret"}
+    client.delete(f"{BASE}/card-imports/{iid}", headers=H(tok["B"]))
+    iid = new_import(client, tok["B"])
+    status, why = refused(client, tok["B"], iid, ai="p:999999")
+    assert (status, why["code"]) == (409, "import_ai_changed") and why["ai"]["ready"] and why["ai"]["key"] != "p:999999"
+    # its own budget is used up, or it cannot read pictures: said before the phone prepares anything
+    own = providers.default_provider(conn, ids["B"])
+    conn.execute("UPDATE ai_providers SET monthly_budget_usd = 0 WHERE id = %s", (own["id"],))
+    conn.commit()
+    assert refused(client, tok["B"], iid) [1]["code"] == "budget"
+    assert client.get(f"{BASE}/follow", headers=H(tok["B"])).json()["import"]["ai"]["code"] == "budget"
+    conn.execute("UPDATE ai_providers SET monthly_budget_usd = 5 WHERE id = %s", (own["id"],))
+    conn.commit()
+    from body_engine.ai import catalog
+    monkeypatch.setitem(catalog.KINDS["anthropic_api"], "vision", False)
+    assert refused(client, tok["B"], iid)[1]["code"] == "no_vision"
+    client.delete(f"{BASE}/card-imports/{iid}", headers=H(tok["B"]))
+
+
+FIRST = {"kind": "openai_compatible", "display_name": "示例 AI", "model": "model-one", "base_url": "https://one.example.test/v1",
+         "api_key": "sk-first-account-7777"}
+
+
+@pytest.fixture()
+def compatible(client, world):
+    """C's only AI: an OpenAI-compatible endpoint, whose address, model, name and account can all be changed under the same id."""
+    h = H(world[1]["C"])
+    r = client.post("/v1/users/me/ai-providers", headers=h, json=FIRST)
+    assert r.status_code == 201, r.text
+    url = f"/v1/users/me/ai-providers/{r.json()['id']}"
+    yield r.json()["id"], lambda **change: client.patch(url, headers=h, json=change).raise_for_status()
+    client.delete(url, headers=h)
+
+
+def named(client, token) -> dict:
+    ai = client.get(f"{BASE}/follow", headers=H(token)).json()["import"]["ai"]
+    assert ai["ready"], ai
+    return ai
+
+
+@pytest.mark.parametrize("change", [
+    {"base_url": "https://two.example.test/v1"},
+    {"model": "model-two"},
+    {"display_name": "示例 AI 二"},
+    {"api_key": "sk-other-account-0000"},
+    {"api_key": "sk-other-account-7777"},   # another account whose key ends the same
+], ids=["address", "model", "name", "account", "account-same-ending"])
+def test_an_ai_whose_settings_changed_is_asked_about_again(client, world, conn, compatible, change):
+    """The page named an AI; its settings are changed on another device, its id stays. The post that comes with what the page
+    had is refused before anything is kept or sent, and goes with what the page says after it looked again."""
+    ids, tok = world
+    pid, edit = compatible
+    iid = new_import(client, tok["C"])
+    before = named(client, tok["C"])
+    got = turn(client, tok["C"], iid, [propose(card("改设置之前（示例）")), {"text": "好"}], ai=before["key"])
+    assert got["status"] == "draft"
+    client.delete(f"{BASE}/card-imports/{iid}", headers=H(tok["C"]))
+
+    iid = new_import(client, tok["C"])
+    talks = lambda: conn.execute("SELECT count(*) AS n FROM ai_conversations WHERE user_id = %s", (ids["C"],)).fetchone()["n"]   # noqa: E731
+    had = talks()
+    conn.rollback()
+    edit(**change)
+    status, why = refused(client, tok["C"], iid, ai=before["key"])
+    assert (status, why["code"]) == (409, "import_ai_changed") and talks() == had
+    conn.rollback()
+    after = named(client, tok["C"])
+    now = {**FIRST, **change}
+    assert why["ai"] == after and after["key"] != before["key"]
+    assert (after["name"], after["model"]) == (now["display_name"], now["model"])
+    assert now["display_name"] in why["message"] and now["model"] in why["message"] and "设置" in why["message"], "the name alone may look the same"
+    assert re.fullmatch(rf"p:{pid}:[0-9a-f]+", after["key"])
+    shown = json.dumps(why, ensure_ascii=False).replace(after["key"], "")
+    assert not any(x in shown for x in ("example.test", "sk-", "7777", "0000")), "no address, nothing of an API key"
+
+    FakeAdapter.calls = []
+    got = turn(client, tok["C"], iid, [propose(card("改设置之后（示例）")), {"text": "好"}], ai=after["key"])
+    assert got["status"] == "draft"
+    assert {(c["base_url"], c["model"], c["api_key"]) for c in FakeAdapter.calls} == {(now["base_url"], now["model"], now["api_key"])}
+    client.delete(f"{BASE}/card-imports/{iid}", headers=H(tok["C"]))
+
+
+def test_an_ai_that_did_not_change_is_not_asked_about_again(client, world, conn, compatible):
+    from body_engine.ai import choice
+    ids, tok = world
+    pid, _ = compatible
+    iid = new_import(client, tok["C"])
+    key = named(client, tok["C"])["key"]
+    assert len(key) <= 40, "what CardImportItemIn.ai takes"
+    for n in range(2):   # one tap for a row of posts: reading one does not change it
+        assert turn(client, tok["C"], iid, [propose(card(f"没变 {n}（示例）")), {"text": "好"}], ai=key)["status"] == "draft"
+    other = providers.create_provider(conn, ids["C"], {**FIRST, "display_name": "示例 AI 三"})   # another AI of theirs, not in use
+    providers.update_provider(conn, ids["C"], other["id"], {"model": "model-three"})
+    providers.update_provider(conn, ids["B"], providers.default_provider(conn, ids["B"])["id"], {"display_name": "别人的（示例）"})
+    conn.commit()
+    assert named(client, tok["C"])["key"] == key
+
+    assert turn(client, tok["C"], iid, [propose(card("旧版 app（示例）")), {"text": "好"}])["status"] == "draft"   # sends no `ai`
+    client.delete(f"{BASE}/card-imports/{iid}", headers=H(tok["C"]))
+    iid = new_import(client, tok["C"])
+    for old in (f"p:{pid}", f"p:{pid}:", f"p:{pid}:0"):   # a page from before the key had a version
+        status, why = refused(client, tok["C"], iid, ai=old)
+        assert (status, why["code"], why["ai"]["key"]) == (409, "import_ai_changed", key) and "示例 AI" in why["message"]
+    assert choice.key_of(choice.effective(conn, ids["C"])) == f"p:{pid}", "the AI settings still name it by its id"
+
+    choice.choose(conn, ids["C"], f"p:{other['id']}")   # and a different AI is still a different AI
+    conn.commit()
+    status, why = refused(client, tok["C"], iid, ai=key)
+    assert (status, why["code"]) == (409, "import_ai_changed") and "示例 AI 三" in why["message"] and "不一样" in why["message"]
+    assert why["ai"]["key"].startswith(f"p:{other['id']}:")
+    client.delete(f"{BASE}/card-imports/{iid}", headers=H(tok["C"]))
+    providers.delete_provider(conn, ids["C"], other["id"])
+    conn.execute("DELETE FROM ai_choice WHERE user_id = %s", (ids["C"],))
+    conn.commit()
+
+
+def test_a_confirmation_adds_the_combo_once(client, world, conn, dsn):
+    """Tapped twice, sent again after a lost answer, or from two devices at once: one combo."""
+    import threading
+    ids, tok = world
+    iid = new_import(client, tok["A"])
+    a = turn(client, tok["A"], iid, [propose(card("一次（示例）")), {"text": "好"}])
+    b = turn(client, tok["A"], iid, [propose(card("两次（示例）")), {"text": "好"}])
+    before = owned(conn, ids["A"])["training_cards"]
+    send = lambda item: client.post(f"{BASE}/card-imports/{iid}/confirm", headers=H(tok["A"]), json={"item_ids": [item]})   # noqa: E731
+    first, again = send(a["id"]).json(), send(a["id"]).json()
+    assert first["saved"] == [{"item_id": a["id"], "card_id": first["saved"][0]["card_id"], "title": "一次（示例）"}]
+    assert again["saved"] == first["saved"] and again["kept"] == [] and owned(conn, ids["A"])["training_cards"] == before + 1
+
+    # two at the same moment: the second waits for the first, then finds it done (each its own connection, as two requests)
+    answers, start = [], threading.Barrier(2)
+
+    def one():
+        with psycopg.connect(dsn, row_factory=dict_row) as c:
+            start.wait()
+            answers.append(card_imports.confirm(c, ids["A"], iid, [b["id"]]))
+    both = [threading.Thread(target=one) for _ in range(2)]
+    [t.start() for t in both], [t.join(20) for t in both]
+    assert len(answers) == 2 and answers[0]["saved"] == answers[1]["saved"] and len(answers[0]["saved"]) == 1
+    assert owned(conn, ids["A"])["training_cards"] == before + 2
+    # nothing was left, so the import closed: the lost answer can still be asked for, nothing new gets in
+    assert answers[1]["import"]["state"] == "closed"
+    assert send(b["id"]).json()["saved"] == answers[0]["saved"] and send(987654).status_code == 422
+    assert client.post(f"{BASE}/card-imports/{iid}/confirm", headers=H(tok["A"]), json={}).status_code == 422
+    assert owned(conn, ids["A"])["training_cards"] == before + 2
+
+
+def test_a_superset_keeps_what_is_set_for_the_group(client, world):
+    """What the phone sends for a superset ("A + B", one prescription) comes back on both exercises, sets and clip."""
+    _, tok = world
+    iid = new_import(client, tok["A"])
+    got = turn(client, tok["A"], iid, [propose(card("超级组（示例）", main=[{"exercise": "dumbbell_lateral_raise + cable_face_pull", "sets": 3}])),
+                                       {"text": "好"}], duration_sec=60)
+    path = f"{BASE}/card-imports/{iid}/items/{got['id']}"
+    rows = client.get(path, headers=H(tok["A"])).json()["item"]["card"]["main"]
+    assert [r["sets"] for r in rows] == [3, 3] and len({r["group"] for r in rows}) == 1
+    body = {"title": "超级组（示例）", "warmup": [], "main": [{"exercise": "dumbbell_lateral_raise + cable_face_pull", "sets": 5, "rest_sec": 60,
+                                                          "clip_start_sec": 10, "clip_end_sec": 15}]}
+    assert client.put(path, headers=H(tok["A"]), json=body).status_code == 200
+    saved = client.post(f"{BASE}/card-imports/{iid}/confirm", headers=H(tok["A"]), json={}).json()["saved"][0]["card_id"]
+    for main in (client.get(f"{BASE}/cards/{saved}", headers=H(tok["A"])).json()["card"]["main"],):
+        assert [(r["exercise"], r["sets"], r["rest_sec"], r["clip_start_sec"], r["clip_end_sec"]) for r in main] == [
+            ("dumbbell_lateral_raise", 5, 60, 10, 15), ("cable_face_pull", 5, 60, 10, 15)] and len({r["group"] for r in main}) == 1

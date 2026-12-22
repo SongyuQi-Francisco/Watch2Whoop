@@ -65,6 +65,43 @@ struct PlatformOption: Equatable, Identifiable {
   }
 }
 
+/// The AI a post is sent to (`import.ai` of the follow-along page): one the user set up themselves, never the built-in one.
+struct ImportReader: Equatable {
+  /// A post can be read now; otherwise `message` says what is missing.
+  var ready: Bool
+  /// Goes back with a post: the server asks again when another AI is in use by then.
+  var key: String?
+  var name: String
+  var model: String? = nil
+  /// nil = depends on the model (an OpenAI-compatible endpoint).
+  var sees: Bool?
+  var message: String?
+
+  static func parse(_ v: Any?) -> ImportReader? {
+    guard let j = v as? [String: Any], let ready = j["ready"] as? Bool else { return nil }
+    return ImportReader(ready: ready, key: j["key"] as? String, name: j["name"] as? String ?? tr("你的 AI", "your AI"),
+                        model: (j["model"] as? String).flatMap { $0.isEmpty ? nil : $0 }, sees: j["sees"] as? Bool, message: j["message"] as? String)
+  }
+
+  /// "Example AI · m-1".
+  var label: String { model.map { $0 == name ? name : "\(name) · \($0)" } ?? name }
+
+  /// The same AI by its name, with settings saved since `was` (another model, address, account …): the server's key changed.
+  func edited(since was: ImportReader?) -> Bool {
+    guard let was, was.ready, ready else { return false }
+    return was.name == name && was.key != key
+  }
+
+  /// What leaves the phone, to whom and on whose bill, before anything is sent. A server that does not say yet which AI: nil.
+  static func note(_ r: ImportReader?) -> String {
+    guard let r, r.ready else {
+      return tr("识别时，截图和转出的文字会发给你在「我 → AI 设置」里用的 AI。", "To be read, the frames and the text go to the AI you use in Me → AI settings.")
+    }
+    let base = tr("识别时，截图和转出的文字会发给你自己的 AI「\(r.label)」，费用算在你自己的账户里。", "To be read, the frames and the text go to your own AI, “\(r.label)”, on your own account's bill.")
+    return r.sees == nil ? base + tr("它能不能看图要看你选的模型。", " Whether it can read pictures depends on its model.") : base
+  }
+}
+
 /// The numbers a post is prepared by (`import` of the follow-along page; present only with `card_import` on). The
 /// defaults are the server's values of 2026-12 and only stand in for a field an older server does not send.
 struct ImportLimits: Equatable {
@@ -83,6 +120,8 @@ struct ImportLimits: Equatable {
   var maxLabel = 120
   /// The hosts a platform's post links use.
   var platformHosts: [String: [String]] = [:]
+  /// Which AI would read a post; nil from a server that does not say.
+  var reader: ImportReader?
 
   /// The platform a link belongs to, by its host; nil for a host no platform lists.
   func platform(of link: String) -> String? {
@@ -110,6 +149,7 @@ struct ImportLimits: Equatable {
     out.maxClipSec = int("max_clip_sec", out.maxClipSec)
     out.maxLabel = int("max_label", out.maxLabel)
     out.platformHosts = (j["platform_hosts"] as? [String: [String]]) ?? [:]
+    out.reader = ImportReader.parse(j["ai"])
     return out
   }
 }
@@ -231,12 +271,22 @@ struct ImportBatch: Equatable, Identifiable {
   var creator: String
   var creatorId: Int?
   var platformName: String
-  /// open, confirmed, discarded.
+  /// open or closed.
   var state: String
   var items: [ImportItem]
   var canConfirm: Bool
 
   func item(_ id: Int) -> ImportItem? { items.first { $0.id == id } }
+
+  /// No draft to decide on and no post being read.
+  var idle: Bool { !items.contains { $0.status == "draft" || $0.status == "reading" } }
+
+  /// Nothing can be done with it any more: closed, or idle with as many posts as an import takes (`max`; the server counts
+  /// the kept, dropped and unread ones too).
+  func over(max: Int) -> Bool { state != "open" || (items.count >= max && idle) }
+
+  /// Whose posts it takes, as the page names it.
+  var who: String { creator.isEmpty ? tr("没写名字的博主", "a creator without a name") : tr("「\(creator)」", "“\(creator)”") }
 
   static func parse(_ j: [String: Any]?) -> ImportBatch? {
     guard let j, let id = (j["id"] as? NSNumber)?.intValue else { return nil }
@@ -245,7 +295,7 @@ struct ImportBatch: Equatable, Identifiable {
                        items: ((j["items"] as? [[String: Any]]) ?? []).compactMap(ImportItem.parse), canConfirm: (j["can_confirm"] as? Bool) ?? false)
   }
 
-  /// `{"import": batch}` (a new import).
+  /// `{"import": batch}`: every answer about one import (new, asked for, a draft kept or dropped).
   static func wrapped(_ j: [String: Any]?) -> ImportBatch? { parse(j?["import"] as? [String: Any]) }
 
   /// The open imports of a list (`GET /training/card-imports`).
@@ -319,8 +369,8 @@ struct ImportDraft: Equatable {
   /// A draft can be kept with at least one training exercise and a title.
   var keepable: Bool { !main.isEmpty && !title.trimmingCharacters(in: .whitespaces).isEmpty }
 
-  /// The rows of a phase as the server takes them: the parts of a superset go back as one "A + B" item (its sets and
-  /// its clip are the first part's).
+  /// The rows of a phase as the server takes them: the parts of a superset go back as one "A + B" item with one
+  /// prescription and one clip. `replacing` keeps those the same on every part, so none of them is lost here.
   static func items(_ rows: [Row]) -> [[String: Any]] {
     var out: [[String: Any]] = []
     var last: String?
@@ -470,13 +520,52 @@ struct ImportRowForm: Equatable {
   }
 }
 
+extension ImportDraft.Row {
+  /// This exercise with the sets, reps, rest and clip of another: those belong to a superset as a whole.
+  func sharing(_ r: Self) -> Self {
+    var out = self
+    out.sets = r.sets
+    out.repLow = r.repLow
+    out.repHigh = r.repHigh
+    out.restSec = r.restSec
+    out.clipStart = r.clipStart
+    out.clipEnd = r.clipEnd
+    return out
+  }
+
+  /// What the server answered holds everything that was filled in here (it fills in what was left empty by itself).
+  func kept(in r: Self) -> Bool {
+    func same(_ mine: Int?, _ theirs: Int?) -> Bool { mine == nil || mine == theirs }
+    return same(sets, r.sets) && same(repLow, r.repLow) && same(repHigh, r.repHigh) && same(restSec, r.restSec)
+      && clipStart == r.clipStart && clipEnd == r.clipEnd
+  }
+}
+
 extension ImportDraft {
-  /// The draft with one row replaced (by its key), or without it (`row` nil); nil when that would leave no training exercise.
+  /// The exercises done together with this one, itself included (a superset); just the one otherwise.
+  func together(_ row: Row) -> [Row] {
+    guard let g = row.group else { return [row] }
+    let all = rows.filter { $0.phase == row.phase && $0.group == g }
+    return all.isEmpty ? [row] : all
+  }
+
+  /// Is what was set on this exercise (and its superset) in the draft the server answered with?
+  func kept(_ key: Int, in saved: ImportDraft) -> Bool {
+    guard let row = rows.first(where: { $0.key == key }), rows.count == saved.rows.count else { return false }
+    return together(row).allSatisfy { r in
+      guard let i = rows.firstIndex(where: { $0.key == r.key }) else { return false }
+      return r.kept(in: saved.rows[i])
+    }
+  }
+
+  /// The draft with one row replaced (by its key), or without it (`row` nil); nil when that would leave no training
+  /// exercise. In a superset the change is the whole set's, whichever of its exercises it was made on.
   func replacing(_ key: Int, with row: Row?) -> ImportDraft? {
     var out = self
     if let row {
       guard let i = out.rows.firstIndex(where: { $0.key == key }) else { return nil }
-      out.rows[i] = row
+      let set = Set(together(out.rows[i]).map(\.key))
+      out.rows = out.rows.map { $0.key == key ? row : set.contains($0.key) ? $0.sharing(row) : $0 }
     } else {
       out.rows.removeAll { $0.key == key }
     }
