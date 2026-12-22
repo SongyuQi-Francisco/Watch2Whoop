@@ -2,14 +2,16 @@ import PhotosUI
 import QuartzCore
 import SwiftUI
 
-/// The Jarvis chat (the page's ai.js panel, native): the answer streams in and is drawn as Markdown, cards are native
-/// views, a delete / undo waits for 确认, conversations can be reopened, the AI in use can be switched at the top, and
-/// the fallback AI asks for its terms the first time. Online only; one ink, as the key.
+/// The Jarvis chat (the page's ai.js panel, native), full screen: the answer streams in and is drawn as Markdown, cards are
+/// native views, a delete / undo waits for 确认, conversations can be reopened, the AI in use can be switched at the top, and
+/// the fallback AI asks for its terms when the first message goes to it. Online only; one ink, as the key.
+///
+/// The box takes words from the first frame: nothing here waits for the network, the account's data on this phone, the
+/// choice of AI or a permission before it can be typed in (2.2.0).
 struct JarvisChatView: View {
   @ObservedObject var chat: JarvisChat
   @ObservedObject var router: JarvisRouter
   @EnvironmentObject private var session: AccountSession
-  @Environment(\.dismiss) private var dismiss
   @StateObject private var voice = JarvisVoice()
   @State private var history = false
   @State private var camera = false
@@ -18,6 +20,8 @@ struct JarvisChatView: View {
   @State private var recording = false
   @State private var preparing = false
   @State private var posture = false
+  @State private var navBanner: JarvisNavigateEvent?
+  @State private var navTask: Task<Void, Never>?
   @FocusState private var focused: Bool
 
   private var quick: [JarvisRouter.Quick] { JarvisRouter.quick(for: router.page, vision: chat.ai.vision) }
@@ -29,15 +33,24 @@ struct JarvisChatView: View {
         Text(tr("剩 \(p)%", "\(p)% left")).font(Typo.label.monospacedDigit()).foregroundColor(Palette.text2)
           .frame(maxWidth: .infinity).padding(.bottom, 4)
       }
+      if let nav = navBanner {
+        navigateBanner(nav)
+          .transition(.move(edge: .top).combined(with: .opacity))
+      }
       log
-      if chat.started && !quick.isEmpty { quickRow }
-      if !chat.attachments.isEmpty { thumbs }
-      if !chat.started && !context.isEmpty && !recording { contextRow }
+      if !chat.attachments.isEmpty || preparing { thumbs }
+      if !chat.ai.sendsHere { elsewhere }
       if recording { recorder } else { composer }
     }
     .background(Palette.sheet.ignoresSafeArea())
-    .sheetSurface()
+    .overlay(alignment: .bottom) { JarvisToast(text: router.toast).padding(.bottom, 74) }
+    .accessibilityAction(.escape) { close() }
     .onAppear {
+      JarvisPerf.shared.landed("jarvis-key-to-chat", onNextFrame: true)
+      voice.onInterrupted = {
+        recording = false
+        router.show(tr("录音被打断，没有识别", "The recording was interrupted; nothing was recognised"))
+      }
       #if DEBUG
       JarvisDemo.chatMic = (start: { startRecording() }, done: { Task { await stopRecording() } })
       #endif
@@ -54,6 +67,13 @@ struct JarvisChatView: View {
       }
       .ignoresSafeArea()
     }
+    .sheet(isPresented: $router.cameraOverChat) {   // a card's 拍照: the conversation stays underneath
+      CameraPicker { img in
+        router.cameraOverChat = false
+        if let img { router.sendPhoto(img) } else { router.cancelPhoto() }
+      }
+      .ignoresSafeArea()
+    }
     .photosPicker(isPresented: $library, selection: $picked, maxSelectionCount: JarvisMedia.maxImages, matching: .any(of: [.images, .videos]))
     .onChange(of: picked) { items in
       guard !items.isEmpty else { return }
@@ -65,18 +85,156 @@ struct JarvisChatView: View {
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
     }
-    .presentationDragIndicator(.visible)
     .task {
-      context = Self.contextChips(TodayStore.snapshot(session))
-      if router.focusComposer {   // 提问 from the cockpit: the keyboard is up at once
+      if router.focusComposer {   // first of all, before anything is asked of the server
         router.focusComposer = false
+        await NextFrame.shown()   // iOS loads its keyboard on the main thread, the first time for long: the page goes first
         focused = true
       }
-      if chat.choices.isEmpty { await chat.loadChoices() }
       #if DEBUG
       if JarvisDemo.mode == "posture" || JarvisDemo.mode == "posture-filled" { posture = true }
       #endif
+      await chat.loadChoices()   // which AI answers, fresh; the box works meanwhile
     }
+    .onChange(of: chat.pendingNavigate) { nav in
+      guard let nav else { return }
+      scheduleNavigate(nav)
+    }
+    .onChange(of: focused) { isFocused in
+      if isFocused {
+        cancelNavigateBanner()
+        JarvisPerf.shared.landed("jarvis-key-to-focus")   // SwiftUI's focus state only
+      }
+    }
+    // the box really has the keyboard: it is UIKit's first responder and takes words from here on
+    .onReceive(NotificationCenter.default.publisher(for: UITextView.textDidBeginEditingNotification)
+      .merge(with: NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification))) { _ in
+        JarvisPerf.shared.landed("jarvis-key-to-typing")
+      }
+    .onChange(of: chat.draft) { text in if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { cancelNavigateBanner() } }
+    .onChange(of: recording) { isRec in if isRec { cancelNavigateBanner() } }
+    .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in stopListening() }
+    .onDisappear {
+      cancelNavigateBanner()
+      stopListening()
+      router.executor.leave()   // closed without a yes is a no
+    }
+    .modifier(JarvisConfirmAlert(executor: router.executor, shown: router.sheet == .chat && router.detail == nil))
+  }
+
+  /// Back to the page the key was tapped on; the conversation and what is in the box are kept.
+  private func close() {
+    focused = false
+    router.sheet = nil
+  }
+
+  private func stopListening() {
+    guard recording else { return }
+    voice.cancel()
+    recording = false
+  }
+
+  /// This AI is not used inside the app (a subscription, the butler's link), or there is none: said where the words are
+  /// typed, with the one thing to do. The box still works.
+  private var elsewhere: some View {
+    HStack(spacing: 10) {
+      Icon(.circleAlert, size: 15).foregroundColor(Palette.text2)
+      Text(chat.ai.mode == .none
+           ? tr("还没设置 AI", "No AI set up yet")
+           : tr("\(chat.ai.shortName) 在它自己的 app 里用，发送会复制问题", "\(chat.ai.shortName) runs in its own app; Send copies the question"))
+        .font(Typo.caption).foregroundColor(Palette.text2).fixedSize(horizontal: false, vertical: true)
+      Spacer(minLength: 4)
+      if chat.ai.mode == .none {
+        Button(tr("AI 设置", "AI settings")) { router.open(page: "ai_settings") }
+          .font(.system(size: 13, weight: .semibold)).foregroundColor(Palette.text)
+          .padding(.vertical, 6).padding(.horizontal, 12)
+          .overlay(Capsule().strokeBorder(Palette.text.opacity(0.4), lineWidth: 1))
+      }
+    }
+    .padding(.horizontal, Metrics.gutter).padding(.top, 6)
+  }
+
+  /// Schedules a 2.5 s cancellable transition banner when auto-navigation passes all anti-misjump checks.
+  private func scheduleNavigate(_ nav: JarvisNavigateEvent) {
+    chat.clearPendingNavigate()
+    guard JarvisNavigationGuard.shouldAutoNavigate(
+      event: nav,
+      composerFocused: focused,
+      draftText: chat.draft,
+      isRecording: recording,
+      hasPendingConfirm: chat.hasPendingConfirm || router.executor.pendingConfirm != nil,
+      isResyncOrReplay: false
+    ) else { return }
+    cancelNavigateBanner()
+    withAnimation(.easeOut(duration: 0.2)) { navBanner = nav }
+    navTask = Task {
+      try? await Task.sleep(nanoseconds: UInt64(JarvisNavigationGuard.transitionDelay * 1_000_000_000))
+      guard !Task.isCancelled else { return }
+      let ok = JarvisNavigationGuard.shouldAutoNavigate(
+        event: nav,
+        composerFocused: focused,
+        draftText: chat.draft,
+        isRecording: recording,
+        hasPendingConfirm: chat.hasPendingConfirm || router.executor.pendingConfirm != nil,
+        isResyncOrReplay: false
+      )
+      guard ok else { cancelNavigateBanner(); return }
+      cancelNavigateBanner()
+      router.executor.navigate(nav, allowAuto: true)
+    }
+  }
+
+  private func cancelNavigateBanner() {
+    navTask?.cancel()
+    navTask = nil
+    if navBanner != nil {
+      withAnimation(.easeIn(duration: 0.15)) { navBanner = nil }
+    }
+  }
+
+  private func navigateBanner(_ nav: JarvisNavigateEvent) -> some View {
+    HStack(spacing: 8) {
+      Icon(.chevronRight, size: 15).foregroundColor(Palette.text2)
+      Text(tr("即将前往 \(nav.label)", "Opening \(nav.label)"))
+        .font(Typo.caption)
+        .foregroundColor(Palette.text)
+        .lineLimit(1)
+      Spacer(minLength: 6)
+      Button(tr("取消", "Cancel")) { cancelNavigateBanner() }
+        .font(.system(size: 12, weight: .medium))
+        .foregroundColor(Palette.text2)
+        .padding(.vertical, 5).padding(.horizontal, 10)
+        .overlay(Capsule().strokeBorder(Palette.text.opacity(0.25), lineWidth: 1))
+      Button(tr("立即前往", "Go now")) {
+        cancelNavigateBanner()
+        router.executor.navigate(nav, allowAuto: true)
+      }
+      .font(.system(size: 12, weight: .semibold))
+      .foregroundColor(Palette.onAccent)
+      .padding(.vertical, 5).padding(.horizontal, 10)
+      .background(Capsule().fill(Palette.accent))
+    }
+    .padding(.vertical, 8).padding(.horizontal, 12)
+    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Palette.inSheet))
+    .padding(.horizontal, 12).padding(.bottom, 6)
+  }
+
+  private func navigateRow(_ nav: JarvisNavigateEvent) -> some View {
+    HStack(spacing: 10) {
+      Icon(.chevronRight, size: 15).foregroundColor(Palette.text2)
+      Text(nav.label).font(Typo.caption).foregroundColor(Palette.text).lineLimit(1)
+      Spacer(minLength: 6)
+      Button(tr("立即前往", "Go now")) {
+        cancelNavigateBanner()
+        router.executor.navigate(nav, allowAuto: false)
+      }
+      .font(.system(size: 13, weight: .semibold)).foregroundColor(Palette.text)
+      .padding(.vertical, 6).padding(.horizontal, 12)
+      .overlay(Capsule().strokeBorder(Palette.text.opacity(0.75), lineWidth: 1))
+      .buttonStyle(PressScale())
+    }
+    .padding(.vertical, 10).padding(.horizontal, 12)
+    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Palette.surface))
   }
 
   /// The posture entry when no photo is sent: the message is started in the box.
@@ -94,7 +252,7 @@ struct JarvisChatView: View {
 
   private var header: some View {
     HStack(spacing: 6) {
-      roundButton(.chevronDown, tr("收起", "Close")) { dismiss() }
+      roundButton(.chevronDown, tr("收起", "Close")) { close() }
       Spacer()
       Menu {
         ForEach(chat.choices) { o in
@@ -133,11 +291,7 @@ struct JarvisChatView: View {
   }
 
   private func choose(_ o: JarvisChoice) async {
-    if let err = await chat.choose(o) { router.show(err); return }
-    if !chat.ai.inApp {   // a link / subscription AI is used outside the app: the key now goes there
-      dismiss()
-      router.show(tr("Jarvis 改用 \(chat.ai.shortName)", "Jarvis now uses \(chat.ai.shortName)"))
-    }
+    if let err = await chat.choose(o) { router.show(err) }
   }
 
   // MARK: - messages
@@ -156,6 +310,9 @@ struct JarvisChatView: View {
         .padding(.horizontal, Metrics.gutter).padding(.vertical, 10)
       }
       .scrollDismissesKeyboard(.interactively)
+      .simultaneousGesture(DragGesture(minimumDistance: 6).onChanged { _ in
+        if navBanner != nil { cancelNavigateBanner() }
+      })
       .onChange(of: chat.items) { _ in withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo(-2, anchor: .bottom) } }
       .onChange(of: chat.status) { _ in proxy.scrollTo(-2, anchor: .bottom) }
     }
@@ -166,7 +323,7 @@ struct JarvisChatView: View {
     VStack(alignment: .leading, spacing: 8) {
       ForEach(quick, id: \.self) { q in
         Button {
-          if q.photo { library = true; pendingQuick = q.text } else { chat.send(q.text) }
+          if q.photo && chat.ai.sendsHere { library = true; pendingQuick = q.text } else { router.say(q.text) }
         } label: {
           HStack(spacing: 12) {
             Icon(Self.icon(for: q), size: 18).foregroundColor(Palette.text2)
@@ -199,88 +356,14 @@ struct JarvisChatView: View {
     return .messageCircle
   }
 
-  /// A reading of today above the box: a tap puts its words into the message (nothing else is sent with it).
-  struct ContextChip: Hashable {
-    let icon: Icon.Name
-    let label: String
-    let text: String
-  }
-
-  @State private var context: [ContextChip] = []
-
-  /// Today's recovery, sleep score and strain as they are now on the phone; a reading without data has no chip.
-  static func contextChips(_ m: TodayModel) -> [ContextChip] {
-    var out: [ContextChip] = []
-    func ring(_ k: String) -> String? { m.rings.first { $0.key == k }?.value }
-    if let v = ring("recovery") { out.append(ContextChip(icon: .circleGauge, label: tr("恢复 \(v)%", "Recovery \(v)%"), text: tr("今天恢复 \(v)%", "today's recovery \(v)%"))) }
-    if let v = ring("sleep") { out.append(ContextChip(icon: .moon, label: tr("睡眠 \(v)", "Sleep \(v)"), text: tr("睡眠分 \(v)", "sleep score \(v)"))) }
-    if let v = ring("strain") { out.append(ContextChip(icon: .flame, label: tr("负荷 \(v)", "Strain \(v)"), text: tr("负荷 \(v)", "strain \(v)"))) }
-    return out
-  }
-
-  /// Adds a reading's words to the box, once.
-  static func adding(_ c: ContextChip, to draft: String) -> String {
-    let part = tr("（\(c.text)）", " (\(c.text))")
-    if draft.contains(part) { return draft }
-    return draft + part
-  }
-
-  private var contextRow: some View {
-    ScrollView(.horizontal, showsIndicators: false) {
-      HStack(spacing: 8) {
-        ForEach(context, id: \.self) { c in
-          Button {
-            chat.draft = Self.adding(c, to: chat.draft)
-            focused = true
-          } label: {
-            HStack(spacing: 5) { Icon(c.icon, size: 13); Text(c.label).font(Typo.label.monospacedDigit()) }
-              .foregroundColor(Palette.text)
-              .padding(.vertical, 7).padding(.horizontal, 11)
-              .overlay(Capsule().strokeBorder(Palette.text.opacity(0.25), lineWidth: 1))
-          }
-          .buttonStyle(PressScale())
-          .accessibilityHint(tr("把这个读数加进问题", "Adds this reading to the question"))
-        }
-      }
-      .padding(.horizontal, Metrics.gutter)
-    }
-    .padding(.vertical, 6)
-  }
-
-  private var quickRow: some View {
-    ScrollView(.horizontal, showsIndicators: false) {
-      HStack(spacing: 8) { ForEach(quick, id: \.self) { q in quickChip(q) } }.padding(.horizontal, Metrics.gutter)
-    }
-    .padding(.vertical, 6)
-  }
-
-  private func quickChip(_ q: JarvisRouter.Quick) -> some View {
-    Button {
-      if q.photo { library = true; pendingQuick = q.text } else { chat.send(q.text) }
-    } label: {
-      Text(q.text).font(.system(size: 13, weight: .medium)).foregroundColor(Palette.text)
-        .padding(.vertical, 8).padding(.horizontal, 12)
-        .overlay(Capsule().strokeBorder(Palette.text.opacity(0.3), lineWidth: 1))
-    }
-    .buttonStyle(PressScale())
-    .disabled(chat.busy)
-  }
-
   @State private var pendingQuick: String?
 
   @ViewBuilder private func row(_ it: JarvisChat.Item) -> some View {
     switch it.kind {
-    case .user(let text, let images, let voiceSeconds):
+    case .user(let text, let images):
       HStack {
         Spacer(minLength: 48)
         VStack(alignment: .trailing, spacing: 4) {
-          if let s = voiceSeconds {
-            HStack(spacing: 4) {
-              Icon(.audioLines, size: 13)
-              Text(JarvisLayer.mmss(max(1, s))).font(Typo.label.monospacedDigit())
-            }
-            .foregroundColor(Palette.text2)
-          }
           if !text.isEmpty { Text(text).font(Typo.body).foregroundColor(Palette.text).textSelection(.enabled) }
           if images > 0 && text.isEmpty { Text(tr("［图片 \(images) 张］", "[\(images) picture(s)]")).font(Typo.caption).foregroundColor(Palette.text2) }
         }
@@ -293,7 +376,10 @@ struct JarvisChatView: View {
         if !text.isEmpty { DisclaimerTag(kind: .ai) }
       }
     case .card(let c):
-      JarvisCardView(card: c, busy: chat.busy, send: { chat.send($0) }, open: { router.open(page: $0, card: $1) })
+      JarvisCardView(card: c, busy: chat.busy, send: { router.say($0) }, open: { router.open(page: $0, card: $1) },
+                     perform: { action, card in Task { _ = await router.perform(action, card: card, replayed: it.replayed) } })
+    case .navigate(let nav):
+      navigateRow(nav)
     case .confirm(let call, let approved):
       ConfirmCard(call: call, approved: approved, busy: chat.busy) { chat.confirm(call, approve: $0) }
     case .note(let text, let warn, let retry):
@@ -343,10 +429,10 @@ struct JarvisChatView: View {
 
   private var composer: some View {
     HStack(alignment: .bottom, spacing: 8) {
-      if chat.ai.vision || chat.ai.posture != .off {
+      if chat.ai.sendsHere && (chat.ai.vision || chat.ai.posture != .off) {
         Menu {
           if chat.ai.vision {
-            Button { camera = true } label: { Label(tr("拍照", "Camera"), image: Icon.Name.camera.assetName) }
+            Button { openCamera() } label: { Label(tr("拍照", "Camera"), image: Icon.Name.camera.assetName) }
             Button { library = true } label: { Label(tr("照片或视频", "Photo or video"), image: Icon.Name.image.assetName) }
           }
           if chat.ai.posture != .off {
@@ -372,7 +458,7 @@ struct JarvisChatView: View {
               .accessibilityLabel(tr("正在校对语音", "Checking the spoken words"))
           }
         }
-      if chat.draft.isEmpty && chat.attachments.isEmpty && !JarvisVoice.supportedLangs.isEmpty {
+      if chat.draft.isEmpty && chat.attachments.isEmpty && router.canTalk {
         Button { startRecording() } label: {
           Icon(.mic, size: 20).foregroundColor(Palette.text).frame(width: 40, height: 40).background(Circle().fill(Palette.inSheet))
         }
@@ -380,7 +466,7 @@ struct JarvisChatView: View {
         .disabled(chat.busy)
         .accessibilityLabel(tr("说话", "Talk"))
       } else {
-        Button { chat.sendDraft() } label: {
+        Button { router.sendDraft() } label: {
           Icon(.arrowUp, size: 20).foregroundColor(Palette.onAccent).frame(width: 40, height: 40).background(Circle().fill(Palette.accent))
         }
         .buttonStyle(PressScale())
@@ -411,6 +497,10 @@ struct JarvisChatView: View {
       .buttonStyle(PressScale())
     }
     .padding(14)
+  }
+
+  private func openCamera() {
+    if JarvisMedia.cameraBlocked() { router.show(JarvisMedia.cameraBlockedText) } else { camera = true }
   }
 
   private func startRecording() {
@@ -566,79 +656,79 @@ private struct ConsentSheet: View {
   }
 }
 
-/// 快记: the most used quick meals, water, "training done as planned" and weight; a tap sends one sentence to Jarvis
-/// (who logs it and answers with a card), weight only fills the box (jarvis-entry.js openQuick).
-struct QuickLogSheet: View {
-  @ObservedObject var chat: JarvisChat
-  @ObservedObject var router: JarvisRouter
-  @EnvironmentObject private var session: AccountSession
-  @State private var meals: [(id: Int, name: String)] = []
-  @State private var text = ""
-  @FocusState private var focused: Bool
+/// A `do` action that waits for the user's yes (JarvisActionExecutor): what will happen, to whom, in full.
+struct JarvisConfirmAlert: ViewModifier {
+  @ObservedObject var executor: JarvisActionExecutor
+  /// Only the view on top asks.
+  let shown: Bool
 
-  private struct Chip: Hashable { let label: String; let send: String?; let prefill: String? }
-
-  private var chips: [Chip] {
-    var out = meals.map { m in
-      Chip(label: m.name, send: tr("按快捷模板「\(m.name)」记一次（模板 id \(m.id)）", "Log the quick meal \"\(m.name)\" once (template id \(m.id))"), prefill: nil)
+  func body(content: Content) -> some View {
+    content.alert(
+      executor.pendingConfirm?.title ?? "",
+      isPresented: Binding(get: { shown && executor.pendingConfirm != nil }, set: { if !$0 { executor.pendingConfirm?.cancel() } }),
+      presenting: executor.pendingConfirm
+    ) { c in
+      Button(c.button) { c.approve() }
+      Button(tr("取消", "Cancel"), role: .cancel) { c.cancel() }
+    } message: { c in
+      Text(c.message)
     }
-    if session.flags.contains("water") {
-      out.append(Chip(label: tr("喝水 250 ml", "Water 250 ml"), send: tr("喝了 250 毫升水", "I drank 250 ml of water"), prefill: nil))
-    }
-    out.append(Chip(label: tr("训练按计划完成", "Training done as planned"), send: tr("今天的训练按计划完成", "Today's training is done as planned"), prefill: nil))
-    out.append(Chip(label: tr("体重", "Weight"), send: nil, prefill: tr("今天体重 ", "Weight today ")))
-    return out
   }
+}
+
+/// A short message over the page or the conversation.
+struct JarvisToast: View {
+  let text: String?
 
   var body: some View {
-    SheetContainer(title: tr("快记", "Quick log"), close: { router.sheet = nil }) {
-      VStack(alignment: .leading, spacing: 14) {
-        FlowRow(spacing: 8) {
-          ForEach(chips, id: \.self) { c in
-            Button {
-              if let s = c.send { send(s) } else if let p = c.prefill { text = p; focused = true }
-            } label: {
-              Text(c.label).font(.system(size: 14, weight: .medium)).foregroundColor(Palette.text)
-                .padding(.vertical, 9).padding(.horizontal, 14)
-                .overlay(Capsule().strokeBorder(Palette.text.opacity(0.3), lineWidth: 1))
-            }
-            .buttonStyle(PressScale())
-          }
-        }
-        HStack(spacing: 8) {
-          TextField(tr("比如：午饭一碗牛肉面", "e.g. a bowl of beef noodles for lunch"), text: $text)
-            .font(Typo.body).focused($focused)
-            .padding(.vertical, 11).padding(.horizontal, 14)
-            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Palette.inSheet))
-            .onSubmit { send(text) }
-          Button { send(text) } label: {
-            Icon(.arrowUp, size: 20).foregroundColor(Palette.onAccent).frame(width: 40, height: 40).background(Circle().fill(Palette.accent))
-          }
-          .buttonStyle(PressScale())
-          .disabled(text.trimmingCharacters(in: .whitespaces).isEmpty)
+    if let text {
+      Text(text).font(Typo.caption).foregroundColor(Palette.bg)
+        .multilineTextAlignment(.center)
+        .padding(.vertical, 10).padding(.horizontal, 16)
+        .background(Capsule().fill(Palette.text))
+        .padding(.horizontal, 24)
+        .transition(.opacity.combined(with: .move(edge: .bottom)))
+        .allowsHitTesting(false)
+    }
+  }
+}
+
+/// Loudness bars, newest on the right, one ink.
+struct Waveform: View {
+  let levels: [Double]
+  var active = true
+
+  var body: some View {
+    GeometryReader { g in
+      let n = levels.count, gap: CGFloat = 3
+      let w = max(1, (g.size.width - gap * CGFloat(n - 1)) / CGFloat(n))
+      HStack(alignment: .center, spacing: gap) {
+        ForEach(0..<n, id: \.self) { i in
+          Capsule().fill(Palette.text.opacity(active ? 1 : 0.3))
+            .frame(width: w, height: max(3, g.size.height * CGFloat(0.08 + levels[i] * 0.92)))
         }
       }
+      .frame(width: g.size.width, height: g.size.height)
+      .animation(.linear(duration: 0.05), value: levels)
     }
-    .task { await loadMeals() }
+    .accessibilityHidden(true)
+  }
+}
+
+/// Returns once the display has moved on a frame, so what was just put up is on screen.
+@MainActor
+private final class NextFrame: NSObject {
+  private let done: CheckedContinuation<Void, Never>
+  private init(_ done: CheckedContinuation<Void, Never>) { self.done = done }
+
+  static func shown() async {
+    await withCheckedContinuation { c in
+      CADisplayLink(target: NextFrame(c), selector: #selector(tick(_:))).add(to: .main, forMode: .common)   // keeps its target
+    }
   }
 
-  private func send(_ s: String) {
-    let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !t.isEmpty else { return }
-    router.sheet = nil
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-      router.present(.chat)
-      chat.send(t)
-    }
-  }
-
-  /// The three most used quick meals of the last 30 days.
-  private func loadMeals() async {
-    guard let d = try? await chat.api.data(.get(Endpoint.mealTemplates)), let v = JSONValue.parse(d) else { return }
-    let rows = (v.array ?? []).enumerated().compactMap { i, t -> (Int, String, Double, Int)? in
-      guard let id = t["id"]?.int, let n = t["name"]?.string else { return nil }
-      return (id, n, t["uses_30d"]?.double ?? 0, i)
-    }
-    meals = rows.sorted { $0.2 != $1.2 ? $0.2 > $1.2 : $0.3 < $1.3 }.prefix(3).map { (id: $0.0, name: $0.1) }
+  @objc private func tick(_ l: CADisplayLink) {
+    l.invalidate()
+    done.resume()
   }
 }

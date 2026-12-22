@@ -274,9 +274,29 @@ final class HealthSyncService: ObservableObject {
     return await round(trigger: "foreground")
   }
 
+  /// 「立即同步」 from Jarvis: the same round, answered with what really came of it.
+  func syncNowOutcome() async -> ManualSync {
+    guard attached else { return .notRun(tr("同步还没准备好，稍后再试", "Sync isn't ready yet; try again shortly")) }
+    guard !running else { return .notRun(tr("已经有一次同步在进行", "A sync is already running")) }
+    _ = await syncNow()
+    var f = ManualSync.Facts()
+    f.permission = permission
+    f.consentRequired = consentRequired
+    f.serverProblem = serverProblem
+    f.engineActive = info?.engineActive ?? false
+    f.stop = roundStop
+    f.rawStop = rawStop
+    f.rawReadProblem = rawReadProblem
+    f.behind = result.problems.filter { $0.reason == .notSynced }.map(\.label)
+    return ManualSync.of(f)
+  }
+  /// How the engine's part of the last round stopped (nil = it finished, or did not run).
+  private var roundStop: String?
+
   @discardableResult
   private func round(trigger: String) async -> String? {
     running = true
+    roundStop = nil
     defer { running = false }
     await refreshPermission()
     guard let i = await refreshInfo() else {
@@ -298,6 +318,7 @@ final class HealthSyncService: ObservableObject {
     if i.engineActive {
       let m = await HealthSyncBridge.Engine.run(engineArgs(i), trigger: trigger)
       let stop = m["stop"] as? String
+      roundStop = stop
       lastSkipped = Set(((m["skipped"] as? [String: Any]) ?? [:]).values.compactMap { $0 as? String })
       let samples = (m["samples"] as? NSNumber)?.intValue ?? 0
       let types = (m["uploaded"] as? [Any])?.count ?? 0

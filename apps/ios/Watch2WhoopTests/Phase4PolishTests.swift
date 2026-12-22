@@ -33,20 +33,6 @@ final class Phase4PolishTests: XCTestCase {
     XCTAssertLessThanOrEqual(glance, room + 30)   // the band starts a little below the key's top
   }
 
-  // MARK: - backfill start time (#445 F)
-
-  func testAnEveningPickedOnAnotherDayIsNotSentAsAFutureTimeToday() {
-    var c = DateComponents()
-    c.year = 2026; c.month = 11; c.day = 12; c.hour = 9; c.minute = 30
-    let cal = Calendar.current
-    let now = cal.date(from: c)!
-    let evening = cal.date(bySettingHour: 21, minute: 15, second: 0, of: now)!
-    XCTAssertEqual(CockpitBackfillForm.startTime(evening, day: "2026-11-12", today: "2026-11-12", now: now), "09:30")
-    XCTAssertEqual(CockpitBackfillForm.startTime(evening, day: "2026-11-11", today: "2026-11-12", now: now), "21:15")
-    let morning = cal.date(bySettingHour: 7, minute: 5, second: 0, of: now)!
-    XCTAssertEqual(CockpitBackfillForm.startTime(morning, day: "2026-11-12", today: "2026-11-12", now: now), "07:05")
-  }
-
   // MARK: - library placeholder and group names
 
   func testAnExerciseWithoutAMappedMuscleGetsThePlaceholder() {

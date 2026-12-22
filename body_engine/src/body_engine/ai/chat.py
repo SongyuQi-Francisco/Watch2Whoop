@@ -57,6 +57,7 @@ from ..assistant.tools import TOOLS, TOOLS_BY_NAME, run_tool
 from ..assistant.tools import _audit as run_audit
 from ..dl_app import APP
 from ..i18n import L, is_en
+from ..friends import tools as friend_tools
 from ..toolspec import fill_defaults
 from ..training import card_tools
 from . import adapters, capabilities, cards, catalog, choice, context, crypto, fallback, handover, naming, parity, posture, prompt, providers, scope_guard, web
@@ -397,7 +398,7 @@ def _summary(name: str, args: dict) -> str:
 def _pending_payload(conn, user_id: int, message_id: int) -> list[dict]:
     rows = conn.execute("""SELECT id, tool, args FROM ai_tool_calls WHERE message_id = %s AND user_id = %s
                            AND status = 'pending' ORDER BY id""", (message_id, user_id)).fetchall()
-    return [{"call_id": r["id"], "tool": r["tool"], "args": r["args"], "summary": _summary(r["tool"], r["args"])}
+    return [{"call_id": r["id"], "tool": r["tool"], "args": r["args"], "summary": friend_tools.confirm_text(conn, user_id, r["tool"], r["args"] or {}) or _summary(r["tool"], r["args"])}
             for r in rows]
 
 

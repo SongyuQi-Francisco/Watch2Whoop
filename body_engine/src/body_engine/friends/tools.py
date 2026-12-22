@@ -8,6 +8,7 @@ explicit confirmation (`confirm=True`) and enforce membership/ownership checks i
 from __future__ import annotations
 
 from .. import auth
+from ..i18n import L
 from ..rollout import flags
 from ..toolspec import nullable, schema
 from . import cards as friend_cards, feed, leaderboard, params as FP, store as friends_store
@@ -97,8 +98,30 @@ def _comment_post(conn, uid: int, a: dict) -> dict:
     viewer_id = _self_only(uid, a)
     flags.guard(conn, viewer_id, auth.CIRCLES_FLAG)
     flags.guard(conn, viewer_id, FP.FEED_FLAG)
+    # one request, one comment: the model asking twice, or the app's own button before it, must not post it again
+    if (same := _run_friends(feed.same_comment, conn, viewer_id, int(a["post_id"]), a["text"])) is not None:
+        return {"post_id": int(a["post_id"]), "comment_id": same["id"], "body": same["body"], "already_posted": True}
     res = _run_friends(feed.add_comment, conn, viewer_id, int(a["post_id"]), a["text"])
     return {"post_id": int(a["post_id"]), "comment_id": res["id"], "body": res["body"]}
+
+
+def confirm_text(conn, viewer_id: int, name: str, args: dict) -> str | None:
+    """What the user says yes to before a like or a comment goes out: whose post (author, day, title) and the whole comment as
+    it will be published. None for every other tool (ai/chat._summary words those)."""
+    if name not in ("like_circle_post", "comment_circle_post"):
+        return None
+    try:
+        post = feed.target(conn, viewer_id, int(args["post_id"]))
+    except (friends_store.FriendsError, KeyError, TypeError, ValueError):
+        post = L("找不到这条动态，确认了也不会执行", "this post can't be found, so nothing will happen")
+    if name == "like_circle_post":
+        return L(f"点赞（圈子里的人看得到）：{post}", f"Like (people in the circle can see it): {post}")
+    text = str(args.get("text") or "")
+    try:
+        text = feed.clean_comment(text)
+    except friends_store.FriendsError:
+        pass   # refused when it runs, with the reason; shown as it is
+    return L(f"发表评论（圈子里的人看得到）：{post}\n「{text}」", f"Post a comment (people in the circle can see it): {post}\n“{text}”")
 
 
 def _resolve_member_circle(conn, uid: int, circle_ref: str) -> dict:

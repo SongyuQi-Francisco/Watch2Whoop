@@ -64,6 +64,9 @@ final class APIClientTests: XCTestCase {
     XCTAssertEqual(r.value(forHTTPHeaderField: "Authorization"), "Bearer example-token")
     XCTAssertNotNil(r.value(forHTTPHeaderField: "X-Body-Lang"))
     XCTAssertNotNil(r.value(forHTTPHeaderField: "X-App-Version"))
+    XCTAssertNotNil(r.value(forHTTPHeaderField: "X-App-Build"))
+    XCTAssertEqual(r.value(forHTTPHeaderField: "X-App-Client"), "ios-native")
+    XCTAssertEqual(r.value(forHTTPHeaderField: "X-App-Capabilities"), APIClient.appCapabilities)
   }
 
   func test401TellsTheAppAndIsNotRetried() async {

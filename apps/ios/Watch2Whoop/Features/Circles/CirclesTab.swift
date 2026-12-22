@@ -94,6 +94,20 @@ private struct CirclesScreen: View {
       }
     }
     .onChange(of: app.route) { take($0, settled: settled, tab: tab) }
+    .onReceive(JarvisPageLink.shared.$circle) { dest in
+      guard dest != nil else { return }
+      DispatchQueue.main.async {
+        guard let d = JarvisPageLink.shared.circle else { return }
+        JarvisPageLink.shared.circle = nil
+        if let cid = d.circleId { store.select(cid) }
+        if d.openFeed || d.postId != nil {
+          if d.postId != nil { store.select(nil) }
+          store.setMode(.feed)
+          if let post = d.postId { store.focusPost = post }
+          Task { await store.refreshFeed() }
+        }
+      }
+    }
     // the new value as an argument: inside these closures the view's own `settled` is still the old one
     .onChange(of: settled) { on in take(app.route, settled: on, tab: tab); askPush(settled: on, tab: tab) }
     .onChange(of: tab) { t in take(app.route, settled: settled, tab: t); askPush(settled: settled, tab: t) }

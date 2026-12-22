@@ -217,10 +217,16 @@ final class TodayStore: ObservableObject {
   /// has not stored yet (negative id, package `rules` primary) carries its status with the next `reminders` upload.
   func setReminder(_ id: Int, status: String) {
     guard let session else { return }
+    Self.setReminder(id, status: status, in: session, date: date, userToday: userToday)
+  }
+
+  /// Shared reminder status updater used by Today reminders UI and Jarvis `reminder.dismiss`.
+  static func setReminder(_ id: Int, status: String, in session: AccountSession, date: String? = nil, userToday: String? = nil) {
     RulesStage.setStatus(session.db, id: id, status: status)
     if id < 0 { return }
     let key = date.map(DocKey.today) ?? DocKey.todayCurrent
-    for k in Set([key, DocKey.todayCurrent, userToday.map(DocKey.today) ?? key]) {
+    let todayKey = userToday ?? (try? session.db.doc(DocKey.todayCurrent)).flatMap(TodaySnapshot.dateOf)
+    for k in Set([key, DocKey.todayCurrent, todayKey.map(DocKey.today) ?? key]) {
       guard let rec = try? session.db.doc(k), var json = rec.json, var list = json["reminders"] as? [[String: Any]] else { continue }
       if status == "dismissed" { list.removeAll { ($0["id"] as? NSNumber)?.intValue == id } }
       else { for i in list.indices where (list[i]["id"] as? NSNumber)?.intValue == id { list[i]["status"] = status } }
