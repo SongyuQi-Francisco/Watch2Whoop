@@ -102,7 +102,7 @@ struct AddPostView: View {
         if !flow.posts.isEmpty { progress }
         if !flow.room {   // the limit stops new posts, not the ones that wait
           if flow.canStart { start }
-          ImportNote(text: tr("一次导入最多 \(flow.limits.maxItems) 条，这次已经满了。", "An import takes at most \(flow.limits.maxItems) posts, and this one is full."))
+          ImportNote(text: tr("一次导入最多 \(flow.limits.maxItems) 条，这次已经满了。处理完这里的帖子和草稿，就能再加新的。", "An import takes at most \(flow.limits.maxItems) posts, and this one is full. Once its posts and drafts are dealt with, new ones can be added."))
         }
         if !flow.earlier.isEmpty { earlier }
         if flow.room { compose }
@@ -145,7 +145,7 @@ struct AddPostView: View {
         PostThumb(cover: p.cover, video: p.media.isVideo)
         VStack(alignment: .leading, spacing: 2) {
           Text(p.name).font(Typo.body).foregroundColor(Palette.text).lineLimit(1)
-          Text(p.media.name).font(Typo.caption).foregroundColor(Palette.text2).lineLimit(1)
+          if let detail = p.detail { Text(detail).font(Typo.caption).foregroundColor(Palette.text2).lineLimit(1) }
         }
         Spacer(minLength: 4)
         stageMark(p)
@@ -240,6 +240,7 @@ struct AddPostView: View {
       if flow.held == nil { Banner(text: r.message ?? tr("先在「我 → AI 设置」里接入你自己的 AI", "Set up your own AI in Me → AI settings first"), tone: .mid) }
     } else {
       ImportNote(text: ImportReader.note(flow.reader))
+      if flow.edited, flow.held == nil { ImportNote(text: tr("它的设置可能改过，确认后再开始。", "Its settings may have changed; check before you start."), tone: .mid) }
     }
     PrimaryButton(title: tr("开始识别", "Start reading"), busy: loading) { submit(start: true) }
   }
@@ -395,6 +396,8 @@ struct ImportDraftView: View {
   @State private var draft: ImportDraft?
   @State private var title = ""
   @State private var failed: String?
+  /// It is not a draft any more, and why: nothing to try again.
+  @State private var gone: String?
   @State private var busy = false
   @State private var asking = false
 
@@ -402,6 +405,8 @@ struct ImportDraftView: View {
     TrainingPage(nav: nav, title: tr("确认草稿", "Check the draft")) {
       if let d = draft {
         content(d)
+      } else if let gone {
+        ImportNote(text: gone)
       } else if let failed {
         RetryNote(text: failed, retry: { Task { await load() } })
       } else {
@@ -509,12 +514,14 @@ struct ImportDraftView: View {
   private func load() async {
     failed = nil
     guard let batch = flow.batch else {
-      failed = tr("这次导入已经结束了", "This import is over")
+      gone = tr("这次导入已经结束了", "This import is over")
       return
     }
     do {
       guard let d = try await nav.store.importDraft(batch.id, itemId) else {
-        failed = tr("暂无", "None")
+        await flow.refresh()   // kept or dropped elsewhere: it leaves the list too
+        guard flow.batch?.item(itemId)?.status != "draft" else { throw APIError.decoding("item") }
+        gone = flow.batch == nil ? tr("这次导入已经结束了", "This import is over") : tr("这份草稿已经处理过了", "This draft was dealt with already")
         return
       }
       draft = d
@@ -525,7 +532,11 @@ struct ImportDraftView: View {
   }
 
   private func keep() {
-    guard let current = draft, let batch = flow.batch else { return }
+    guard let current = draft else { return }
+    guard let batch = flow.batch else {
+      nav.say(Toast(tr("这次导入已经结束了", "This import is over")))
+      return
+    }
     let name = title.trimmingCharacters(in: .whitespaces)
     guard !name.isEmpty else {
       nav.say(Toast(tr("先给组合起个名字", "Give the combo a name first")))
@@ -646,7 +657,10 @@ struct ImportRowEditView: View {
       nav.say(Toast(tr("训练组合至少留一个动作", "The training phase needs at least one exercise")))
       return
     }
-    guard let batch = flow.batch else { return }
+    guard let batch = flow.batch else {
+      nav.say(Toast(tr("这次导入已经结束了", "This import is over")))
+      return
+    }
     busy = true
     Task {
       do {

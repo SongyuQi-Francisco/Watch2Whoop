@@ -136,7 +136,10 @@ def create(conn: psycopg.Connection, uid: int, a: dict) -> dict:
     platform = row["platform"] if row else creators._platform(a.get("platform"))
     if row is None:
         row = creators.find(conn, uid, name, platform)
-    n = conn.execute("SELECT count(*) AS n FROM training_card_imports WHERE user_id = %s AND state = 'open'", (uid,)).fetchone()["n"]
+    n = _open_count(conn, uid)
+    if n >= P.CARD_IMPORT_MAX_OPEN:
+        _close_spent(conn, uid)
+        n = _open_count(conn, uid)
     if n >= P.CARD_IMPORT_MAX_OPEN:
         raise ValueError(L(f"还有 {n} 次导入没有确认或放弃，先处理完", f"{n} imports are still open; confirm or discard them first"))
     b = conn.execute(
@@ -147,6 +150,22 @@ def create(conn: psycopg.Connection, uid: int, a: dict) -> dict:
 
 def _close(conn: psycopg.Connection, uid: int, import_id: int) -> None:
     conn.execute("UPDATE training_card_imports SET state = 'closed', closed_at = now() WHERE id = %s AND user_id = %s", (import_id, uid))
+
+
+def _open_count(conn: psycopg.Connection, uid: int) -> int:
+    return conn.execute("SELECT count(*) AS n FROM training_card_imports WHERE user_id = %s AND state = 'open'", (uid,)).fetchone()["n"]
+
+
+def _close_spent(conn: psycopg.Connection, uid: int) -> None:
+    """Close the open batches that took all their posts and have no draft and nothing being read: nothing can be added,
+    confirmed or discarded there. One with room left stays, whatever is in it: another phone may be adding to it."""
+    spent = """SELECT i.import_id AS id FROM training_card_import_items i JOIN training_card_imports b ON b.id = i.import_id
+               WHERE b.user_id = %s AND b.state = 'open' AND (%s::bigint IS NULL OR b.id = %s) GROUP BY i.import_id
+               HAVING count(*) >= %s AND NOT bool_or(i.status IN ('draft', 'reading')) ORDER BY 1"""
+    for r in conn.execute(spent, (uid, None, None, P.CARD_IMPORT_MAX_ITEMS)).fetchall():
+        _batch_row(conn, uid, r["id"], lock=True)   # then looked at again: a query sees what was committed before it started
+        if conn.execute(spent, (uid, r["id"], r["id"], P.CARD_IMPORT_MAX_ITEMS)).fetchone():
+            _close(conn, uid, r["id"])
 
 
 def discard(conn: psycopg.Connection, uid: int, import_id) -> dict:

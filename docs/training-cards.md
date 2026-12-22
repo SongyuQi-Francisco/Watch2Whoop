@@ -322,6 +322,12 @@ is cut; one that does not play, or a range that is not all inside the video, cou
 Limits (`training/params.py` `CARD_IMPORT_*`): 20 posts a batch, 3 open batches, 8 frames a post. One turn at a time: a
 second post while one is being read answers 409 `busy` (the phone shows it on that post).
 
+A batch closes when a confirmation leaves no draft and nothing being read, or when it is discarded as a whole; dropping its
+last draft leaves it open, for the next post. One that took all its posts and has no draft and nothing being read is **over**
+all the same: the app opens a new batch instead of taking it up again, and when the limit of open batches is reached,
+opening one first closes those (each locked, then looked at again). A batch with room left is never closed that way, even
+with nothing to confirm in it: another phone may be sending it a post.
+
 ### Which AI reads a post
 **One the user set up themselves**, the one picked in 我 → AI 设置 (`ai/choice.py`), never the built-in Jarvis: a post is a
 creator's pictures and words, and the user is told it goes to their own AI on their own bill. `card_imports.reader` decides
@@ -389,10 +395,10 @@ HTTP under `/v1/users/{user}/training` (self-only; 404 while `training_cards` or
 | `POST /creators/{id}/checked` | "I looked": the reminder starts over |
 | `GET / POST /card-imports` | open batches / open one |
 | `POST /card-imports/link` | a pasted link: its platform, and the page's title and text where the web rule allows reading it |
-| `GET / DELETE /card-imports/{id}` | a batch with its items and counts / discard what is not saved yet |
+| `GET / DELETE /card-imports/{id}` | `{"import": …}`: a batch with its items and counts / discard what is not saved yet |
 | `POST /card-imports/{id}/items` | one post: frame sheets or pictures (+ `source_url`, `duration_sec`, `transcript`, `page_text`, `ai`) in, the item in `reading` out |
-| `GET / PUT / DELETE /card-imports/{id}/items/{item}` | a draft in full / correct it / drop it |
-| `POST /card-imports/{id}/confirm` | drafts → cards, each once; answers `saved` and `kept` (with reasons) |
+| `GET / PUT / DELETE /card-imports/{id}/items/{item}` | a draft in full / correct it (both `{"item": …}`) / drop it (`{"import": …}`, the batch as it is then) |
+| `POST /card-imports/{id}/confirm` | drafts → cards, each once; answers `import` (the batch as it is then), `saved` and `kept` (with reasons) |
 
 AI tools (group `training_cards`): `get_followed_creators` (read) and `save_followed_creator` (add, change, or
 `checked=true`). Removing a creator is done on the screen, not by the AI. An MCP client (an external AI) can already make
@@ -425,7 +431,7 @@ tests). The creators are fictional and every value is a made-up example.
 | ![reminder](images/training-cards/26-reminder-zh.png) | ![dark](images/training-cards/27-draft-zh-dark.png) | ![add en](images/training-cards/28-add-post-en-light.png) | ![draft en](images/training-cards/29-draft-en-light.png) |
 
 **Built** (`apps/ios/Watch2Whoop/Features/Record/CardImport{Models,Media,Flow,Views}.swift`, tests
-`CardImportTests.swift`): the due mark on 跟练 and 「添加博主」 (`TrainingSheet.addCreator`), the creator's page (编辑 /
+`CardImportTests.swift`, `CardImportReturnTests.swift`): the due mark on 跟练 and 「添加博主」 (`TrainingSheet.addCreator`), the creator's page (编辑 /
 关注, the due banner, 导入新帖子, 去主页看看, 看过了，没有新的), 导入帖子 (`AddPostView`), 确认草稿 (`ImportDraftView`), one
 exercise of a draft or a superset as a whole (`ImportRowEditView`: sets, reps, rest, the clip's start and end as m:ss, remove) and the creator's
 form (`CreatorEditView`).
@@ -436,6 +442,14 @@ form (`CreatorEditView`).
 - Reading is not a page of its own: each post is a row of 「这次导入」 on the same page, with its steps (frames, voice-over
   to text, the AI) shown under it while it is read, then 草稿 (opens the draft), 没认出来 with the reason, or 已存成组合.
   The posts waiting are the rows below it, so there is no "Next: n posts" line.
+- The lists follow the server. Keeping or dropping a draft shows the batch of that very answer, so the draft leaves the list
+  without another request; an answer that was asked for earlier and still has it as a draft does not bring it back. When the
+  answer is lost, the phone asks what became of the draft before it says that it failed. A page opened on a draft that was
+  decided on another phone says so and offers no retry. An answer the app cannot read is shown as an error on the post.
+- The page names the AI with its model. When its settings were saved again since (the same name, another `key`), it says that
+  they may have changed, before the tap and as the reason when posts wait for a new one.
+- An exercise in both the warm-up and the training has one clip on the phone: the training's seconds, or the warm-up's when
+  the training has none. The card keeps the seconds of each.
 - A post that was handed over keeps being read when the sheet closes; its draft then shows under 「之前识别好的草稿」 the
   next time 导入帖子 is opened for that creator (without the saved copy, so its combo is kept without clips and says so).
 - Above 开始识别 the page says which AI the frames and the text go to and that it is on the user's own account; with no AI

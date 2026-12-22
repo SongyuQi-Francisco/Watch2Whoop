@@ -395,7 +395,8 @@ final class CardImportTests: XCTestCase {
   func testThePageSaysWhichAIGetsThePostAndOnWhoseBill() throws {
     let limits = try XCTUnwrap(ImportLimits.parse(json(#"{"max_items": 20, "ai": {"ready": true, "key": "p:7", "name": "Example AI", "model": "m-1", "sees": true}}"#)))
     let own = try XCTUnwrap(limits.reader)
-    XCTAssertEqual(own, ImportReader(ready: true, key: "p:7", name: "Example AI", sees: true, message: nil))
+    XCTAssertEqual(own, ImportReader(ready: true, key: "p:7", name: "Example AI", model: "m-1", sees: true, message: nil))
+    XCTAssertTrue(ImportReader.note(own).contains("m-1"))
     XCTAssertTrue(ImportReader.note(own).contains("Example AI"))
     let unsure = try XCTUnwrap(ImportReader.parse(json(#"{"ready": true, "key": "p:8", "name": "Example AI", "sees": null}"#)))
     XCTAssertNil(unsure.sees)
@@ -405,6 +406,16 @@ final class CardImportTests: XCTestCase {
     XCTAssertEqual(none.message, "set one up")
     XCTAssertNil(try XCTUnwrap(ImportLimits.parse(json(#"{"max_items": 20}"#))).reader, "a server that does not say")
     XCTAssertFalse(ImportReader.note(nil).isEmpty)
+  }
+
+  func testAPostWithoutALinkIsNamedOnce() {
+    let video = CardImportFlow.Media.video(ImportedFile(URL(fileURLWithPath: "/dev/null")), seconds: 6)
+    let bare = CardImportFlow.Post(link: nil, pageText: nil, media: video)
+    XCTAssertEqual(bare.name, video.name)
+    XCTAssertNil(bare.detail, "it would say the same again")
+    let linked = CardImportFlow.Post(link: "https://example.org/post/1", pageText: nil, media: video)
+    XCTAssertNotEqual(linked.name, video.name)
+    XCTAssertEqual(linked.detail, video.name)
   }
 
   func testOnlyAPostThatWasNotRecognisedHasFailed() {
@@ -433,7 +444,7 @@ final class CardImportTests: XCTestCase {
       }
       if path == TrainingCardAPI.follow { return .init(status: 200, body: #"{"creators": [], "mine": [], "platforms": [], "import": {"max_items": 20, "ai": \#(ai())}}"#) }
       if path == CardImportAPI.batch(3) {
-        return .init(status: 200, body: #"{"id": 3, "creator": "Creator A", "platform": "", "state": "open", "max_items": 20, "items": [{"id": 9, "position": 1, "source_kind": "image_text", "label": "", "status": "draft", "title": "Push day"}]}"#)
+        return .init(status: 200, body: #"{"import": {"id": 3, "creator": "Creator A", "platform": "", "state": "open", "max_items": 20, "items": [{"id": 9, "position": 1, "source_kind": "image_text", "label": "", "status": "draft", "title": "Push day"}]}}"#)
       }
       return .init(status: 404)
     }
@@ -548,6 +559,42 @@ final class CardImportTests: XCTestCase {
     f.run()
     try await until("draft") { f.posts.first?.stage == .draft }
     XCTAssertEqual(try sent().map(ai), ["p:7"])
+  }
+
+  /// The same AI by its name with other settings: naming it alone would not say why it is asked again.
+  @MainActor func testAnAIOfTheSameNameSaysThatItsSettingsMayHaveChanged() async throws {
+    let changed = #"{"ready": true, "key": "p:7:2", "name": "Example AI", "model": "m-2", "sees": true}"#
+    var now = Self.ownAI
+    let f = try flow(shown: Self.ownAI, now: { now }, post: Self.read)
+    defer { StubProtocol.reset([]) }
+    await f.resume()
+    XCTAssertFalse(f.edited)
+
+    // seen before the tap: the page says it, the tap is the consent
+    now = changed
+    await f.resume()
+    XCTAssertTrue(f.edited)
+    add(f)
+    f.run()
+    XCTAssertFalse(f.edited)
+    try await until("draft") { f.posts.first?.stage == .draft }
+    XCTAssertEqual(try sent().map(ai), ["p:7:2"])
+
+    // seen after the tap: the post waits, and the reason is the settings
+    let g = try flow(shown: Self.ownAI, now: { now }, post: .init(status: 409, body: #"{"detail": {"code": "import_ai_changed", "message": "from the server"}}"#))
+    add(g)
+    add(g)
+    g.run()
+    try await until("the run is over") { !g.started }
+    XCTAssertEqual(g.held, "from the server")
+    now = Self.ownAI
+    await g.resume()
+    XCTAssertTrue(g.held?.contains(tr("设置可能改过", "may have changed")) == true, String(describing: g.held))
+    now = Self.otherAI
+    await g.resume()
+    XCTAssertTrue(g.held?.contains("Other AI") == true)
+    XCTAssertFalse(g.edited)
+    XCTAssertFalse(g.held?.contains(tr("设置可能改过", "may have changed")) == true, "another AI is named, as before")
   }
 
   /// Two posts, and the AI changes while the first is being read: the second goes only after the user saw the new one.

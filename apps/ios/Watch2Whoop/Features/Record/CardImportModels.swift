@@ -72,6 +72,7 @@ struct ImportReader: Equatable {
   /// Goes back with a post: the server asks again when another AI is in use by then.
   var key: String?
   var name: String
+  var model: String? = nil
   /// nil = depends on the model (an OpenAI-compatible endpoint).
   var sees: Bool?
   var message: String?
@@ -79,7 +80,16 @@ struct ImportReader: Equatable {
   static func parse(_ v: Any?) -> ImportReader? {
     guard let j = v as? [String: Any], let ready = j["ready"] as? Bool else { return nil }
     return ImportReader(ready: ready, key: j["key"] as? String, name: j["name"] as? String ?? tr("你的 AI", "your AI"),
-                        sees: j["sees"] as? Bool, message: j["message"] as? String)
+                        model: (j["model"] as? String).flatMap { $0.isEmpty ? nil : $0 }, sees: j["sees"] as? Bool, message: j["message"] as? String)
+  }
+
+  /// "Example AI · m-1".
+  var label: String { model.map { $0 == name ? name : "\(name) · \($0)" } ?? name }
+
+  /// The same AI by its name, with settings saved since `was` (another model, address, account …): the server's key changed.
+  func edited(since was: ImportReader?) -> Bool {
+    guard let was, was.ready, ready else { return false }
+    return was.name == name && was.key != key
   }
 
   /// What leaves the phone, to whom and on whose bill, before anything is sent. A server that does not say yet which AI: nil.
@@ -87,7 +97,7 @@ struct ImportReader: Equatable {
     guard let r, r.ready else {
       return tr("识别时，截图和转出的文字会发给你在「我 → AI 设置」里用的 AI。", "To be read, the frames and the text go to the AI you use in Me → AI settings.")
     }
-    let base = tr("识别时，截图和转出的文字会发给你自己的 AI「\(r.name)」，费用算在你自己的账户里。", "To be read, the frames and the text go to your own AI, “\(r.name)”, on your own account's bill.")
+    let base = tr("识别时，截图和转出的文字会发给你自己的 AI「\(r.label)」，费用算在你自己的账户里。", "To be read, the frames and the text go to your own AI, “\(r.label)”, on your own account's bill.")
     return r.sees == nil ? base + tr("它能不能看图要看你选的模型。", " Whether it can read pictures depends on its model.") : base
   }
 }
@@ -261,12 +271,18 @@ struct ImportBatch: Equatable, Identifiable {
   var creator: String
   var creatorId: Int?
   var platformName: String
-  /// open, confirmed, discarded.
+  /// open or closed.
   var state: String
   var items: [ImportItem]
   var canConfirm: Bool
 
   func item(_ id: Int) -> ImportItem? { items.first { $0.id == id } }
+
+  /// Nothing can be done with it any more: closed, or it holds as many posts as an import takes (`max`; the server counts
+  /// the kept, dropped and unread ones too) and none of them is a draft or still being read.
+  func over(max: Int) -> Bool {
+    state != "open" || (items.count >= max && !items.contains { $0.status == "draft" || $0.status == "reading" })
+  }
 
   static func parse(_ j: [String: Any]?) -> ImportBatch? {
     guard let j, let id = (j["id"] as? NSNumber)?.intValue else { return nil }
@@ -275,7 +291,7 @@ struct ImportBatch: Equatable, Identifiable {
                        items: ((j["items"] as? [[String: Any]]) ?? []).compactMap(ImportItem.parse), canConfirm: (j["can_confirm"] as? Bool) ?? false)
   }
 
-  /// `{"import": batch}` (a new import).
+  /// `{"import": batch}`: every answer about one import (new, asked for, a draft kept or dropped).
   static func wrapped(_ j: [String: Any]?) -> ImportBatch? { parse(j?["import"] as? [String: Any]) }
 
   /// The open imports of a list (`GET /training/card-imports`).

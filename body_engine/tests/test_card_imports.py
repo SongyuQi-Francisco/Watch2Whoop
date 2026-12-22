@@ -537,6 +537,68 @@ def test_a_post_by_its_link_keeps_the_link_and_the_clip_seconds(client, world, c
     assert who["card_count"] == 1 and who["follow"]["last_imported_at"] and not who["follow"]["due"]
 
 
+def test_a_full_import_with_nothing_left_makes_room_and_no_other(client, world, conn, monkeypatch):
+    """Dropping a draft never closes its import: one that took all its posts and has nothing left must not keep the user from
+    opening the next. One with room left stays open for it, also while another phone is adding the last post to it."""
+    import threading
+    ids, tok = world
+    uid = ids["A"]
+    monkeypatch.setattr(P, "CARD_IMPORT_MAX_ITEMS", 2)
+    unread = [{"text": "这条不是训练内容。"}]
+    opened = lambda creator: client.post(f"{BASE}/card-imports", headers=H(tok["A"]), json={"creator": creator, "platform": "douyin"})   # noqa: E731
+    got = lambda i: client.get(f"{BASE}/card-imports/{i}", headers=H(tok["A"])).json()["import"]   # noqa: E731
+
+    full = new_import(client, tok["A"], "示例博主 M1")
+    d = turn(client, tok["A"], full, [propose(card("满一（示例）")), {"text": "好"}])
+    turn(client, tok["A"], full, unread)
+    waits = opened("示例博主 M2").json()["import"]["id"]   # full too, with a draft the user still has to decide on
+    turn(client, tok["A"], waits, [propose(card("满二（示例）")), {"text": "好"}])
+    turn(client, tok["A"], waits, unread)
+    room = opened("示例博主 M3").json()["import"]["id"]
+    assert turn(client, tok["A"], room, unread)["status"] == "failed"
+    assert opened("示例博主 M4").status_code == 422, "nothing to close: the first still has its draft"
+    out = client.delete(f"{BASE}/card-imports/{full}/items/{d['id']}", headers=H(tok["A"])).json()["import"]
+    assert (out["state"], out["counts"]["discarded"], out["counts"]["draft"]) == ("open", 1, 0)
+
+    # another phone is sending the last post of the third import: it holds that import and has not committed
+    conn.rollback()
+    _, late = card_imports.add_item(conn, uid, room, "video", None, 2)
+    answers = []
+    other = threading.Thread(target=lambda: answers.append(opened("示例博主 M4")))
+    other.start()
+    other.join(10)
+    waited = other.is_alive()
+    conn.commit()
+    other.join(30)
+    assert not waited, "the import in use is not touched, so nothing waits for it"
+    assert answers[0].status_code == 200, answers[0].text
+    assert [got(i)["state"] for i in (full, waits, room, answers[0].json()["import"]["id"])] == ["closed", "open", "open", "open"]
+    assert next(i for i in got(room)["items"] if i["id"] == late["id"])["status"] == "reading"
+    card_imports.settle(conn, uid, late["id"], None, said="示例")   # and its turn ends as usual
+    conn.commit()
+    assert opened("示例博主 M5").status_code == 200, "now the third is full with nothing left"
+    assert got(room)["state"] == "closed"
+    assert opened("示例博主 M6").status_code == 422, "a draft and two without a post yet: the limit stays"
+    assert got(waits)["state"] == "open"
+    monkeypatch.setattr(P, "CARD_IMPORT_MAX_ITEMS", 20)
+    new_import(client, tok["A"])   # closes what is left
+
+
+def test_an_exercise_in_both_phases_keeps_the_seconds_of_each(client, world, conn):
+    ids, tok = world
+    iid = new_import(client, tok["A"])
+    one = turn(client, tok["A"], iid, [propose(card("两段（示例）", warmup=[{"exercise": "machine_chest_press", "sets": 1, "clip_start_sec": 2, "clip_end_sec": 6}],
+                                                    main=[{"exercise": "cable_face_pull", "sets": 3, "clip_start_sec": 30, "clip_end_sec": 44},
+                                                          {"exercise": "machine_chest_press", "sets": 4, "clip_start_sec": 12, "clip_end_sec": 25}])),
+                                       {"text": "好"}], duration_sec=95)
+    out = client.post(f"{BASE}/card-imports/{iid}/confirm", headers=H(tok["A"]), json={"item_ids": [one["id"]]}).json()
+    assert out["import"]["state"] == "closed"
+    saved = client.get(f"{BASE}/cards/{out['saved'][0]['card_id']}", headers=H(tok["A"])).json()["card"]
+    marks = lambda phase: [(x["exercise"], x["clip_start_sec"], x["clip_end_sec"]) for x in saved[phase]]   # noqa: E731
+    assert marks("warmup") == [("machine_chest_press", 2, 6)]
+    assert marks("main") == [("cable_face_pull", 30, 44), ("machine_chest_press", 12, 25)]
+
+
 # ---------------------------------------------------------------- what an import turn may do, and which AI gets the frames
 def ordinary(client, token, script, **body):
     """One message typed to Jarvis (not an import), run to its end."""

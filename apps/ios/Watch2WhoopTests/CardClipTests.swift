@@ -287,13 +287,14 @@ final class CardClipTests: XCTestCase {
     let item = #"{"id": 9, "position": 1, "source_kind": "video", "label": "", "status": "draft", "title": "Push day"}"#
     let batch = #"{"id": 3, "creator": "Creator A", "platform": "", "state": "open", "max_items": 20, "items": [\#(item)]}"#
     let id = cardId
+    let over = batch.replacingOccurrences(of: #""state": "open""#, with: #""state": "closed""#).replacingOccurrences(of: #""status": "draft""#, with: #""status": "saved", "card_id": \#(id)"#)
     StubProtocol.reset([])
     StubProtocol.route = { r in
       switch r.url?.path ?? "" {
       case CardImportAPI.items(3): return .init(status: 200, body: #"{"item": \#(item)}"#)
       case CardImportAPI.imports: return .init(status: 200, body: #"{"imports": [\#(batch)]}"#)
-      case CardImportAPI.batch(3): return .init(status: 200, body: batch)
-      case CardImportAPI.confirm(3): return .init(status: 200, body: #"{"saved": [{"item_id": 9, "card_id": \#(id)}], "kept": []}"#)
+      case CardImportAPI.batch(3): return .init(status: 200, body: #"{"import": \#(batch)}"#)
+      case CardImportAPI.confirm(3): return .init(status: 200, body: #"{"import": \#(over), "saved": [{"item_id": 9, "card_id": \#(id)}], "kept": []}"#)
       default: return .init(status: 404)
       }
     }

@@ -31,8 +31,14 @@ extension TrainingStore {
     return ImportBatch.wrapped(try await importCall(.post, CardImportAPI.imports, body))
   }
 
-  func importBatch(_ id: Int) async throws -> ImportBatch? {
-    ImportBatch.parse(try await api.json(.get(CardImportAPI.batch(id))))
+  func importBatch(_ id: Int) async throws -> ImportBatch {
+    try Self.batch(try await api.json(.get(CardImportAPI.batch(id))))
+  }
+
+  /// An answer without its import is an error, not "nothing new".
+  private static func batch(_ j: [String: Any]) throws -> ImportBatch {
+    guard let b = ImportBatch.wrapped(j) else { throw APIError.decoding("import") }
+    return b
   }
 
   /// Which AI would read a post now; throws when the server cannot be asked.
@@ -55,16 +61,18 @@ extension TrainingStore {
     ImportDraft.parse(try await importCall(.put, CardImportAPI.item(batch, item), body))
   }
 
-  func discardPost(_ batch: Int, _ item: Int) async throws -> ImportBatch? {
-    ImportBatch.parse(try await importCall(.delete, CardImportAPI.item(batch, item)))
+  /// Drops one post; the answer is the import as it is now.
+  func discardPost(_ batch: Int, _ item: Int) async throws -> ImportBatch {
+    try Self.batch(try await importCall(.delete, CardImportAPI.item(batch, item)))
   }
 
-  /// Keeps one draft as a combo: the combo's id, or why the draft stays a draft.
-  func keepPost(_ batch: Int, _ item: Int) async throws -> (cardId: Int?, error: String?) {
+  /// Keeps one draft as a combo: the combo's id, or why the draft stays a draft; and the import as it is now (nil: it cannot
+  /// be read, which does not undo the combo).
+  func keepPost(_ batch: Int, _ item: Int) async throws -> (cardId: Int?, error: String?, batch: ImportBatch?) {
     let j = try await importCall(.post, CardImportAPI.confirm(batch), ["item_ids": [item]])
     let saved = ((j["saved"] as? [[String: Any]]) ?? []).first { ($0["item_id"] as? NSNumber)?.intValue == item }
     let kept = ((j["kept"] as? [[String: Any]]) ?? []).first { ($0["item_id"] as? NSNumber)?.intValue == item }
-    return ((saved?["card_id"] as? NSNumber)?.intValue, kept?["error"] as? String)
+    return ((saved?["card_id"] as? NSNumber)?.intValue, kept?["error"] as? String, ImportBatch.wrapped(j))
   }
 
   // MARK: followed creators (nil = done, else what to show)
@@ -137,8 +145,9 @@ final class CardImportFlow: ObservableObject {
     var pageText: String?
     var media: Media
     var stage: Stage = .waiting
-    /// The server's item once the post was sent.
+    /// The server's item once the post was sent, and the import it is in.
     var itemId: Int?
+    var batchId: Int?
     /// Stay on the phone: the cover, and the pictures of an image post.
     var cover: Data?
     var stills: [Data] = []
@@ -146,6 +155,8 @@ final class CardImportFlow: ObservableObject {
     var clipNote: String?
 
     var name: String { link.map { PostLink.shown($0) } ?? media.name }
+    /// The line under the name: what was picked, unless that is the name already.
+    var detail: String? { link == nil ? nil : media.name }
   }
 
   let store: TrainingStore
@@ -165,6 +176,14 @@ final class CardImportFlow: ObservableObject {
   @Published private(set) var started = false
   /// The AI the page named when the user last tapped 开始识别: the only one a post may go to.
   private var agreed: ImportReader?
+  /// The AI the page names has the name it had, and other settings: said until the user starts.
+  @Published private(set) var edited = false
+  /// What the server confirmed: the drafts kept ("saved") or dropped ("discarded") here, and the imports that are over. None
+  /// of it is ever undone, so an answer that still says otherwise was asked for before.
+  private var decided: [Int: String] = [:]
+  private var ended: Set<Int> = []
+  /// Drafts being kept: `keep` says what becomes of them, not an answer that comes in meanwhile.
+  private var keeping: Set<Int> = []
 
   init(store: TrainingStore, creator: FollowCreator, limits: ImportLimits) {
     self.store = store
@@ -180,10 +199,15 @@ final class CardImportFlow: ObservableObject {
   /// Posts wait for the user to start (again). Has nothing to do with `room`: a full import is still read.
   var canStart: Bool { waiting && !running }
 
-  /// Posts can still be added (the server's limit per import).
+  /// Posts can still be added (the server's limit per import): what the open import holds, and the posts here that are, or
+  /// are about to be, in it. The ones of an import that is over do not count for the next.
   var room: Bool {
-    let mine = Set(posts.compactMap(\.itemId))
-    return posts.count + (batch?.items ?? []).filter { !mine.contains($0.id) }.count < limits.maxItems
+    let there = Set((batch?.items ?? []).map(\.id))
+    let more = posts.filter { p in
+      guard let id = p.itemId else { return p.stage == .waiting || p.stage.working }
+      return p.batchId == batch?.id && !there.contains(id)
+    }
+    return there.count + more.count < limits.maxItems
   }
 
   /// Drafts of this creator's open import that were read earlier (their saved copy is no longer here).
@@ -200,7 +224,7 @@ final class CardImportFlow: ObservableObject {
   }
 
   private func mine(_ b: ImportBatch) -> Bool {
-    guard b.state == "open" else { return false }
+    guard !ended.contains(b.id), !b.over(max: limits.maxItems) else { return false }
     if let id = creator.record?.id { return b.creatorId == id }
     return b.creatorId == nil && b.creator == creator.name
   }
@@ -213,30 +237,36 @@ final class CardImportFlow: ObservableObject {
 
   // MARK: the import on the server
 
-  /// The creator's open import, when one is left from earlier (its drafts show again).
+  /// The creator's open import, when one is left from earlier (its drafts show again), or what became of the one shown.
   func resume() async {
     await askReader()
+    await refresh()
     guard batch == nil, let open = try? await store.openImports() else { return }
-    if batch == nil { batch = open.first { self.mine($0) } }
+    if batch == nil, let b = open.first(where: { self.mine($0) }) { adopt(b) }
   }
 
   /// Which AI is in use now (the user may have changed it in AI settings meanwhile); as before when it cannot be asked.
   func askReader() async {
     guard let now = try? await store.importReader(), now != reader else { return }
+    let was = reader
     reader = now
-    if held != nil { held = Self.ask(now) }   // the old reason may be over
+    edited = now.edited(since: was)
+    if held != nil { held = Self.ask(now, was: was) }   // the old reason may be over
   }
 
   /// Why posts wait although nothing was refused: no AI to send them to, or one the page has not named to the user yet.
-  private static func ask(_ r: ImportReader) -> String {
+  private static func ask(_ r: ImportReader, was: ImportReader?) -> String {
     guard r.ready else { return r.message ?? tr("先在「我 → AI 设置」里接入你自己的 AI", "Set up your own AI in Me → AI settings first") }
-    return tr("现在用的 AI 是「\(r.name)」，等着的帖子还没发出去。再点一次「开始识别」就发给它。", "The AI in use now is “\(r.name)”. The waiting posts have not been sent; tap Start reading again to send them to it.")
+    if r.edited(since: was) {   // naming it alone would not say what is different
+      return tr("「\(r.label)」的设置可能改过，等着的帖子还没发出去。确认还要发给它，再点一次「开始识别」。", "The settings of “\(r.label)” may have changed. The waiting posts have not been sent; to send them to it, tap Start reading again.")
+    }
+    return tr("现在用的 AI 是「\(r.label)」，等着的帖子还没发出去。再点一次「开始识别」就发给它。", "The AI in use now is “\(r.label)”. The waiting posts have not been sent; tap Start reading again to send them to it.")
   }
 
   private func ensureBatch() async throws -> ImportBatch {
-    if let b = batch, b.state == "open" { return b }
+    if let b = batch, !b.over(max: limits.maxItems) { return b }
     if let b = try await store.openImports().first(where: { self.mine($0) }) {
-      batch = b
+      adopt(b)
       return b
     }
     guard let b = try await store.startImport(creatorId: creator.record?.id, creator: creator.name, platform: creator.platform) else {
@@ -246,9 +276,50 @@ final class CardImportFlow: ObservableObject {
     return b
   }
 
-  private func refresh() async {
-    guard let id = batch?.id, let b = try? await store.importBatch(id) else { return }
-    batch = b
+  /// The import as the server has it now; the one shown stays when it cannot be asked.
+  func refresh() async {
+    guard let id = batch?.id else { return }
+    _ = try? await load(id)
+  }
+
+  private func load(_ id: Int) async throws -> ImportBatch {
+    let b = try await store.importBatch(id)
+    adopt(b)
+    return b
+  }
+
+  /// Shows an import as the server answered it. Once nothing is left to do in it, the next post opens a new one.
+  private func adopt(_ answer: ImportBatch) {
+    var b = answer
+    for i in b.items.indices where b.items[i].status == "draft" { b.items[i].status = decided[b.items[i].id] ?? "draft" }
+    if b.over(max: limits.maxItems) { ended.insert(b.id) }
+    if !ended.contains(b.id) {
+      batch = b
+    } else if batch?.id == b.id {
+      batch = nil
+    }
+    for p in posts where p.batchId == b.id {
+      guard let id = p.itemId, let now = b.item(id) else { continue }
+      switch (p.stage, Self.outcome(now.status, card: now.cardId)) {
+      case (.failed, .draft): set(p.id) { $0.stage = .draft }   // read after all, once the phone had stopped waiting
+      case (.draft, .dropped), (.failed, .dropped): set(p.id) { $0.stage = .dropped }
+      case (.draft, .saved(let card)) where !keeping.contains(id):   // kept on another phone
+        set(p.id) { $0.stage = .saving }
+        Task { await self.saved(p.id, card) }
+      default: break
+      }
+    }
+  }
+
+  /// A post that turned out to be a combo already: its cover and clips are still cut from the copy that is here.
+  private func saved(_ id: UUID, _ card: Int) async {
+    if let p = posts.first(where: { $0.id == id }) {
+      set(id) { $0.stage = .saving }
+      let note = await Self.clipNote(keepMedia(p, card: card, draft: nil))
+      set(id) { $0.clipNote = note }
+    }
+    set(id) { $0.stage = .saved(card) }
+    await store.reloadFollow()
   }
 
   // MARK: adding and reading posts
@@ -266,6 +337,7 @@ final class CardImportFlow: ObservableObject {
   /// Reads the waiting posts, one after another, with the AI the page names at this moment.
   func run() {
     agreed = reader
+    edited = false
     guard !started else { return }
     held = nil
     started = true
@@ -283,7 +355,7 @@ final class CardImportFlow: ObservableObject {
   /// (nil on both sides: a server that does not say which AI it is.)
   private func mayGo(_ id: UUID) -> Bool {
     if let r = reader, !r.ready || r != agreed {
-      hold(id, Self.ask(r))
+      hold(id, Self.ask(r, was: agreed))
       return false
     }
     return true
@@ -352,7 +424,10 @@ final class CardImportFlow: ObservableObject {
         hold(p.id, now.ready ? e.userMessage : now.message ?? e.userMessage)
         return
       }
-      set(p.id) { $0.itemId = item.id }
+      set(p.id) {
+        $0.itemId = item.id
+        $0.batchId = b.id
+      }
       // the AI reads on the server; a few minutes at most
       var status = item.status
       var why: String?
@@ -361,8 +436,12 @@ final class CardImportFlow: ObservableObject {
       while status == "reading", tries < 150 {
         try await Task.sleep(nanoseconds: 2_000_000_000)
         tries += 1
-        guard let now = try? await store.importBatch(b.id) else { continue }
-        batch = now
+        let now: ImportBatch
+        do {
+          now = try await load(b.id)
+        } catch let e as APIError where e.isRetryable {
+          continue   // the AI goes on without the phone
+        }
         if let it = now.item(item.id) {
           status = it.status
           why = it.error
@@ -372,13 +451,7 @@ final class CardImportFlow: ObservableObject {
       switch CardImportFlow.outcome(status, card: card) {
       case .draft: set(p.id) { $0.stage = .draft }
       case .saved(let card):   // kept already: on another phone, or by the AI of a server that still let it save
-        if let now = posts.first(where: { $0.id == p.id }) {
-          set(p.id) { $0.stage = .saving }
-          let note = await Self.clipNote(keepMedia(now, card: card, draft: nil))
-          set(p.id) { $0.clipNote = note }
-        }
-        set(p.id) { $0.stage = .saved(card) }
-        await store.reloadFollow()
+        await saved(p.id, card)
       case .dropped: set(p.id) { $0.stage = .dropped }
       case .reading: set(p.id) { $0.stage = .failed(tr("识别还没完成，过一会儿回到这里再看", "Still being read; look again here in a while")) }
       default:
@@ -413,29 +486,34 @@ final class CardImportFlow: ObservableObject {
   /// that was read earlier has no copy any more: its combo is kept, and the clips it misses are told.
   func keep(_ item: Int, draft: ImportDraft?) async -> Kept {
     guard let b = batch else { return .no(tr("这次导入已经结束了", "This import is over")) }
+    keeping.insert(item)
+    defer { keeping.remove(item) }
+    let card: Int
     do {
       let answer = try await store.keepPost(b.id, item)
-      guard let card = answer.cardId else { return .no(answer.error ?? tr("没能存成组合", "Could not be kept as a combo")) }
-      let note: String?
-      if let p = post(item: item) {
-        set(p.id) { $0.stage = .saving }
-        note = Self.clipNote(await keepMedia(p, card: card, draft: draft))
-        set(p.id) {
-          $0.clipNote = note
-          $0.stage = .saved(card)
-        }
-      } else {
-        note = Self.clipNote(await missing(draft?.clipMarks ?? [], card: card))
-        if let s = draft?.item.durationSec, note != nil { store.clips?.keep(sourceLength: s, card: card) }
-      }
-      await refresh()
-      // the server closes an import once nothing is left in it: the next post opens a new one
-      if batch?.state != "open" { batch = nil }
-      await store.reloadFollow()
-      return .combo(note: note)
+      if answer.cardId != nil { decided[item] = "saved" }
+      adopt(answer.batch ?? batch ?? b)
+      guard let made = answer.cardId else { return .no(answer.error ?? tr("没能存成组合", "Could not be kept as a combo")) }
+      card = made
     } catch {
-      return .no(Self.message(error))
+      // the combo may be there and only the answer lost: the server says which
+      guard let now = (try? await load(b.id))?.item(item), now.status == "saved", let made = now.cardId else { return .no(Self.message(error)) }
+      card = made
     }
+    let note: String?
+    if let p = post(item: item) {
+      set(p.id) { $0.stage = .saving }
+      note = Self.clipNote(await keepMedia(p, card: card, draft: draft))
+      set(p.id) {
+        $0.clipNote = note
+        $0.stage = .saved(card)
+      }
+    } else {
+      note = Self.clipNote(await missing(draft?.clipMarks ?? [], card: card))
+      if let s = draft?.item.durationSec, note != nil { store.clips?.keep(sourceLength: s, card: card) }
+    }
+    await store.reloadFollow()
+    return .combo(note: note)
   }
 
   private func missing(_ marks: [ClipMark], card: Int) async -> Int {
@@ -476,10 +554,12 @@ final class CardImportFlow: ObservableObject {
     guard let b = batch else { return nil }
     do {
       let now = try await store.discardPost(b.id, item)
+      decided[item] = "discarded"
       if let p = post(item: item) { set(p.id) { $0.stage = .dropped } }
-      if let now { batch = now.state == "open" ? now : nil }
+      adopt(now)
       return nil
     } catch {
+      if (try? await load(b.id))?.item(item)?.status == "discarded" { return nil }   // done, only the answer was lost
       return Self.message(error)
     }
   }
