@@ -11,6 +11,9 @@ struct CardExplainView: View {
   /// The combo whose creator explains it (in the user's own combo: the combo the exercise was taken from).
   let cardId: Int
   let slug: String
+  /// The row of that combo whose sets and cue are shown (nil: opened from a workout, or for another combo's exercise). The
+  /// clip is one per exercise, whichever row was tapped.
+  var row: String? = nil
   @Environment(\.openURL) private var openURL
   @State private var card: TrainingCardDetail?
   @State private var failed: String?
@@ -23,7 +26,7 @@ struct CardExplainView: View {
   var body: some View {
     TrainingPage(nav: nav, title: tr("动作讲解", "Explanation")) {
       if let c = card {
-        content(c, c.item(slug: slug))
+        content(c, c.item(slug: slug, row: row))
       } else if let failed {
         RetryNote(text: failed, retry: { Task { await load() } })
       } else {

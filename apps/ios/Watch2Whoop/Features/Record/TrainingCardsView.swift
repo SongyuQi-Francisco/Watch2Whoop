@@ -371,7 +371,8 @@ struct TrainingCardView: View {
           if i > 0 { RowDivider(inset: 0) }
           if let slug = x.slug {
             // the creator's explanation; in the user's own combo, of the combo the exercise was taken from
-            NavigationLink { CardExplainView(nav: nav, cardId: x.from?.cardId ?? c.id, slug: slug) } label: { itemRow(c, x, door: true) }
+            let at = c.explained(x)
+            NavigationLink { CardExplainView(nav: nav, cardId: at.card, slug: slug, row: at.row) } label: { itemRow(c, x, door: true) }
               .buttonStyle(PressScale())
           } else {
             itemRow(c, x, door: false)
