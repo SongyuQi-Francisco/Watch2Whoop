@@ -15,6 +15,8 @@ enum RecordDocs {
   static let rules = "exercise:rules"
   /// `/training/exercises?limit=1`: only its `library_total` (the 动作库 face's number, 2.1.0).
   static let libraryCount = "exercise:library:count"
+  /// `/training/follow` (flag `training_cards`): the creators the user trains along with and their own combos.
+  static let follow = "training:follow"
 
   static let kinds = [RecordKind.journal, RecordKind.session, RecordKind.submit, ExerciseFavorites.kind]
 }
@@ -43,6 +45,7 @@ enum RecordAPI {
   static let muscle = APIRequest.get("/v1/users/me/training/muscle-load")
   static let rules = APIRequest.get("/v1/users/me/exercises")
   static let libraryCount = APIRequest.get("/v1/users/me/training/exercises", ["limit": "1"])
+  static let follow = APIRequest.get(TrainingCardAPI.follow)
   static let events = "/v1/users/me/events"
 }
 
@@ -169,7 +172,17 @@ struct PlannedExercise: Equatable, Identifiable {
   /// (`last[0].sets`, `"57.5×8"`): the watch's rest countdown and 「上次」 (docs/watch-app-plan.md 2.1).
   var restSec: Int? = nil
   var lastSets: [String] = []
+  /// An exercise that came from a training card (docs/training-cards.md): its phase (warmup | main), the card, and in the
+  /// user's own combo the card it was taken from.
+  var phase: String? = nil
+  var cardId: Int? = nil
+  var fromCardId: Int? = nil
+  /// The plan item's note: for an exercise from a card, the creator's cue.
+  var note: String? = nil
   var id: String { slug }
+
+  /// The card whose creator explains this exercise (the phone's clip is kept under it); nil: not from a card.
+  var explainCardId: Int? { fromCardId ?? cardId }
 
   var banned: Bool { status == "banned" }
   var caution: Bool { status == "caution" }
@@ -217,7 +230,10 @@ struct PlannedExercise: Equatable, Identifiable {
                            sessionTitle: ExerciseNames.template(s),
                            addedForDay: (c["added_for_day"] as? Bool) ?? (s?["added_for_day"] as? Bool) ?? false,
                            restSec: (t["rest_sec"] as? NSNumber)?.intValue,
-                           lastSets: ((c["last"] as? [[String: Any]])?.first?["sets"] as? [String]) ?? [])
+                           lastSets: ((c["last"] as? [[String: Any]])?.first?["sets"] as? [String]) ?? [],
+                           phase: c["phase"] as? String, cardId: (c["card_id"] as? NSNumber)?.intValue,
+                           fromCardId: (c["from_card_id"] as? NSNumber)?.intValue,
+                           note: (c["note"] as? String).flatMap { $0.isEmpty ? nil : $0 })
   }
 }
 

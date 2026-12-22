@@ -123,7 +123,7 @@ final class JarvisPageLink: ObservableObject {
   }
 
   enum Request: Equatable {
-    case trends(TrendsView.Mode)
+    case trends(TrendsView.Mode, end: String? = nil, metric: String? = nil)
     case training
     case food(FoodPage)
   }
@@ -136,7 +136,7 @@ final class JarvisPageLink: ObservableObject {
   /// With the `friends` flag food is a segment of 记录; without it, it has its own tab.
   func ask(_ r: Request, circles: Bool) {
     switch r {
-    case .trends(let mode): TrendsLink.shared.open(mode: mode)
+    case .trends(let mode, let end, let metric): TrendsLink.shared.open(mode: mode, end: end, metric: metric)
     case .training: segment = .training
     case .food(let page):
       segment = .food   // 2.0.1: 饮食 is always a segment of 记录

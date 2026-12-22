@@ -300,8 +300,18 @@ final class JarvisCockpitTests: XCTestCase {
     let card = JSONValue.object(["type": .string("training"),
                                  "actions": .array([.object(["kind": .string("send"), "key": .string("adjust_training")]),
                                                     .object(["kind": .string("open"), "page": .string("record.training")])])])
-    XCTAssertEqual(TurnReading.primary([card])?.page, "record.training")
+    let primary = TurnReading.primary([card])
+    XCTAssertEqual(primary?.page, "record.training")
+    XCTAssertEqual(primary?.card, card)
     XCTAssertNil(TurnReading.primary([.object(["type": .string("metric")])]))
+
+    // Detail cards preserve their payload (date / test_key) when opened from the cockpit
+    let sleepCard = JSONValue.object(["type": .string("sleep"), "date": .string("2026-10-20"),
+                                      "actions": .array([.object(["kind": .string("open"), "page": .string("sleep")])])])
+    let sleepPrimary = TurnReading.primary([sleepCard])
+    XCTAssertEqual(sleepPrimary?.page, "sleep")
+    XCTAssertEqual(sleepPrimary?.card, sleepCard)
+    XCTAssertEqual(JarvisRouter.route(page: "sleep", card: sleepPrimary?.card, circles: true), .detail(.sleep(date: "2026-10-20")))
   }
 
   func testMealCardShares() {

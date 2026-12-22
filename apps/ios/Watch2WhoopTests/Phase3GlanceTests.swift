@@ -174,6 +174,57 @@ final class Phase3GlanceTests: XCTestCase {
     XCTAssertNil(MeAIFace.of(choice: nil, list: nil))
   }
 
+  func testMeBodyAgeSummaryRanksTopFourAndClampsPace() {
+    // Fictional example values
+    let json: [String: Any] = [
+      "body_age": 27.6,
+      "chrono_age": 30.0,
+      "delta_years": -2.4,
+      "pace_of_aging": 0.82,
+      "contributors": [
+        ["key": "sleep_duration", "category": "sleep", "label": "平均睡眠", "value": 7.4, "unit": "h", "years": -0.4],
+        ["key": "sleep_regularity", "category": "sleep", "label": "睡眠规律性", "value": 84, "unit": "", "years": -0.3],
+        ["key": "strength", "category": "activity", "label": "每周力量训练", "value": 150, "unit": "min", "years": -0.9],
+        ["key": "vo2max", "category": "fitness", "label": "最大摄氧量", "value": 48, "unit": "mL/kg/min", "years": -0.5],
+        ["key": "rhr", "category": "fitness", "label": "静息心率", "value": 56, "unit": "bpm", "years": -0.2],
+        ["key": "body_comp", "category": "fitness", "label": "体成分", "value": 26.4, "unit": "", "years": 0.9],
+      ],
+    ]
+    let s = MeBodyAgeSummary.of(BodyAgeModel(json: json))
+    XCTAssertEqual(s.bodyAge, 27.6)
+    XCTAssertEqual(s.chronoAge, 30.0)
+    XCTAssertEqual(s.delta, -2.4)
+    XCTAssertEqual(s.deltaTone, .good)
+    XCTAssertEqual(s.paceTone, .good)
+    XCTAssertEqual(s.paceFraction, 0.32, accuracy: 0.0001)
+    XCTAssertEqual(s.totalContributors, 6)
+    // Ties preserve original order: strength (-0.9) before body_comp (+0.9), then vo2max (-0.5), sleep_duration (-0.4)
+    XCTAssertEqual(s.topContributors.map(\.key), ["strength", "body_comp", "vo2max", "sleep_duration"])
+    XCTAssertEqual(s.scale, 0.9, accuracy: 0.0001)
+    XCTAssertFalse(s.needsBirthday)
+
+    // Pace clamping and older delta tone
+    let fast = MeBodyAgeSummary.of(BodyAgeModel(json: ["body_age": 35.0, "chrono_age": 33.0, "delta_years": 2.0, "pace_of_aging": 1.8]))
+    XCTAssertEqual(fast.paceFraction, 1.0, accuracy: 0.0001)
+    XCTAssertEqual(fast.paceTone, .bad)
+    XCTAssertEqual(fast.deltaTone, .bad)
+
+    let slow = MeBodyAgeSummary.of(BodyAgeModel(json: ["body_age": 28.0, "chrono_age": 30.0, "delta_years": -2.0, "pace_of_aging": 0.2]))
+    XCTAssertEqual(slow.paceFraction, 0.0, accuracy: 0.0001)
+
+    // Empty vs insufficient states
+    let empty = MeBodyAgeSummary.of(BodyAgeModel(json: [:]))
+    XCTAssertTrue(empty.needsBirthday)
+    XCTAssertEqual(empty.paceFraction, 0)
+
+    let partial = MeBodyAgeSummary.of(BodyAgeModel(json: [
+      "chrono_age": 30.0,
+      "insufficient": [["key": "vo2max", "label": "最大摄氧量"]],
+    ]))
+    XCTAssertFalse(partial.needsBirthday)
+    XCTAssertEqual(partial.insufficient.count, 1)
+  }
+
   // MARK: - 圈子
 
   func testCircleDialPlacesAndSpreadsPeople() throws {
@@ -214,4 +265,5 @@ final class Phase3GlanceTests: XCTestCase {
     XCTAssertEqual(bars.count, 2)
     XCTAssertEqual(bars[1].mine, true)
   }
+
 }

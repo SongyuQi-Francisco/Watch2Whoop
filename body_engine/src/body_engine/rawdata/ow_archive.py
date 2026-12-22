@@ -4,8 +4,9 @@ locally, so a user in the app mode never needs OW again and no score loses its h
 What scoring reads from OW at run time, and where it lives after `body-engine ow-archive --user-id N`:
 - raw heart rate, HRV (SDNN), respiratory rate, SpO2, wrist temperature, steps: already copied into ow_sample_cache by
   importers/ow_cache.py (migration 770; the nightly full recompute refreshes it from OW). The archive makes sure the copy
-  covers [scoring start − HRMAX_WINDOW_DAYS − stress baseline, now] by pulling every 60-day window from OW again (newest
-  first, so each window joins the copy's one contiguous range), and records the range in ow_archive. Reusing the copy
+  covers [scoring start − HRMAX_WINDOW_DAYS − stress baseline, now] by pulling every 60-day window from OW again, in an
+  order in which each window joins the copy's one contiguous range (`_windows`: a copy that is more than one window behind is
+  first extended forward from its own end), and records the range in ow_archive once every type really covers it. Reusing the copy
   instead of moving the samples into hk_samples(origin 'ow') as §5.4 first planned: the copy already holds exactly what
   OW returns (sources, priorities, XML flags), OW's samples have no end time and XML ones no UUID, and the readers'
   merge by time stamp (scores/inputs._Merger) puts the app's samples first anyway; no data is stored twice.
@@ -21,6 +22,8 @@ so an interrupted run is simply run again. Nothing is deleted from OW.
 """
 from __future__ import annotations
 
+from collections import defaultdict
+from collections.abc import Iterator
 from datetime import datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -64,8 +67,42 @@ def _range(conn: psycopg.Connection, user_id: int, tz: ZoneInfo, now: datetime) 
     return datetime.combine(first, time.min, tz), now
 
 
+def _starts(conn: psycopg.Connection, user_id: int, ow_user: str, hi: datetime) -> dict[datetime, set[str]]:
+    """{start: types}: where the pull of each type begins (`_windows`). `hi` when the newest window touches the type's copy, or
+    there is no copy; the end of the copy when that is more than one window behind (the import stopped a while ago): the copy
+    holds one contiguous range and ow_cache.store skips a window that does not touch it, so starting at `hi` would lose it."""
+    ranges = ow_cache._ranges(conn, user_id, ow_user)
+    out: dict[datetime, set[str]] = defaultdict(set)
+    for code in ow_cache.CACHE_TYPES:
+        end = ranges[code][1] if code in ranges else hi
+        out[end if end < hi - P.ARCHIVE_WINDOW else hi].add(code)
+    return out
+
+
+def _windows(lo: datetime, start: datetime, hi: datetime) -> Iterator[tuple[datetime, datetime]]:
+    """[lo, hi) in windows that each touch what is already stored: from `start` forward to `hi`, then from `start` back to `lo`."""
+    a = start
+    while a < hi:
+        b = min(hi, a + P.ARCHIVE_WINDOW)
+        yield a, b
+        a = b
+    b = start
+    while b > lo:
+        a = max(lo, b - P.ARCHIVE_WINDOW)
+        yield a, b
+        b = a
+
+
+def _gaps(conn: psycopg.Connection, user_id: int, lo: datetime, hi: datetime) -> list[str]:
+    """The types whose copy does not cover [lo, hi]."""
+    ranges = {r["type"]: (r["covered_from"], r["covered_to"]) for r in conn.execute(
+        "SELECT type, covered_from, covered_to FROM ow_sample_cache_range WHERE user_id = %s", (user_id,))}
+    return sorted(t for t in ow_cache.CACHE_TYPES if t not in ranges or ranges[t][0] > lo or ranges[t][1] < hi)
+
+
 def archive(conn: psycopg.Connection, client, user_id: int, now: datetime | None = None) -> dict:
-    """Copy OW's history of this user into the local archive (see the module doc). Commits per window."""
+    """Copy OW's history of this user into the local archive (see the module doc). Commits per window; an interrupted run
+    leaves a shorter contiguous copy and no new ow_archive row, and the next run goes on from there."""
     user = conn.execute("SELECT timezone, ow_user_id FROM users WHERE id = %s", (user_id,)).fetchone()
     if user is None or not user["ow_user_id"]:
         raise ValueError(f"用户 {user_id} 没有对应的 OW user，没有可存档的历史")
@@ -75,17 +112,18 @@ def archive(conn: psycopg.Connection, client, user_id: int, now: datetime | None
     if span is None:
         raise ValueError(f"用户 {user_id} 还没有手表数据，没有可存档的历史")
     lo, hi = span
+    starts = _starts(conn, user_id, ow_user, hi)
     conn.commit()
     windows = 0
-    b = hi
-    while b > lo:   # newest first: every window touches the copy's range, which only grows backwards
-        a = max(lo, b - P.ARCHIVE_WINDOW)
-        got = ow_cache.fetch(client, ow_user, ow_cache.CACHE_TYPES, a, b)
-        with conn.transaction():
-            ow_cache.store(conn, user_id, ow_user, got, a, b, now=now)
-        conn.commit()
-        windows += 1
-        b = a
+    for start, types in sorted(starts.items()):   # one group unless the types' copies end at different times
+        for a, b in _windows(lo, start, hi):
+            got = ow_cache.fetch(client, ow_user, types, a, b)
+            with conn.transaction():
+                ow_cache.store(conn, user_id, ow_user, got, a, b, types, now=now)
+            conn.commit()
+            windows += 1
+    if gaps := _gaps(conn, user_id, lo, hi):   # never record a range the copy does not have
+        raise RuntimeError(f"用户 {user_id} 的 OW 样本没有存全，未标记为已存档：{', '.join(gaps)}")
     sessions = list(client.paginate(f"/users/{ow_user}/events/sleep", include="stages", limit=100,
                                     start_date=(lo.date() - timedelta(days=1)).isoformat(),
                                     end_date=(hi.astimezone(tz).date() + timedelta(days=1)).isoformat()))
@@ -117,10 +155,7 @@ def check(conn: psycopg.Connection, user_id: int) -> dict:
     a = get(conn, user_id)
     if a is None:
         return {"archived": False}
-    ranges = {r["type"]: (r["covered_from"], r["covered_to"]) for r in conn.execute(
-        "SELECT type, covered_from, covered_to FROM ow_sample_cache_range WHERE user_id = %s", (user_id,))}
-    gaps = sorted(t for t in ow_cache.CACHE_TYPES
-                  if t not in ranges or ranges[t][0] > a["covered_from"] or ranges[t][1] < a["covered_to"])
+    gaps = _gaps(conn, user_id, a["covered_from"], a["covered_to"])
     return {"archived": True, "covered_from": a["covered_from"], "covered_to": a["covered_to"], "gaps": gaps,
             "complete": not gaps, "samples": a["samples"], "nights": a["nights"], "segments": a["segments"]}
 

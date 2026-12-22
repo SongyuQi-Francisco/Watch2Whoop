@@ -21,7 +21,9 @@ def _playbook(conn, uid: int, a: dict) -> dict:
     if parity.on(conn, a.get("_viewer_id", uid)):
         return playbooks.get(a["name"])
     from ..ai import web   # the fallback can plan shopping once ai_web gives it the web and grocery tools (#150)
-    return playbooks.get(a["name"], for_fallback=True, web=bool(web.fallback_extra(conn, uid)))
+    from ..training import card_tools   # and build training cards once training_cards gives it the card tools
+    return playbooks.get(a["name"], for_fallback=True, web=bool(web.fallback_extra(conn, uid)),
+                         cards=bool(card_tools.built_in_extra(conn, uid)))
 
 
 def _d(s: str | None) -> date | None:
@@ -43,7 +45,7 @@ TOOL_SPECS: list[dict] = [
          group="body", scope="profile"),
     dict(name="get_playbook",
          description="做这几件事之前先读操作说明（调哪些工具、顺序、什么时候先问用户、护栏）：plan_shopping 规划采购、"
-                     "plan_training_week 排一周训练、weekly_review 复盘一周、log_meal_from_photo 照片记餐、memory_review 整理记忆。",
+                     "plan_training_week 排一周训练、weekly_review 复盘一周、log_meal_from_photo 照片记餐、memory_review 整理记忆、card_from_post 博主训练做成卡片。",
          input_schema=schema({"name": {"type": "string", "enum": list(playbooks.NAMES)}}),
          handler=_playbook,
          group="help", scope="profile"),

@@ -29,6 +29,7 @@ import psycopg
 
 from .. import queries, sparky_client
 from ..assistant.tools import Tool
+from ..client import policy as client_policy
 from ..rollout import flags
 from ..toolspec import nullable, schema
 from . import cards_body, cards_food, cards_product
@@ -38,6 +39,8 @@ FLAG = "jarvis_rich"
 FLAG_V2 = "jarvis_cards_v2"
 FLAG_PRODUCT = cards_product.FLAG   # product_card
 PRODUCT_TYPE = cards_product.PRODUCT
+MAX_CARDS_PER_TURN = 2              # hard server cap per turn across show_card + write auto + read auto
+MIN_IOS_NEW_PAGES = "2.1.1"         # iOS native version that handles OPEN_PAGES_IOS_211
 TYPES = ("training", "meal", "metric", "sleep", "actions", "muscle")
 FOOD_TYPES = ("goals", "suggest", "recipe", "recipes", "templates", "shopping")
 BODY_TYPES = ("recovery", "strain", "stress", "healthspan", "trend", "weight", "lab", "supplements", "water", "journal",
@@ -52,9 +55,15 @@ METRICS = {
     "rhr": ("metrics", "resting_heart_rate", "bpm", 0),
     "weight": ("weight", "body_mass", "kg", 1),
 }
-OPEN_PAGES = ("today", "trends", "record.training", "food", "sleep", "profile",   # sleep: that night's sleep detail page; profile: 个人资料
-              "food.recipes", "food.shopping", "recipe",                          # v2; recipe: the card's recipe sheet (its id)
-              "healthspan", "lab", "trends.report", "supplements", "data_status")   # lab: that test's trend sheet
+# Legacy 14 pages supported by the frozen web page and iOS 2.0.0 / 2.1.0.
+OPEN_PAGES_BASE = ("today", "trends", "record.training", "food", "sleep", "profile",   # sleep: that night's sleep detail page; profile: 个人资料
+                   "food.recipes", "food.shopping", "recipe",                          # v2; recipe: the card's recipe sheet (its id)
+                   "healthspan", "lab", "trends.report", "supplements", "data_status") # lab: that test's trend sheet
+# 6 existing iOS app destinations added for iOS native 2.1.1+ (gated by client_policy.meets):
+#   journal: 我 → 日记 (Route.journal); circles: 圈子 (Route.circles); me: 「我」tab;
+#   sync_center: 同步中心 (Route.syncCenter); inbox: 消息中心 (Route.inbox); whats_new: 更新记录 (Route.whatsNew).
+OPEN_PAGES_IOS_211 = ("journal", "circles", "me", "sync_center", "inbox", "whats_new")
+OPEN_PAGES = (*OPEN_PAGES_BASE, *OPEN_PAGES_IOS_211)
 SEND_KEYS = ("adjust_training", "next_meal", "explain_trend", "analyze_muscles",
              "more_meals", "log_recipe", "recipe_steps", "shopping_plan", "undo_meal",   # v2
              "explain_recovery", "explain_stress", "improve_body_age", "improve_vo2max", "explain_monitor", "explain_lab",
@@ -101,6 +110,14 @@ PROMPT_PRODUCT = (
     "出这张卡不需要联网，不要为它去 Coles / Woolworths 网站查价（它们拦截自动访问，不要尝试绕过）；卡片上没有价格时，请用户「拍价签或小票发给我，我帮你记价格」，收到后用 record_store_prices 记。"
 )
 
+# Appended only for iOS native 2.1.1+ (cards.supports_extended_pages): tells the model about the 6 extra app pages.
+PROMPT_PAGES_211 = (
+    "页面跳转按钮（show_card(type=actions) 的 buttons 可传 page 代替 label+text）："
+    "除已有页面（today / trends / trends.report / record.training / food / food.recipes / food.shopping / recipe / "
+    "sleep / healthspan / lab / supplements / data_status / profile）外，还可以直接打开："
+    "journal（日记）、circles（圈子）、me（「我」页）、sync_center（同步中心）、inbox（消息中心）、whats_new（更新记录）。"
+)
+
 TOOL = Tool(
     name=NAME,
     description="给用户显示一张卡片。training=某天训练；muscle=肌肉图（range）；meal=饮食；"
@@ -138,6 +155,24 @@ TOOL_PRODUCT = replace(TOOL_V2, input_schema={**TOOL_V2.input_schema, "propertie
     **TOOL_V2.input_schema["properties"],
     "type": {"type": "string", "enum": [*TYPES, *TYPES_V2, PRODUCT_TYPE]}}})
 
+
+def _with_page_buttons(base: Tool) -> Tool:
+    """Variant of show_card for iOS 2.1.1+: actions buttons may carry `page` (any OPEN_PAGES) to open an app page."""
+    item = schema({
+        "label": nullable("string", "发送按钮文字（与 text 配对）"),
+        "text": nullable("string", "点击后代用户发出的消息"),
+        "page": nullable("string", "直接打开 app 页面（与 label/text 二选一）", enum=[*OPEN_PAGES, None]),
+    })
+    return replace(base, input_schema={**base.input_schema, "properties": {
+        **base.input_schema["properties"],
+        "buttons": nullable("array", "1–4 个", items=item),
+    }})
+
+
+TOOL_EXT = _with_page_buttons(TOOL)
+TOOL_V2_EXT = _with_page_buttons(TOOL_V2)
+TOOL_PRODUCT_EXT = _with_page_buttons(TOOL_PRODUCT)
+
 # write tool -> the card it shows after a successful run: (type, how to find the date in its args)
 AUTO = {
     "log_food": ("meal", lambda a: ((a.get("items") or [{}])[0] or {}).get("date")),
@@ -168,8 +203,8 @@ AUTO_V2 = {
     "record_store_prices": ("product", lambda a: _product_spec(None, (a["items"][0] or {}).get("name"))
                             if len(a.get("items") or []) == 1 else None),
 }
-# ... and reads, for the fallback AI only (a weak model that rarely calls show_card itself; ai/chat.py): the card of what it
-# just looked up. A strong model gets the prompt instead, so its reads (often several days, for its own analysis) stay quiet.
+# ... and reads, for all in-app chat models (both user API providers and the fallback AI; ai/chat.py):
+# the card of what the model just looked up, deduplicated and capped at MAX_CARDS_PER_TURN per turn.
 READ_AUTO = {
     "get_nutrition": ("meal", lambda a: {"date": a.get("end")} if a.get("end") and a.get("start") in (None, a.get("end")) else None),
     "get_nutrition_goals": ("goals", lambda a: {"date": a.get("date")}),
@@ -221,14 +256,25 @@ def product_enabled(conn: psycopg.Connection, user_id: int) -> bool:
     return v2_enabled(conn, user_id) and flags.enabled(conn, user_id, FLAG_PRODUCT)
 
 
-def tool(v2: bool, product: bool = False) -> Tool:
+def supports_extended_pages(client: client_policy.Client | None) -> bool:
+    """Only iOS native 2.1.1+ knows OPEN_PAGES_IOS_211; older iOS apps (2.0.0 / 2.1.0), web and headerless clients get OPEN_PAGES_BASE."""
+    return bool(client and client.platform == "ios-native"
+                and client_policy.meets(client.version, client.build, MIN_IOS_NEW_PAGES))
+
+
+def allowed_open_pages(extended: bool = False) -> tuple[str, ...]:
+    return OPEN_PAGES if extended else OPEN_PAGES_BASE
+
+
+def tool(v2: bool, product: bool = False, extended_pages: bool = False) -> Tool:
+    if extended_pages:
+        return TOOL_PRODUCT_EXT if v2 and product else TOOL_V2_EXT if v2 else TOOL_EXT
     return TOOL_PRODUCT if v2 and product else TOOL_V2 if v2 else TOOL
 
 
-def prompt(v2: bool, product: bool = False) -> str:
-    if not v2:
-        return PROMPT
-    return f"{PROMPT}\n{PROMPT_V2}" + (f"\n{PROMPT_PRODUCT}" if product else "")
+def prompt(v2: bool, product: bool = False, extended_pages: bool = False) -> str:
+    base = PROMPT if not v2 else f"{PROMPT}\n{PROMPT_V2}" + (f"\n{PROMPT_PRODUCT}" if product else "")
+    return f"{base}\n{PROMPT_PAGES_211}" if extended_pages else base
 
 
 def _day(conn, uid: int, value) -> date:
@@ -350,15 +396,34 @@ def _sleep(conn, uid: int, day: date | None, v2: bool = False) -> dict:
     return {**card, **extra}
 
 
-def _actions(buttons) -> dict:
+def _actions(buttons, allowed_pages: tuple[str, ...] = OPEN_PAGES_BASE) -> dict:
     out = []
     for b in (buttons or [])[:MAX_BUTTONS]:
-        label, text = str((b or {}).get("label") or "").strip(), str((b or {}).get("text") or "").strip()
+        if not isinstance(b, dict):
+            continue
+        page = str(b.get("page") or "").strip()
+        if page:
+            if page not in allowed_pages:
+                raise ValueError(f"这个客户端不支持打开页面：{page}")
+            out.append({"kind": "open", "page": page})
+            continue
+        label, text = str(b.get("label") or "").strip(), str(b.get("text") or "").strip()
         if label and text:
             out.append({"kind": "send", "label": label[:MAX_LABEL], "text": text[:MAX_TEXT]})
     if not out:
-        raise ValueError("actions 要 1–4 个按钮，每个有 label 和 text")
+        raise ValueError("actions 要 1–4 个按钮，每个有 label 和 text（或 page）")
     return {"type": "actions", "actions": out}
+
+
+def _sanitize_open_actions(card: dict, allowed_pages: tuple[str, ...]) -> dict:
+    """Drop any `open` action whose page is outside the client's supported set."""
+    acts = card.get("actions")
+    if not isinstance(acts, list):
+        return card
+    kept = [a for a in acts if not (isinstance(a, dict) and a.get("kind") == "open" and a.get("page") not in allowed_pages)]
+    if len(kept) == len(acts):
+        return card
+    return {**card, "actions": kept}
 
 
 def _build_v2(conn, uid: int, kind: str, a: dict) -> dict:
@@ -408,13 +473,16 @@ def plain(card: dict) -> dict:
     return json.loads(json.dumps(card, default=_jsonable))
 
 
-def build(conn: psycopg.Connection, uid: int, a: dict, v2: bool = False, auto: bool = False) -> dict:
+def build(conn: psycopg.Connection, uid: int, a: dict, v2: bool = False, auto: bool = False,
+          extended_pages: bool = False) -> dict:
     """The card for show_card's arguments (the user's own data only). ValueError / PermissionError / SparkyError on failure.
-    v2: the jarvis_cards_v2 types and buttons; auto: the card follows a write (cards.AUTO), not a show_card call."""
+    v2: the jarvis_cards_v2 types and buttons; auto: the card follows a write (cards.AUTO), not a show_card call;
+    extended_pages: client supports OPEN_PAGES_IOS_211 (iOS native 2.1.1+)."""
     kind = a.get("type")
     types = (*TYPES, *TYPES_V2, PRODUCT_TYPE) if v2 else TYPES
     if kind not in types:
         raise ValueError(f"type 只能是 {' / '.join(types)}")
+    allowed = allowed_open_pages(extended_pages)
     if kind == PRODUCT_TYPE:
         if not flags.enabled(conn, uid, FLAG_PRODUCT):
             raise ValueError("商品卡还没有对这个用户开放")
@@ -422,7 +490,7 @@ def build(conn: psycopg.Connection, uid: int, a: dict, v2: bool = False, auto: b
     elif kind in TYPES_V2:
         card = _build_v2(conn, uid, kind, a)
     elif kind == "actions":
-        card = _actions(a.get("buttons"))
+        card = _actions(a.get("buttons"), allowed)
     elif kind == "training":
         card = _training(conn, uid, _day(conn, uid, a.get("date")))
     elif kind == "meal":
@@ -433,7 +501,7 @@ def build(conn: psycopg.Connection, uid: int, a: dict, v2: bool = False, auto: b
         card = _sleep(conn, uid, _day(conn, uid, a.get("date")) if a.get("date") else None, v2)
     else:
         card = _metric(conn, uid, a.get("metric"), _day(conn, uid, a.get("date")), a.get("days"))
-    return plain({"v": 1, **card})
+    return plain({"v": 1, **_sanitize_open_actions(card, allowed)})
 
 
 def auto_spec(tool: str, args: dict, v2: bool = False, reads: bool = False) -> dict | None:
@@ -497,7 +565,13 @@ def written(tool: str, res) -> dict | None:
 
 def spec_key(a: dict) -> tuple:
     """What makes two cards the same within a turn (show_card arguments or an automatic spec)."""
-    return tuple((a or {}).get(k) for k in ("type", "date", "metric", "id", "slot", "range"))
+    a = a or {}
+    base = tuple(a.get(k) for k in ("type", "date", "metric", "id", "slot", "range"))
+    if a.get("type") == "actions":
+        btns = tuple((str((b or {}).get("page") or ""), str((b or {}).get("label") or ""), str((b or {}).get("text") or ""))
+                     for b in (a.get("buttons") or []) if isinstance(b, dict))
+        return (*base, btns)
+    return base
 
 
 def summary(card: dict) -> str:

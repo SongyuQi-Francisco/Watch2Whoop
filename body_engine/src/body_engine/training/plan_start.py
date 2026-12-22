@@ -30,10 +30,11 @@ def _groups(muscles) -> set[str]:
 
 
 def session_groups(day: dict) -> set[str]:
-    """Major muscle groups a plan day trains (strength exercises' primary muscles; add-on warm-ups excluded)."""
+    """Major muscle groups a plan day trains (strength exercises' primary muscles; add-on warm-ups and a training card's
+    warm-up phase excluded)."""
     out: set[str] = set()
     for ex in day.get("exercises") or []:
-        if ex.get("addon") or (ex.get("category") or "strength") != "strength":
+        if ex.get("addon") or ex.get("phase") == "warmup" or (ex.get("category") or "strength") != "strength":
             continue
         out |= _groups(ex.get("primary_muscles"))
     if not out:

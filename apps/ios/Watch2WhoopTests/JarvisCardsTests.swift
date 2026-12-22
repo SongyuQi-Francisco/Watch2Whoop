@@ -16,7 +16,8 @@ final class JarvisCardsTests: XCTestCase {
     "vo2max", "monitor", "data_status", "product",
   ]
   private static let openPages = ["today", "trends", "record.training", "food", "sleep", "profile", "food.recipes", "food.shopping", "recipe",
-                                  "healthspan", "lab", "trends.report", "supplements", "data_status"]
+                                  "healthspan", "lab", "trends.report", "supplements", "data_status",
+                                  "journal", "circles", "me", "sync_center", "inbox", "whats_new"]
   private static let sendKeys = ["adjust_training", "next_meal", "explain_trend", "analyze_muscles", "more_meals", "log_recipe", "recipe_steps",
                                  "shopping_plan", "undo_meal", "explain_recovery", "explain_stress", "improve_body_age", "improve_vo2max",
                                  "explain_monitor", "explain_lab", "log_supplements", "explain_journal", "explain_report", "explain_sleep",
@@ -256,10 +257,32 @@ final class JarvisCardsTests: XCTestCase {
     XCTAssertEqual(R.route(page: "sleep", card: json(#"{"date":"2026-01-02"}"#), circles: true), .detail(.sleep(date: "2026-01-02")))
     XCTAssertEqual(R.route(page: "explain.hrv", card: json(#"{"title":"HRV"}"#), circles: true), .detail(.explain(key: "hrv", title: "HRV")))
     XCTAssertEqual(R.route(page: "today", card: nil, circles: true), .tab(.today, nil))
-    XCTAssertEqual(R.route(page: "trends", card: nil, circles: true), .tab(.trends, .trends(.metrics)))
+    XCTAssertEqual(R.route(page: "trends", card: nil, circles: true), .tab(.trends, .trends(.metrics, end: nil, metric: nil)))
+    XCTAssertEqual(R.route(page: "trends",
+                           card: json(#"{"type":"trend","metric":"hrv","trend":{"end":"2026-10-20"}}"#),
+                           circles: true),
+                   .tab(.trends, .trends(.metrics, end: "2026-10-20", metric: "hrv")))
+    XCTAssertEqual(R.route(page: "trends",
+                           card: json(#"{"type":"metric","metric":"rhr","dates":["2026-10-14","2026-10-20"]}"#),
+                           circles: true),
+                   .tab(.trends, .trends(.metrics, end: "2026-10-20", metric: "resting_hr")))
+    XCTAssertEqual(R.route(page: "trends",
+                           card: json(#"{"type":"metric","metric":"sleep","dates":["2026-10-20"]}"#),
+                           circles: true),
+                   .tab(.trends, .trends(.metrics, end: "2026-10-20", metric: "sleep_hours")))
+    XCTAssertEqual(R.route(page: "trends",
+                           card: json(#"{"type":"hr_zones","date":"2026-10-20"}"#),
+                           circles: true),
+                   .tab(.trends, .trends(.metrics, end: "2026-10-20", metric: "hr_zones")))
+    XCTAssertEqual(R.route(page: "trends",
+                           card: json(#"{"type":"trend","metric":"unknown_metric","trend":{"end":"2026-10-20"}}"#),
+                           circles: true),
+                   .tab(.trends, .trends(.metrics, end: "2026-10-20", metric: nil)))
     XCTAssertEqual(R.route(page: "healthspan", card: nil, circles: true), .detail(.bodyAge))
     XCTAssertEqual(R.route(page: "healthspan", card: nil, circles: false), .detail(.bodyAge))
-    XCTAssertEqual(R.route(page: "trends.report", card: nil, circles: true), .tab(.trends, .trends(.report)))
+    XCTAssertEqual(R.route(page: "trends.report", card: nil, circles: true), .tab(.trends, .trends(.report, end: nil, metric: nil)))
+    XCTAssertEqual(R.route(page: "trends.report", card: json(#"{"type":"report","end":"2026-10-20"}"#), circles: true),
+                   .tab(.trends, .trends(.report, end: "2026-10-20", metric: nil)))
     XCTAssertEqual(R.route(page: "record.training", card: nil, circles: true), .tab(.record, .training))
     // food is a segment of 记录 (2.0.1), with or without the friends flag
     XCTAssertEqual(R.route(page: "food", card: nil, circles: true), .tab(.record, .food(.diet)))
@@ -267,6 +290,85 @@ final class JarvisCardsTests: XCTestCase {
     XCTAssertEqual(R.route(page: "food.shopping", card: nil, circles: false), .tab(.record, .food(.shopping)))
     XCTAssertEqual(R.route(page: "food.recipes", card: nil, circles: true), .tab(.record, .food(.recipes)))
     XCTAssertEqual(R.route(page: "recipe", card: json(#"{"id":12}"#), circles: true), .tab(.record, .food(.recipe(id: "12"))))
+    // 6 existing app destinations added for iOS 2.1.1+
+    XCTAssertEqual(R.route(page: "me", card: nil, circles: true), .tab(.me, nil))
+    XCTAssertEqual(R.route(page: "journal", card: nil, circles: true), .app(.journal))
+    XCTAssertEqual(R.route(page: "circles", card: nil, circles: true), .app(.circles(post: nil)))
+    XCTAssertEqual(R.route(page: "sync_center", card: nil, circles: true), .app(.syncCenter))
+    XCTAssertEqual(R.route(page: "inbox", card: nil, circles: true), .app(.inbox(item: nil)))
+    XCTAssertEqual(R.route(page: "whats_new", card: nil, circles: true), .app(.whatsNew))
+  }
+
+  func testOpenLabelsBilingual() {
+    Lang.override = "zh"
+    XCTAssertEqual(JarvisCards.openLabel("profile"), "个人资料")
+    XCTAssertEqual(JarvisCards.openLabel("trends"), "打开身体")
+    XCTAssertEqual(JarvisCards.openLabel("journal"), "打开日记")
+    XCTAssertEqual(JarvisCards.openLabel("circles"), "打开圈子")
+    XCTAssertEqual(JarvisCards.openLabel("me"), "打开「我」")
+    XCTAssertEqual(JarvisCards.openLabel("sync_center"), "同步中心")
+    XCTAssertEqual(JarvisCards.openLabel("inbox"), "消息中心")
+    XCTAssertEqual(JarvisCards.openLabel("whats_new"), "更新记录")
+    XCTAssertNil(JarvisCards.openLabel("future_unknown_page"))
+
+    Lang.override = "en"
+    XCTAssertEqual(JarvisCards.openLabel("profile"), "Profile")
+    XCTAssertEqual(JarvisCards.openLabel("trends"), "Open body")
+    XCTAssertEqual(JarvisCards.openLabel("journal"), "Open journal")
+    XCTAssertEqual(JarvisCards.openLabel("circles"), "Open circles")
+    XCTAssertEqual(JarvisCards.openLabel("me"), "Open Me")
+    XCTAssertEqual(JarvisCards.openLabel("sync_center"), "Sync center")
+    XCTAssertEqual(JarvisCards.openLabel("inbox"), "Messages")
+    XCTAssertEqual(JarvisCards.openLabel("whats_new"), "What's new")
+  }
+
+  func testRouterOpenStateTransitionsForCockpitAndChat() {
+    let router = JarvisRouter()
+    var selectedTabs: [AppTab] = []
+    var appRoutes: [AppModel.Route] = []
+    router.selectTab = { selectedTabs.append($0) }
+    router.openAppRoute = { appRoutes.append($0) }
+
+    // From cockpit (router.sheet == nil): all 6 detail pages set router.detail while keeping sheet == nil
+    let detailPages: [(String, JSONValue?, JarvisDetail)] = [
+      ("sleep", json(#"{"date":"2026-10-20"}"#), .sleep(date: "2026-10-20")),
+      ("healthspan", nil, .bodyAge),
+      ("lab", json(#"{"test_key":"uric_acid","test_name":"尿酸"}"#), .lab(key: "uric_acid", name: "尿酸")),
+      ("supplements", nil, .supplements),
+      ("data_status", nil, .dataStatus),
+      ("profile", nil, .profile),
+    ]
+    for (page, card, expected) in detailPages {
+      router.sheet = nil
+      router.detail = nil
+      router.open(page: page, card: card)
+      XCTAssertNil(router.sheet, page)
+      XCTAssertEqual(router.detail, expected, page)
+    }
+
+    // From chat (router.sheet == .chat): opening a detail keeps .chat underneath
+    router.sheet = .chat
+    router.detail = nil
+    router.open(page: "sleep", card: json(#"{"date":"2026-10-21"}"#))
+    XCTAssertEqual(router.sheet, .chat)
+    XCTAssertEqual(router.detail, .sleep(date: "2026-10-21"))
+
+    // Opening a tab clears both sheet and detail, passes trends payload through
+    router.open(page: "trends", card: json(#"{"type":"trend","metric":"hrv","trend":{"end":"2026-10-21"}}"#))
+    XCTAssertNil(router.sheet)
+    XCTAssertNil(router.detail)
+    XCTAssertEqual(selectedTabs, [.trends])
+    XCTAssertEqual(TrendsLink.shared.take(), TrendsLink.Request(end: "2026-10-21", range: nil, mode: .metrics, metric: "hrv"))
+
+    // Opening an app route from cockpit (no sheet) fires synchronously
+    for (page, expected) in [("journal", AppModel.Route.journal),
+                             ("circles", AppModel.Route.circles(post: nil)),
+                             ("sync_center", AppModel.Route.syncCenter),
+                             ("inbox", AppModel.Route.inbox(item: nil)),
+                             ("whats_new", AppModel.Route.whatsNew)] {
+      router.open(page: page)
+      XCTAssertEqual(appRoutes.last, expected, page)
+    }
   }
 
   func testPageLink() {
@@ -284,8 +386,10 @@ final class JarvisCardsTests: XCTestCase {
     link.ask(.training, circles: true)
     XCTAssertEqual(link.segment, .training)
     link.segment = nil
-    link.ask(.trends(.report), circles: true)
-    XCTAssertEqual(TrendsLink.shared.take(), TrendsLink.Request(end: nil, range: nil, mode: .report))
+    link.ask(.trends(.report, end: "2026-10-20", metric: nil), circles: true)
+    XCTAssertEqual(TrendsLink.shared.take(), TrendsLink.Request(end: "2026-10-20", range: nil, mode: .report, metric: nil))
+    link.ask(.trends(.metrics, end: "2026-10-20", metric: "hrv"), circles: true)
+    XCTAssertEqual(TrendsLink.shared.take(), TrendsLink.Request(end: "2026-10-20", range: nil, mode: .metrics, metric: "hrv"))
   }
 
   func testAnyKeepsTheShapeOfJSONSerialization() {

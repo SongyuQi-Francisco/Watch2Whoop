@@ -177,7 +177,7 @@
     ],
     [
      "help",
-     "操作说明（playbook）：规划采购、排一周训练、复盘一周、照片记餐",
+     "操作说明（playbook）：规划采购、排一周训练、复盘一周、照片记餐、博主训练做成卡片",
      [
       "get_playbook"
      ]
@@ -187,6 +187,23 @@
      "今天页首页：放上 / 移走卡片、关注点（新版首页 ui_ai_first）",
      [
       "set_home"
+     ]
+    ],
+    [
+     "training_cards",
+     "训练卡片 / 跟练：把跟练博主的视频 / 图文整理成一次训练（热身 + 训练两段，带讲解要点），博主的训练计划和跟练，用户自己拼的组合，排进 / 移出周计划、删除；关注的跟练博主和更新提醒",
+     [
+      "get_training_cards",
+      "propose_training_card",
+      "save_training_card",
+      "add_card_to_plan",
+      "save_card_plan",
+      "follow_card_plan",
+      "delete_card_plan",
+      "remove_card_from_plan",
+      "delete_training_card",
+      "get_followed_creators",
+      "save_followed_creator"
      ]
     ]
    ]
@@ -309,7 +326,7 @@
     ],
     [
      "help",
-     "操作说明（playbook）：规划采购、排一周训练、复盘一周、照片记餐",
+     "操作说明（playbook）：规划采购、排一周训练、复盘一周、照片记餐、博主训练做成卡片",
      [
       "get_playbook"
      ]
@@ -318,6 +335,15 @@
      "home",
      "今天页首页：放上 / 移走卡片、关注点（新版首页 ui_ai_first）",
      null
+    ],
+    [
+     "training_cards",
+     "训练卡片 / 跟练：把跟练博主的视频 / 图文整理成一次训练（热身 + 训练两段，带讲解要点），博主的训练计划和跟练，用户自己拼的组合，排进 / 移出周计划、删除；关注的跟练博主和更新提醒",
+     [
+      "get_training_cards",
+      "propose_training_card",
+      "get_followed_creators"
+     ]
     ]
    ]
   },
@@ -449,7 +475,7 @@
    },
    {
     "group": "help",
-    "about": "操作说明（playbook）：规划采购、排一周训练、复盘一周、照片记餐",
+    "about": "操作说明（playbook）：规划采购、排一周训练、复盘一周、照片记餐、博主训练做成卡片",
     "tools": [
      "get_playbook"
     ]
@@ -457,6 +483,11 @@
    {
     "group": "home",
     "about": "今天页首页：放上 / 移走卡片、关注点（新版首页 ui_ai_first）",
+    "tools": []
+   },
+   {
+    "group": "training_cards",
+    "about": "训练卡片 / 跟练：把跟练博主的视频 / 图文整理成一次训练（热身 + 训练两段，带讲解要点），博主的训练计划和跟练，用户自己拼的组合，排进 / 移出周计划、删除；关注的跟练博主和更新提醒",
     "tools": []
    }
   ],
@@ -640,7 +671,7 @@
     ],
     [
      "help",
-     "操作说明（playbook）：规划采购、排一周训练、复盘一周、照片记餐",
+     "操作说明（playbook）：规划采购、排一周训练、复盘一周、照片记餐、博主训练做成卡片",
      [
       "get_playbook"
      ]
@@ -650,6 +681,23 @@
      "今天页首页：放上 / 移走卡片、关注点（新版首页 ui_ai_first）",
      [
       "set_home"
+     ]
+    ],
+    [
+     "training_cards",
+     "训练卡片 / 跟练：把跟练博主的视频 / 图文整理成一次训练（热身 + 训练两段，带讲解要点），博主的训练计划和跟练，用户自己拼的组合，排进 / 移出周计划、删除；关注的跟练博主和更新提醒",
+     [
+      "get_training_cards",
+      "propose_training_card",
+      "save_training_card",
+      "add_card_to_plan",
+      "save_card_plan",
+      "follow_card_plan",
+      "delete_card_plan",
+      "remove_card_from_plan",
+      "delete_training_card",
+      "get_followed_creators",
+      "save_followed_creator"
      ]
     ]
    ]
@@ -825,7 +873,7 @@
    },
    {
     "group": "help",
-    "about": "操作说明（playbook）：规划采购、排一周训练、复盘一周、照片记餐",
+    "about": "操作说明（playbook）：规划采购、排一周训练、复盘一周、照片记餐、博主训练做成卡片",
     "tools": [
      "get_playbook"
     ]
@@ -835,6 +883,23 @@
     "about": "今天页首页：放上 / 移走卡片、关注点（新版首页 ui_ai_first）",
     "tools": [
      "set_home"
+    ]
+   },
+   {
+    "group": "training_cards",
+    "about": "训练卡片 / 跟练：把跟练博主的视频 / 图文整理成一次训练（热身 + 训练两段，带讲解要点），博主的训练计划和跟练，用户自己拼的组合，排进 / 移出周计划、删除；关注的跟练博主和更新提醒",
+    "tools": [
+     "get_training_cards",
+     "propose_training_card",
+     "save_training_card",
+     "add_card_to_plan",
+     "save_card_plan",
+     "follow_card_plan",
+     "delete_card_plan",
+     "remove_card_from_plan",
+     "delete_training_card",
+     "get_followed_creators",
+     "save_followed_creator"
     ]
    }
   ],

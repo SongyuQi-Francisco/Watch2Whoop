@@ -461,9 +461,9 @@ final class CockpitController: ObservableObject {
   }
 
   /// The answer's primary action (a page of the app).
-  func openPrimary(_ page: String) {
+  func openPrimary(_ page: String, card: JSONValue? = nil) {
     close()
-    router?.open(page: page)
+    router?.open(page: page, card: card)
   }
 
   private func failed(_ message: String?) {
@@ -547,7 +547,7 @@ enum TurnReading: Equatable {
       for act in c["actions"]?.array ?? [] where act["kind"]?.string == "open" {
         guard let page = act["page"]?.string else { continue }
         let title = page == "record.training" ? tr("开始训练", "Start workout") : JarvisCards.openLabel(page)
-        if let title { return CockpitReply.Primary(title: title, page: page) }
+        if let title { return CockpitReply.Primary(title: title, page: page, card: c) }
       }
     }
     return nil

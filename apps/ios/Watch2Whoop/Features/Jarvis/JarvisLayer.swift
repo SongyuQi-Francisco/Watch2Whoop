@@ -12,6 +12,7 @@ import UIKit
 struct JarvisLayer: View {
   @Binding var tab: AppTab
   @EnvironmentObject private var session: AccountSession
+  @EnvironmentObject private var app: AppModel
   @StateObject private var router = JarvisRouter()
   @StateObject private var cockpit = CockpitController(voice: JarvisVoice())
 
@@ -30,11 +31,18 @@ struct JarvisLayer: View {
       .frame(width: g.size.width, height: g.size.height, alignment: .topLeading)
     }
     .sheet(item: $router.sheet) { s in sheet(s) }
+    // Detail sheets opened from the cockpit (when no Jarvis sheet is up); when the chat sheet is open, JarvisChatView
+    // presents $router.detail over itself so the conversation stays underneath without colliding with this sheet.
+    .sheet(item: Binding(get: { router.sheet == nil ? router.detail : nil },
+                         set: { if $0 == nil && router.sheet == nil { router.detail = nil } })) { d in
+      JarvisDetailSheet(detail: d) { router.detail = nil }.environmentObject(session)
+    }
     .onAppear {
       router.attach(session)
       cockpit.attach(router: router, session: session)
       router.page = tab.rawValue
       router.selectTab = { t in tab = t }
+      router.openAppRoute = { r in app.route = r }
       cockpit.voice.onInterrupted = {
         cockpit.close()
         router.show(tr("被系统打断，没有发送", "Interrupted by the system; nothing was sent"))
@@ -49,6 +57,9 @@ struct JarvisLayer: View {
     }
     .onChange(of: router.sheet) { s in
       if s != nil && cockpit.mode != .idle { cockpit.close() }
+    }
+    .onChange(of: router.detail) { d in
+      if d != nil && cockpit.mode != .idle { cockpit.close() }
     }
     // didBecomeActive, not willEnterForeground: a stream that drops while the app is only inactive (Control Center, a call
     // banner, the moment between background and active) is then picked up too, instead of waiting for the next return

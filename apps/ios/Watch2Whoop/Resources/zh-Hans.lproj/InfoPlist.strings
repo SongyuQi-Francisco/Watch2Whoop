@@ -3,4 +3,4 @@
 "NSHealthUpdateUsageDescription" = "Watch2Whoop 不会把你的数据写入「健康」。只有开发者的测试版本会在模拟器里写入示例数据。";
 "NSCameraUsageDescription" = "用来扫描设置二维码；在你选择时，也用来给 Jarvis 或头像拍照。照片会传到你在 Watch2Whoop 服务器上的账号，只有发给 Jarvis 时才会交给 AI。";
 "NSMicrophoneUsageDescription" = "只在你按住麦克风和 Jarvis 说话时使用。语音在这台 iPhone 或 Watch2Whoop 服务器上转成文字，不保存录音。";
-"NSSpeechRecognitionUsageDescription" = "只在你和 Jarvis 说话时使用：用 Apple 的本机识别在这台 iPhone 上把语音转成文字。";
+"NSSpeechRecognitionUsageDescription" = "在你和 Jarvis 说话时使用，导入博主的训练视频时也用它把讲解转成文字：都用 Apple 的本机识别，在这台 iPhone 上完成。";

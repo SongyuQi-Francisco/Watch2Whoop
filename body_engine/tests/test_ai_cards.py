@@ -124,16 +124,24 @@ def test_v2_summaries_are_short():
 
 
 def test_every_card_action_is_drawn_by_the_page():
-    """Each open page / send key a card can carry has its label in ai.js and (pages) a route in app.js goPage."""
+    """Each legacy open page / send key has its label in frozen web ai.js and route in app.js;
+    all OPEN_PAGES (including iOS 2.1.1+ pages) have bilingual openLabel and route cases in the native iOS app."""
     from pathlib import Path
     static = Path(cards.__file__).parent.parent / "web" / "static"
     ai_js, app_js = (static / "ai.js").read_text(encoding="utf-8"), (static / "app.js").read_text(encoding="utf-8")
     for key in cards.SEND_KEYS:
         assert f"    {key}: " in ai_js, key
-    for page in cards.OPEN_PAGES:
+    for page in cards.OPEN_PAGES_BASE:
         assert f'"{page}": tr(' in ai_js or f"{page}: tr(" in ai_js, page
         tab = page.split(".")[0]
         assert f'page === "{page}"' in app_js or f'"{tab}"' in app_js, page
+    ios_jarvis = Path(cards.__file__).parents[3] / "apps" / "ios" / "Watch2Whoop" / "Features" / "Jarvis"
+    if ios_jarvis.is_dir():
+        ios_cards = (ios_jarvis / "JarvisCards.swift").read_text(encoding="utf-8")
+        ios_router = (ios_jarvis / "JarvisRouter.swift").read_text(encoding="utf-8")
+        for page in cards.OPEN_PAGES:
+            assert f'case "{page}":' in ios_cards, page
+            assert f'case "{page}":' in ios_router, page
 
 
 def test_v2_read_auto_covers_the_common_reads_and_no_ecg():
@@ -146,3 +154,312 @@ def test_v2_read_auto_covers_the_common_reads_and_no_ecg():
     assert cards.auto_spec("add_lab_results", {"results": [{"test": "尿酸", "test_key": "uric_acid"}]}, v2=True) == \
         {"type": "lab", "date": None, "metric": "uric_acid"}
     assert "ecg" not in cards.TYPES_V2 and "cardio" not in cards.TYPES_V2
+
+
+# ---------------------------------------------------------------- P0 fixes: B3, version-gated pages, B2 confirm auto cards, READ_AUTO + cap
+def test_circles_tab_is_in_page_groups_and_gets_body_tools():
+    """B3: every iOS AppTab rawValue (today / trends / circles / food / record / me) maps to tool groups in PAGE_GROUPS."""
+    for tab in ("today", "trends", "circles", "food", "record", "me"):
+        assert tab in P.PAGE_GROUPS, tab
+        assert toolsets.known_page(tab), tab
+    assert toolsets.page_groups("circles") == ("body",)
+    circle_tools = {t.name for t in toolsets.for_page(TOOLS, "circles")}
+    assert "get_friends_overview" in circle_tools
+    assert "get_friends_overview" not in {t.name for t in toolsets.for_page(TOOLS, None)}
+
+
+def test_extended_open_pages_version_gate():
+    """New 6 iOS pages are gated behind ios-native >= 2.1.1; 2.1.0, web and headerless clients only see the 14 legacy pages."""
+    from starlette.requests import Request
+    from body_engine.client import policy as client_policy
+
+    def req(headers: dict[str, str]):
+        raw = [(k.lower().encode(), v.encode()) for k, v in headers.items()]
+        return Request({"type": "http", "method": "POST", "path": "/v1/assistant/chat", "headers": raw})
+
+    assert set(cards.OPEN_PAGES_IOS_211) == {"journal", "circles", "me", "sync_center", "inbox", "whats_new"}
+    assert len(cards.OPEN_PAGES_BASE) == 14 and len(cards.OPEN_PAGES) == 20
+
+    # Headerless / web / old iOS (2.0.0, 2.1.0) -> False
+    assert not cards.supports_extended_pages(client_policy.client_of(req({}), {"auth": "token"}))
+    assert not cards.supports_extended_pages(client_policy.client_of(req({}), {"auth": "session"}))
+    assert not cards.supports_extended_pages(client_policy.client_of(
+        req({"X-App-Client": "ios-native", "X-App-Version": "2.0.0"}), {"auth": "token"}))
+    assert not cards.supports_extended_pages(client_policy.client_of(
+        req({"X-App-Client": "ios-native", "X-App-Version": "2.1.0", "X-App-Build": "12"}), {"auth": "token"}))
+    # iOS 2.1.1+ -> True
+    assert cards.supports_extended_pages(client_policy.client_of(
+        req({"X-App-Client": "ios-native", "X-App-Version": "2.1.1", "X-App-Build": "13"}), {"auth": "token"}))
+    assert cards.supports_extended_pages(client_policy.client_of(
+        req({"X-App-Client": "ios-native", "X-App-Version": "2.2.0"}), {"auth": "token"}))
+
+    # Prompt and tool schema respect the gate
+    assert cards.PROMPT_PAGES_211 not in cards.prompt(True, False, extended_pages=False)
+    assert cards.PROMPT_PAGES_211 in cards.prompt(True, False, extended_pages=True)
+    for page in cards.OPEN_PAGES_IOS_211:
+        assert page in cards.prompt(True, False, extended_pages=True)
+    ext_buttons = cards.tool(True, False, extended_pages=True).input_schema["properties"]["buttons"]["items"]["properties"]
+    assert set(cards.OPEN_PAGES_IOS_211) <= set(ext_buttons["page"]["enum"])
+    assert "page" not in cards.tool(True, False, extended_pages=False).input_schema["properties"]["buttons"]["items"]["properties"]
+
+    # Card builder rejects new pages for older clients and accepts them for 2.1.1+
+    for page in cards.OPEN_PAGES_IOS_211:
+        with pytest.raises(ValueError):
+            cards.build(None, 1, {"type": "actions", "buttons": [{"page": page}]}, extended_pages=False)
+        card = cards.build(None, 1, {"type": "actions", "buttons": [{"page": page}]}, extended_pages=True)
+        assert card["actions"] == [{"kind": "open", "page": page}]
+
+    # Sanitizer strips disallowed open actions while keeping allowed ones
+    mixed = {"type": "test", "actions": [{"kind": "open", "page": "today"}, {"kind": "open", "page": "sync_center"},
+                                         {"kind": "send", "key": "next_meal"}]}
+    assert cards._sanitize_open_actions(mixed, cards.OPEN_PAGES_BASE)["actions"] == [
+        {"kind": "open", "page": "today"}, {"kind": "send", "key": "next_meal"}]
+    assert cards._sanitize_open_actions(mixed, cards.OPEN_PAGES)["actions"] == mixed["actions"]
+
+
+class _FakeConn:
+    """Minimal DB stub for unit-testing ai/chat card flows without Postgres."""
+
+    def __init__(self):
+        self.next_id = 100
+        self.stored_cards: list[tuple[int, dict]] = []
+        self.messages: list[dict] = []
+        self.tool_rows: dict[int, dict] = {}
+
+    def transaction(self):
+        from contextlib import nullcontext
+        return nullcontext()
+
+    def commit(self):
+        pass
+
+    def execute(self, sql: str, params=()):
+        s = " ".join(sql.split())
+        if s.startswith("UPDATE ai_tool_calls SET card ="):
+            card_val, row_id, _ = params
+            self.stored_cards.append((row_id, card_val.obj if hasattr(card_val, "obj") else card_val))
+            return self._res([])
+        if s.startswith("INSERT INTO ai_messages"):
+            self.next_id += 1
+            self.messages.append({"id": self.next_id, "role": params[2], "content": params[3].obj})
+            return self._res([{"id": self.next_id}])
+        if s.startswith("INSERT INTO ai_tool_calls"):
+            self.next_id += 1
+            self.tool_rows[self.next_id] = {"call_id": params[3], "tool": params[4], "status": params[6], "result": params[7]}
+            return self._res([{"id": self.next_id}])
+        if s.startswith("SELECT id, tool, args FROM ai_tool_calls"):
+            return self._res([])
+        if s.startswith("SELECT content FROM ai_messages"):
+            return self._res([{"content": [{"type": "tool_call", "id": "c1", "name": "undo_meal_log", "args": {}}]}])
+        if s.startswith("SELECT call_id, status, result FROM ai_tool_calls"):
+            return self._res(list(self.tool_rows.values()))
+        return self._res([])
+
+    @staticmethod
+    def _res(rows):
+        class _R:
+            def __init__(self, xs):
+                self._xs = xs
+
+            def fetchone(self):
+                return self._xs[0] if self._xs else None
+
+            def fetchall(self):
+                return list(self._xs)
+
+            def __iter__(self):
+                return iter(self._xs)
+
+        return _R(rows)
+
+
+def test_confirm_events_emits_auto_card_and_dedups_across_continuation(monkeypatch):
+    """B2: approving a confirmed undo tool emits its AUTO_V2 card and passes `shown` to the follow-up turn."""
+    from body_engine.ai import chat as chat_mod, parity, posture
+
+    conn = _FakeConn()
+    viewer = {"id": 1, "token_scopes": ["read", "write"]}
+    provider = {"id": 10, "kind": "anthropic", "model": "claude-sonnet-4-6"}
+    conv = {"id": 7, "user_id": 1, "pages": ["food"], "own_only": True, "system_prompt": "sys"}
+    row = {"id": 42, "conversation_id": 7, "message_id": 5, "tool": "undo_meal_log", "args": {"log_id": 9}}
+    captured_turns: dict = {}
+
+    monkeypatch.setattr(cards, "enabled", lambda c, u: True)
+    monkeypatch.setattr(cards, "v2_enabled", lambda c, u: True)
+    monkeypatch.setattr(parity, "on", lambda c, u: False)
+    monkeypatch.setattr(posture, "finish_turn", lambda c, cid, uid: None)
+    monkeypatch.setattr(chat_mod, "_exec_raw", lambda c, v, p, rid, name, args: ("done", '{"undone":true}', {"undone": True}))
+    monkeypatch.setattr(cards, "build", lambda c, u, spec, v2=False, auto=False, extended_pages=False: {
+        "v": 1, "type": spec["type"], "date": "2026-10-20", "actions": [{"kind": "open", "page": "food"}]})
+    monkeypatch.setattr(cards, "summary", lambda card: f"已显示 {card['type']} 卡")
+
+    def fake_turns(c, v, p, cv, ad, sc, *, extended_pages=False, shown=None):
+        captured_turns["shown"] = set(shown or set())
+        captured_turns["extended_pages"] = extended_pages
+        yield chat_mod.ev("done", conversation_id=cv["id"])
+
+    monkeypatch.setattr(chat_mod, "_turns", fake_turns)
+
+    evs = list(chat_mod._confirm_events(conn, viewer, row, conv, provider, None, approve=True, extended_pages=True))
+    card_evs = [e for e in evs if e["event"] == "card"]
+    assert len(card_evs) == 1
+    assert card_evs[0]["data"]["call_id"] == 42 and card_evs[0]["data"]["card"]["type"] == "meal"
+    assert conn.stored_cards == [(42, card_evs[0]["data"]["card"])]
+    assert cards.spec_key({"type": "meal", "date": None}) in captured_turns["shown"]
+    assert captured_turns["extended_pages"] is True
+
+    # Declining emits no card
+    conn_rej = _FakeConn()
+    evs_rej = list(chat_mod._confirm_events(conn_rej, viewer, row, conv, provider, None, approve=False))
+    assert not [e for e in evs_rej if e["event"] == "card"]
+
+
+def test_api_model_triggers_read_auto_and_enforces_max_cards_per_turn(monkeypatch):
+    """READ_AUTO fires for non-fallback API providers too, and every turn is hard-capped at MAX_CARDS_PER_TURN=2."""
+    from types import SimpleNamespace
+    from body_engine.ai import chat as chat_mod, fallback, scope_guard, watch
+
+    viewer = {"id": 1, "token_scopes": ["read", "write"]}
+    provider = {"id": 10, "kind": "anthropic", "model": "claude-sonnet-4-6",
+                "monthly_budget_usd": 10.0, "price_in_per_mtok": 0.0, "price_out_per_mtok": 0.0}
+    conv = {"id": 7, "user_id": 1, "pages": ["today"], "own_only": True, "system_prompt": "sys"}
+
+    monkeypatch.setattr(cards, "enabled", lambda c, u: True)
+    monkeypatch.setattr(cards, "v2_enabled", lambda c, u: True)
+    monkeypatch.setattr(cards, "product_enabled", lambda c, u: False)
+    monkeypatch.setattr(scope_guard, "on", lambda c, u: False)
+    monkeypatch.setattr(watch, "short", lambda v: False)
+    monkeypatch.setattr(watch, "client_of", lambda v: None)
+    monkeypatch.setattr(chat_mod, "check_budget", lambda c, u, p: (0.0, 10.0))
+    monkeypatch.setattr(chat_mod, "_record_usage", lambda *a, **kw: 0.0)
+    monkeypatch.setattr(chat_mod, "_tool_sets", lambda c, u, p, o=False: (TOOLS, []))
+    monkeypatch.setattr(chat_mod, "_exec_raw", lambda c, v, p, rid, name, args: ("done", "{}", {"ok": True}))
+    monkeypatch.setattr(cards, "build", lambda c, u, spec, v2=False, auto=False, extended_pages=False: {
+        "v": 1, "type": spec["type"], "date": spec.get("date") or "2026-10-20", "actions": []})
+    monkeypatch.setattr(cards, "summary", lambda card: f"已显示 {card['type']} 卡")
+    assert not fallback.is_fallback(provider)
+
+    def _ctx(c, v, p, cv, ad):
+        if False:
+            yield
+        return "sys", []
+
+    monkeypatch.setattr(chat_mod, "_context", _ctx)
+
+    class _ScriptAdapter:
+        key = "fake"
+        shorten_history = False
+        no_tool_calls = False
+
+        def __init__(self, script):
+            self.script = list(script)
+            self.calls = []
+
+        def stream_turn(self, system, history, tools):
+            self.calls.append({"system": system, "tools": tools})
+            step = self.script.pop(0)
+            res = SimpleNamespace(text=step.get("text", ""), tool_calls=step.get("tool_calls", []),
+                                  usage={"input_tokens": 1, "output_tokens": 1}, native=None, stop="end_turn")
+            if res.text:
+                yield "text", res.text
+            yield "result", res
+
+    # Case 1: API model calls 3 read tools in READ_AUTO -> emits cards, hard-capped at 2
+    ad1 = _ScriptAdapter([
+        {"tool_calls": [
+            {"id": "r1", "name": "get_scores", "args": {"end": "2026-10-20"}},
+            {"id": "r2", "name": "get_sleep", "args": {"end": "2026-10-20"}},
+            {"id": "r3", "name": "get_weight", "args": {"end": "2026-10-20"}},
+        ]},
+        {"text": "ok"},
+    ])
+    evs1 = list(chat_mod._turns(_FakeConn(), viewer, provider, conv, ad1, False))
+    got1 = [e["data"]["card"]["type"] for e in evs1 if e["event"] == "card"]
+    assert got1 == ["recovery", "sleep"] and len(got1) == chat_mod.MAX_CARDS_PER_TURN == 2
+
+    # Case 2: write auto card takes precedence over read auto cards under the 2-card cap
+    ad2 = _ScriptAdapter([
+        {"tool_calls": [
+            {"id": "r1", "name": "get_scores", "args": {"end": "2026-10-20"}},
+            {"id": "r2", "name": "get_sleep", "args": {"end": "2026-10-20"}},
+            {"id": "w1", "name": "log_food", "args": {"items": [{"date": "2026-10-20"}]}},
+        ]},
+        {"text": "ok"},
+    ])
+    evs2 = list(chat_mod._turns(_FakeConn(), viewer, provider, conv, ad2, False))
+    got2 = [e["data"]["card"]["type"] for e in evs2 if e["event"] == "card"]
+    assert got2 == ["meal", "recovery"]
+
+    # Case 3: show_card deduplicates identical cards and caps total cards (show_card + auto) at 2
+    ad3 = _ScriptAdapter([
+        {"tool_calls": [
+            {"id": "s1", "name": "show_card", "args": {"type": "recovery", "date": "2026-10-20"}},
+            {"id": "s2", "name": "show_card", "args": {"type": "recovery", "date": "2026-10-20"}},   # duplicate
+            {"id": "s3", "name": "show_card", "args": {"type": "sleep", "date": "2026-10-20"}},      # 2nd distinct
+            {"id": "s4", "name": "show_card", "args": {"type": "weight", "date": "2026-10-20"}},     # over cap
+            {"id": "r1", "name": "get_healthspan", "args": {}},                                       # read auto also capped
+        ]},
+        {"text": "ok"},
+    ])
+    evs3 = list(chat_mod._turns(_FakeConn(), viewer, provider, conv, ad3, False))
+    got3 = [e["data"]["card"]["type"] for e in evs3 if e["event"] == "card"]
+    assert got3 == ["recovery", "sleep"]
+
+
+def test_turns_version_gate_controls_extended_open_pages(monkeypatch):
+    """_turns exposes OPEN_PAGES_IOS_211 in prompt/schema/validation only when extended_pages=True."""
+    from types import SimpleNamespace
+    from body_engine.ai import chat as chat_mod, scope_guard, watch
+
+    viewer = {"id": 1, "token_scopes": ["read", "write"]}
+    provider = {"id": 10, "kind": "anthropic", "model": "claude-sonnet-4-6",
+                "monthly_budget_usd": 10.0, "price_in_per_mtok": 0.0, "price_out_per_mtok": 0.0}
+    conv = {"id": 7, "user_id": 1, "pages": ["today"], "own_only": True, "system_prompt": "sys"}
+
+    monkeypatch.setattr(cards, "enabled", lambda c, u: True)
+    monkeypatch.setattr(cards, "v2_enabled", lambda c, u: True)
+    monkeypatch.setattr(cards, "product_enabled", lambda c, u: False)
+    monkeypatch.setattr(scope_guard, "on", lambda c, u: False)
+    monkeypatch.setattr(watch, "short", lambda v: False)
+    monkeypatch.setattr(watch, "client_of", lambda v: None)
+    monkeypatch.setattr(chat_mod, "check_budget", lambda c, u, p: (0.0, 10.0))
+    monkeypatch.setattr(chat_mod, "_record_usage", lambda *a, **kw: 0.0)
+    monkeypatch.setattr(chat_mod, "_tool_sets", lambda c, u, p, o=False: (TOOLS, []))
+
+    def _ctx(c, v, p, cv, ad):
+        if False:
+            yield
+        return "sys", []
+
+    monkeypatch.setattr(chat_mod, "_context", _ctx)
+
+    class _Adapter:
+        key = "fake"
+        shorten_history = False
+        no_tool_calls = False
+
+        def __init__(self):
+            self.calls = []
+            self.script = [
+                {"tool_calls": [{"id": "a1", "name": "show_card",
+                                 "args": {"type": "actions", "buttons": [{"page": "sync_center"}]}}]},
+                {"text": "ok"},
+            ]
+
+        def stream_turn(self, system, history, tools):
+            self.calls.append({"system": system, "tools": tools})
+            step = self.script.pop(0)
+            yield "result", SimpleNamespace(text=step.get("text", ""), tool_calls=step.get("tool_calls", []),
+                                            usage={"input_tokens": 1, "output_tokens": 1}, native=None, stop="end_turn")
+
+    ad_old = _Adapter()
+    evs_old = list(chat_mod._turns(_FakeConn(), viewer, provider, conv, ad_old, False, extended_pages=False))
+    assert cards.PROMPT_PAGES_211 not in ad_old.calls[0]["system"]
+    assert not [e for e in evs_old if e["event"] == "card"]
+    assert any(e["event"] == "tool" and e["data"]["name"] == "show_card" and e["data"]["status"] == "error" for e in evs_old)
+
+    ad_new = _Adapter()
+    evs_new = list(chat_mod._turns(_FakeConn(), viewer, provider, conv, ad_new, False, extended_pages=True))
+    assert cards.PROMPT_PAGES_211 in ad_new.calls[0]["system"]
+    got_cards = [e["data"]["card"] for e in evs_new if e["event"] == "card"]
+    assert len(got_cards) == 1 and got_cards[0]["actions"] == [{"kind": "open", "page": "sync_center"}]
