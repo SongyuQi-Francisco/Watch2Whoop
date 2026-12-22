@@ -69,7 +69,9 @@ A combo row is only useful mid-session if one tap shows how the creator does tha
   for each exercise the seconds of the video that show it (`clip_start_sec`, `clip_end_sec`); the phone cuts that part out
   of the saved video and keeps it in the app's own storage, with a still for the row. For a picture post it keeps the
   picture that shows the exercise (`media_index`). The server stores the two numbers, never the media. A phone without
-  the clip (a new phone, a card made from text) shows the cue and the link to the post instead.
+  the clip (a new phone, a card made from text) shows the cue and the link to the post instead. A combo that is saved and
+  a clip that plays on this phone are two things: when the numbers are there and the clip is not, the app says so and the
+  user can pick the video again (section 11, "When a clip is missing").
 
 An item of the user's own combo that was taken from a creator's combo keeps where it came from (`from_card_id`), so the
 phone shows the same clip and the same credit.
@@ -188,7 +190,7 @@ screenshots, the creators are fictional and every value is a made-up example.
 | Creator | Their plans (name, days a week, order), their combos filtered by body part; a combo shows the weekday it is planned on | a creator card on 跟练 |
 | Follow a plan | The plan's combos on weekdays, each day changeable, the swap for banned exercises, one button | a plan row on the creator screen |
 | Combo | Where it is from, the post link, warm-up and training; each exercise with its still, cue, sets × reps and restriction badge; "Add to weekly plan" pinned at the bottom | a combo row (creator screen, My combos) |
-| Explanation | The clip (played from the phone's own copy), sets and rest, the cues, "Open the post", "Library entry" | an exercise row of a combo; and during training, the first row of the set editor |
+| Explanation | The clip (played from the phone's own copy; "Pick the original video" when it is missing, section 11), sets and rest, the cues, "Open the post", "Library entry" | an exercise row of a combo; and during training, the first row of the set editor |
 | During training | Today's session names the creator it follows; an exercise that came from a combo shows its still, and its set editor opens with "Watch the creator's clip" | Record → Training → the set ring (as today) |
 | My combo | The Jarvis chat with the request prefilled; Jarvis shows the draft in the conversation (`propose_training_card`) and saves it only after the user says yes | "Ask Jarvis to build a combo" on 跟练 |
 | Add to weekly plan | One combo to a weekday every week or to one date (unchanged from the first version) | "Add to weekly plan" on a combo |
@@ -200,9 +202,9 @@ screenshots, the creators are fictional and every value is a made-up example.
 - The creator, combo and explanation screens are sheets of the `TrainingSheet` family (`.creator`, `.combo`, `.explain`;
   views `CreatorView`, `FollowPlanView`, `TrainingCardView`, `CardExplainView`, `CardToPlanView`).
 - `TrainingClipStore`: the phone-side store of clips and stills (`training-clips/<card id>/` in the account's own
-  folder, removed with the card and pruned against the server's list); nothing in it is uploaded. This change only reads
-  it: the explanation page plays the clip when the phone has one and otherwise shows the cue and the link to the post.
-  What writes it (cutting the saved video) is the next pull request.
+  folder, removed with the card and pruned against the server's list); nothing in it is uploaded. The
+  explanation page plays the clip when the phone has one and otherwise shows the cue and the link to the post. What
+  writes it is the import (section 10) and picking the video again (section 11).
 - The session page names the creator it follows, and the set editor of an exercise that came from a combo opens with
   "Watch the creator's clip" (`PlannedExercise.explainCardId`).
 - "Ask Jarvis to build a combo" opens the Jarvis chat with the request prefilled; the built-in AI has the card tools
@@ -290,7 +292,8 @@ saved video into the app's storage (`TrainingClipStore`), with a still each and 
 a picture post the picture that shows an exercise (`media_index`) is kept as its still. Nothing of the video is uploaded
 beyond the frame sheets of the one reading turn, which are deleted with the turn as before. The temporary copy of the
 picked video is deleted when the import screen goes: a draft that is opened later (from "Drafts read earlier") is kept
-without clips.
+as a combo without clips, and the app says how many are missing and where to get them back. Each clip is read back after it
+is cut; one that does not play, or a range that is not all inside the video, counts as missing and is never reported as kept.
 
 ### From saved posts to drafts to cards
 1. **Pick.** On a creator's screen the user adds a post (its link, its saved video or pictures), and may add more in a
@@ -427,7 +430,7 @@ form (`CreatorEditView`).
   to text, the AI) shown under it while it is read, then 草稿 (opens the draft), 没认出来 with the reason, or 已存成组合.
   The posts waiting are the rows below it, so there is no "Next: n posts" line.
 - A post that was handed over keeps being read when the sheet closes; its draft then shows under 「之前识别好的草稿」 the
-  next time 导入帖子 is opened for that creator (without the saved copy, so it is kept without clips).
+  next time 导入帖子 is opened for that creator (without the saved copy, so its combo is kept without clips and says so).
 - Above 开始识别 the page says which AI the frames and the text go to and that it is on the user's own account; with no AI
   of their own it says what is missing instead. A post the server refuses for the AI's sake (none, another one than the
   page named, the budget) is not lost: it keeps waiting with the reason shown, and goes when the user starts again.
@@ -438,6 +441,20 @@ form (`CreatorEditView`).
   typed and says so when they differ.
 - The reminder itself is the server's notification (section 10); its link lands on the Record tab, from where 跟练 is one
   tap (no new deep link in this change).
+
+**When a clip is missing** (`CardClips.swift`, tests `CardClipTests.swift`). Keeping a draft answers two questions apart: is
+the combo saved (the server), and do its clips play on this phone. When clips are missing the message and the post's row
+say how many, next to 已存成组合. The way back is on 动作讲解 of such an exercise: the line "博主的讲解在视频的 0:10–0:15，这台手机上
+没有这段片段。" and one button, 重选原视频.
+- It is there only while `card_import` is on, for a combo made from a saved video, for an exercise with usable seconds and
+  no playable clip here. Picture posts, combos made in the chat and exercises taken from another combo have no such button.
+- The picked video stays on the phone: nothing is uploaded, no AI is asked, and the combo is not saved again.
+- The cut is shown first and kept only with 存下这段: a wrong video that is long enough can only be told by looking. A video
+  that ends before the explanation does, or that can't be read, is refused with the reason; one whose length differs by
+  more than 3 s from the imported one gets a warning (the length is kept beside the clips; combos kept before this
+  have none and get no warning).
+- 存下这段 also cuts the combo's other missing clips from the same video, both exercises of a superset included. A clip that
+  plays is never replaced. Leaving the page, closing the picker or a failed cut keeps nothing.
 
 **Doors**: Record → Training → 跟练 → a creator → 导入新帖子 (the creator opens as a sheet; the import is its first
 button). 「添加博主」 on 跟练 follows a new creator, who then has a card of their own on 跟练. All of it only while
@@ -458,16 +475,20 @@ button). 「添加博主」 on 跟练 follows a new creator, who then has a card
 | Draft | exercise rows, sets × reps, 禁用 | the item's `card.warmup` / `card.main` (`sets_text`, `status`), `banned[]`, `unresolved[]` |
 | Draft | "讲解片段 0:19–0:31" / "第 2 张图" | `clip_start_sec`, `clip_end_sec` / `media_index` of each exercise |
 | Draft | "这条链接已经做成过一套组合", "已经有同名的组合" | `same_link_card_id`, `same_name_card_id` |
+| One post, after 存成组合 | "还差 2 个讲解片段" | the exercises of the draft with a clip range whose clip does not play on this phone |
+| Explanation, clip missing | "0:10–0:15" | `clip_start_sec`, `clip_end_sec` of the combo's exercise |
+| Explanation, clip missing | "这份视频长 …，导入时那份是 …" | the phone's own reading of the two copies |
 | Reminder | the creator's name, "8 days" | the due creators' `name` (up to 3), days since the last look |
 
 **Actions**: 开始识别 sends the waiting posts one after another (`POST /card-imports/{id}/items`, then polling the
 batch); a row of the draft saves the corrected draft (`PUT …/items/{item}`); 存成组合 confirms that one draft
-(`POST /card-imports/{id}/confirm` with its id) and the phone then cuts and keeps its clips; 放弃 drops the draft
+(`POST /card-imports/{id}/confirm` with its id) and the phone then cuts and keeps its clips; 重选原视频 and 存下这段 work on the
+phone alone (no request); 放弃 drops the draft
 (`DELETE …/items/{item}`); 去主页看看 opens `profile_url` on the phone (only shown when the user gave one); 看过了，没有新的 →
 `POST /creators/{id}/checked`; 编辑 changes the creator's platform, link and reminder (`PUT /creators/{id}`), 不再关注
 removes the record (`DELETE`, the combos stay); 添加博主 → `POST /creators`.
 
-**Not verified in the workspace this was written in** (no macOS, no device): simulator screenshots, cutting a clip from
-a real video, on-device speech recognition, a real post read by a real AI. The pure parts (the link, frame times, sheet
+**Not verified on a device**: cutting a clip from a video a platform saved (the tests cut, read back and play clips of
+videos they make themselves, on the simulator), on-device speech recognition, a real post read by a real AI. The pure parts (the link, frame times, sheet
 layout, transcript lines, clip seconds, the draft's body, a superset's change, the creator's form) and which AI a post goes to
 (with a stubbed server) have unit tests.

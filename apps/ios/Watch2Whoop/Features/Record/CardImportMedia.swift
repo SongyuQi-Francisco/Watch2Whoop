@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreTransferable
+import PhotosUI
 import Speech
 import SwiftUI
 import UIKit
@@ -298,14 +299,56 @@ enum CardImportMedia {
     return nil
   }
 
-  /// The part of the saved video between two seconds, as a file of its own (the caller moves it into the clip store).
-  /// The picture is copied as it is where the format allows it, and re-encoded otherwise.
-  static func cut(_ url: URL, start: Double, end: Double) async -> URL? {
-    guard end > start, start >= 0 else { return nil }
+  /// Why a clip could not be cut. Nothing was kept then.
+  enum ClipProblem: Error, Equatable {
+    /// Not a video this phone can play.
+    case unreadable
+    /// The video ends before the explanation does (its length, whole seconds).
+    case tooShort(Int)
+    /// The cut, or reading it back, did not work.
+    case failed
+
+    func message(_ m: ClipMark) -> String {
+      switch self {
+      case .unreadable: return tr("这份视频读不出来，换一份试试", "This video can't be read; try another copy")
+      case .tooShort(let s):
+        return tr("这份视频只有 \(ClipClock.text(s))，讲解在 \(m.text)，应该不是同一条。换一份试试", "This video is only \(ClipClock.text(s)) long and the explanation is at \(m.text), so it looks like another one. Try another copy")
+      case .failed: return tr("片段没切出来，什么都没存。再选一次试试", "The clip could not be cut and nothing was kept. Pick the video again")
+      }
+    }
+  }
+
+  /// The length of a file whose picture this phone really plays; nil for anything else (no video in it, damaged, cut short).
+  static func playable(_ url: URL) async -> Double? {
     let asset = AVURLAsset(url: url)
-    let range = CMTimeRange(start: CMTime(seconds: start, preferredTimescale: 600), end: CMTime(seconds: end, preferredTimescale: 600))
-    if let out = await export(asset, preset: AVAssetExportPresetPassthrough, range: range) { return out }
-    return await export(asset, preset: AVAssetExportPreset1280x720, range: range)
+    guard let (plays, duration) = try? await asset.load(.isPlayable, .duration), plays, duration.seconds.isFinite, duration.seconds > 0,
+          let tracks = try? await asset.loadTracks(withMediaType: .video), !tracks.isEmpty else { return nil }
+    let gen = AVAssetImageGenerator(asset: asset)
+    gen.maximumSize = CGSize(width: 64, height: 64)
+    guard (try? await gen.image(at: CMTime(seconds: duration.seconds / 2, preferredTimescale: 600))) != nil else { return nil }
+    return duration.seconds
+  }
+
+  /// The part of the saved video an exercise is explained in, as a file of its own (the caller moves it into the clip store).
+  /// The picture is copied as it is where the format allows it, and re-encoded otherwise; either way the result is read
+  /// back, and a part that is not all in the video is refused instead of coming out shorter.
+  static func clip(_ url: URL, _ mark: ClipMark) async throws -> URL {
+    guard let length = await playable(url) else { throw ClipProblem.unreadable }
+    // the marks were set against the length rounded to a whole second
+    guard mark.start >= 0, mark.end > mark.start, mark.start < length, mark.end <= length + 0.5 else { throw ClipProblem.tooShort(Int(length.rounded())) }
+    let end = min(mark.end, length)
+    let range = CMTimeRange(start: CMTime(seconds: mark.start, preferredTimescale: 600), end: CMTime(seconds: end, preferredTimescale: 600))
+    for preset in [AVAssetExportPresetPassthrough, AVAssetExportPreset1280x720] {
+      guard let out = await export(AVURLAsset(url: url), preset: preset, range: range) else { continue }
+      if let got = await playable(out), abs(got - (end - mark.start)) <= 1 { return out }
+      try? FileManager.default.removeItem(at: out)
+    }
+    throw ClipProblem.failed
+  }
+
+  /// The still of a clip: two seconds in, or its middle when it is shorter than that.
+  static func still(_ url: URL, of mark: ClipMark) async -> Data? {
+    await still(url, at: mark.start + min(2, (mark.end - mark.start) / 2))
   }
 }
 
@@ -320,6 +363,13 @@ struct ImportedMovie: Transferable {
       try FileManager.default.copyItem(at: received.file, to: dst)
       return ImportedMovie(url: dst)
     }
+  }
+}
+
+extension PhotosPickerItem {
+  /// The picked video as a temporary copy of its own; nil when the library could not hand it over.
+  func movie() async -> ImportedFile? {
+    (try? await loadTransferable(type: ImportedMovie.self)).flatMap { $0 }.map { ImportedFile($0.url) }
   }
 }
 

@@ -3,8 +3,9 @@ import SwiftUI
 
 /// 动作讲解 (docs/training-cards.md section 8): how a creator explains one exercise of a combo. The clip cut from the
 /// video the user saved plays here when this phone keeps one (`TrainingClipStore`; it is never uploaded); without one the
-/// page still gives the creator's cue, the sets and the link to the post. Opened from a combo's exercise and, during
-/// training, from the set editor of an exercise that came from a combo.
+/// page still gives the creator's cue, the sets and the link to the post, and where the combo says which seconds of a
+/// saved video explain the exercise, the user can pick that video again (`ClipRestore`; with `card_import` on). Opened from a
+/// combo's exercise and, during training, from the set editor of an exercise that came from a combo.
 struct CardExplainView: View {
   let nav: TrainingNav
   /// The combo whose creator explains it (in the user's own combo: the combo the exercise was taken from).
@@ -14,6 +15,10 @@ struct CardExplainView: View {
   @State private var card: TrainingCardDetail?
   @State private var failed: String?
   @State private var player: AVPlayer?
+  /// The phone's copy was looked for (and read): only then is a missing clip called missing.
+  @State private var checked = false
+  /// Importing is on for this account (the follow-along page says so).
+  @State private var importing = false
 
   var body: some View {
     TrainingPage(nav: nav, title: tr("动作讲解", "Explanation")) {
@@ -29,9 +34,14 @@ struct CardExplainView: View {
     .onDisappear { player?.pause() }
   }
 
+  /// The seconds to cut again when this phone has no clip of them (nil: nothing to offer).
+  private var mark: ClipMark? {
+    ClipRestore.offer(card, slug: slug, importing: importing, here: player != nil || !checked)
+  }
+
   private func content(_ c: TrainingCardDetail, _ x: TrainingCardDetail.Item?) -> some View {
     VStack(alignment: .leading, spacing: 12) {
-      clip
+      clip(c)
       VStack(alignment: .leading, spacing: 4) {
         Text(x?.name ?? c.title).font(.system(size: 22, weight: .semibold)).foregroundColor(Palette.text).fixedSize(horizontal: false, vertical: true)
         Text(line(c, x)).font(Typo.caption).foregroundColor(Palette.text2).fixedSize(horizontal: false, vertical: true)
@@ -68,31 +78,38 @@ struct CardExplainView: View {
     }
   }
 
-  /// The clip kept on this phone; else its still; else one quiet line (a combo made in the chat has no clip).
-  @ViewBuilder private var clip: some View {
+  /// The clip kept on this phone; else what can be shown of it: the still, the way to cut the clip again, or one quiet
+  /// line (a combo made in the chat has no clip).
+  @ViewBuilder private func clip(_ c: TrainingCardDetail) -> some View {
     if let player {
       VStack(alignment: .leading, spacing: 6) {
-        VideoPlayer(player: player)
-          .aspectRatio(16 / 9, contentMode: .fit)
-          .clipShape(RoundedRectangle(cornerRadius: Metrics.tileRadius, style: .continuous))
+        ClipVideo(player: player)
         HStack(spacing: 4) {
           Icon(.smartphone, size: 12)
           Text(tr("存在这台手机上", "Kept on this phone")).font(Typo.label)
         }
         .foregroundColor(Palette.text3)
       }
-    } else if let still = nav.store.clips?.still(card: cardId, slug: slug), let image = UIImage(contentsOfFile: still.path) {
-      Image(uiImage: image).resizable().scaledToFit()
-        .frame(maxWidth: .infinity)
-        .clipShape(RoundedRectangle(cornerRadius: Metrics.tileRadius, style: .continuous))
-        .accessibilityHidden(true)
-    } else {
-      HStack(spacing: 8) {
-        Icon(.video, size: 15)
-        Text(tr("这台手机上还没有这个动作的讲解片段", "No explanation clip on this phone yet")).font(Typo.caption)
+    } else if let mark, let clips = nav.store.clips {
+      ClipRestoreView(card: c, mark: mark, clips: clips, still: still) { message in
+        nav.say(Toast(message))
+        Task { await find() }
       }
-      .foregroundColor(Palette.text3)
+    } else if let still {
+      ClipPicture(image: still)
+    } else if checked {
+      ClipNote(text: tr("这台手机上还没有这个动作的讲解片段", "No explanation clip on this phone yet"))
     }
+  }
+
+  private var still: UIImage? {
+    nav.store.clips?.still(card: cardId, slug: slug).flatMap { UIImage(contentsOfFile: $0.path) }
+  }
+
+  /// The phone's own copy, when it plays.
+  private func find() async {
+    if player == nil, let url = await nav.store.clips?.playable(card: cardId, slug: slug) { player = AVPlayer(url: url) }
+    checked = true
   }
 
   /// "4 × 8–12 · rest 90 s · Creator A · Push day".
@@ -106,7 +123,8 @@ struct CardExplainView: View {
 
   private func load() async {
     failed = nil
-    if player == nil, let url = nav.store.clips?.clip(card: cardId, slug: slug) { player = AVPlayer(url: url) }
+    importing = nav.store.follow?.importing != nil
+    await find()
     do {
       guard let c = try await nav.store.trainingCard(cardId) else {
         failed = tr("暂无", "None")
@@ -115,6 +133,10 @@ struct CardExplainView: View {
       card = c
     } catch {
       if card == nil { failed = TrainingStore.message(error) } else { nav.say(Toast(TrainingStore.message(error))) }
+    }
+    if nav.store.follow == nil {   // opened from a workout before that page was ever read
+      await nav.store.reloadFollow()
+      importing = nav.store.follow?.importing != nil
     }
   }
 }

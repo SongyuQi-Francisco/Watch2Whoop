@@ -142,6 +142,8 @@ final class CardImportFlow: ObservableObject {
     /// Stay on the phone: the cover, and the pictures of an image post.
     var cover: Data?
     var stills: [Data] = []
+    /// Once it is kept as a combo: what to say about clips that are not on this phone (nil: they all are, or it has none).
+    var clipNote: String?
 
     var name: String { link.map { PostLink.shown($0) } ?? media.name }
   }
@@ -348,7 +350,8 @@ final class CardImportFlow: ObservableObject {
       case .saved(let card):   // kept already: on another phone, or by the AI of a server that still let it save
         if let now = posts.first(where: { $0.id == p.id }) {
           set(p.id) { $0.stage = .saving }
-          await keepMedia(now, card: card, draft: nil)
+          let note = await Self.clipNote(keepMedia(now, card: card, draft: nil))
+          set(p.id) { $0.clipNote = note }
         }
         set(p.id) { $0.stage = .saved(card) }
         await store.reloadFollow()
@@ -364,55 +367,87 @@ final class CardImportFlow: ObservableObject {
     }
   }
 
-  // MARK: drafts (nil = done, else what to show)
+  // MARK: drafts
 
-  /// Keeps a draft as a combo; then the cover and the explanation clips are cut from the saved copy and stay here.
-  func keep(_ item: Int, draft: ImportDraft?) async -> String? {
-    guard let b = batch else { return tr("这次导入已经结束了", "This import is over") }
+  /// What became of a draft. The combo is the server's and its clips are this phone's: one can be there without the other.
+  enum Kept: Equatable {
+    /// Still a draft, and why.
+    case no(String)
+    /// A combo now; `note` = what to say about clips that are not on this phone (nil: they all are, or it has none).
+    case combo(note: String?)
+  }
+
+  /// nil: every clip is here. `missing` nil = the combo's marks could not be read, so nothing was cut.
+  nonisolated static func clipNote(_ missing: Int?) -> String? {
+    guard missing != 0 else { return nil }
+    let how = tr("在动作讲解里重选原视频可以补上", "Pick the original video again in an exercise's explanation")
+    guard let n = missing else { return tr("讲解片段还没存到手机上。", "Its clips are not on this phone. ") + how }
+    return (n == 1 ? tr("还差 1 个讲解片段。", "1 clip is missing. ") : tr("还差 \(n) 个讲解片段。", "\(n) clips are missing. ")) + how
+  }
+
+  /// Keeps a draft as a combo; then the cover and the explanation clips are cut from the saved copy and stay here. A draft
+  /// that was read earlier has no copy any more: its combo is kept, and the clips it misses are told.
+  func keep(_ item: Int, draft: ImportDraft?) async -> Kept {
+    guard let b = batch else { return .no(tr("这次导入已经结束了", "This import is over")) }
     do {
       let answer = try await store.keepPost(b.id, item)
-      guard let card = answer.cardId else { return answer.error ?? tr("没能存成组合", "Could not be kept as a combo") }
+      guard let card = answer.cardId else { return .no(answer.error ?? tr("没能存成组合", "Could not be kept as a combo")) }
+      let note: String?
       if let p = post(item: item) {
         set(p.id) { $0.stage = .saving }
-        await keepMedia(p, card: card, draft: draft)
-        set(p.id) { $0.stage = .saved(card) }
+        note = Self.clipNote(await keepMedia(p, card: card, draft: draft))
+        set(p.id) {
+          $0.clipNote = note
+          $0.stage = .saved(card)
+        }
+      } else {
+        note = Self.clipNote(await missing(draft?.clipMarks ?? [], card: card))
+        if let s = draft?.item.durationSec, note != nil { store.clips?.keep(sourceLength: s, card: card) }
       }
       await refresh()
       // the server closes an import once nothing is left in it: the next post opens a new one
       if batch?.state != "open" { batch = nil }
       await store.reloadFollow()
-      return nil
+      return .combo(note: note)
     } catch {
-      return Self.message(error)
+      return .no(Self.message(error))
     }
   }
 
-  private func keepMedia(_ p: Post, card: Int, draft: ImportDraft?) async {
-    guard let clips = store.clips else { return }
-    if let cover = p.cover { try? clips.save(still: cover, card: card, slug: TrainingClipStore.cover) }
+  private func missing(_ marks: [ClipMark], card: Int) async -> Int {
+    guard let clips = store.clips else { return marks.count }
+    return await clips.missing(marks, card: card).count
+  }
+
+  /// Keeps the cover, the stills and the clips of a combo on this phone. Returns how many clips are missing afterwards; nil
+  /// when the marks could not be read.
+  private func keepMedia(_ p: Post, card: Int, draft: ImportDraft?) async -> Int? {
+    let clips = store.clips
+    if let cover = p.cover { try? clips?.save(still: cover, card: card, slug: TrainingClipStore.cover) }
     switch p.media {
-    case .video(let file, _):
-      // the marks as the saved combo holds them (the server dropped the ones that did not fit the video)
-      guard let saved = try? await store.trainingCard(card) else { return }
-      for x in saved.warmup + saved.main {
-        guard let slug = x.slug, let a = x.clipStart, let z = x.clipEnd, z > a, clips.clip(card: card, slug: slug) == nil,
-              let out = await CardImportMedia.cut(file.url, start: a, end: z) else { continue }
-        let still = await CardImportMedia.still(file.url, at: a + min(2, (z - a) / 2))
-        do {
-          try clips.save(clip: out, still: still, card: card, slug: slug)
-        } catch {
-          try? FileManager.default.removeItem(at: out)
-        }
+    case .video(let file, let seconds):
+      // the marks as the server holds them (it dropped the ones that did not fit the video): the draft is its own answer
+      let marks: [ClipMark]
+      if let draft {
+        marks = draft.clipMarks
+      } else {
+        guard let saved = try? await store.trainingCard(card) else { return nil }
+        marks = saved.clipMarks
       }
+      guard let clips else { return marks.count }
+      if let s = seconds, !marks.isEmpty { clips.keep(sourceLength: s, card: card) }
+      return await clips.fill(marks, card: card, from: file.url).count
     case .pictures:
+      guard let clips else { return 0 }
       for r in draft?.rows ?? [] where r.known {
         guard let m = r.mediaIndex, p.stills.indices.contains(m), !p.stills[m].isEmpty else { continue }
         try? clips.save(still: p.stills[m], card: card, slug: r.exercise)
       }
+      return 0
     }
   }
 
-  /// A draft (or a post that failed) the user does not want.
+  /// A draft (or a post that failed) the user does not want (nil = done, else what to show).
   func drop(_ item: Int) async -> String? {
     guard let b = batch else { return nil }
     do {

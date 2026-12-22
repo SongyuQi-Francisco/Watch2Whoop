@@ -148,6 +148,7 @@ struct AddPostView: View {
       }
       if p.stage.working { ImportSteps(stage: p.stage, video: p.media.isVideo, listen: flow.listen) }
       if case .failed(let why) = p.stage { ImportNote(text: why, tone: .bad) }
+      if let note = p.clipNote { ImportNote(text: note, tone: .mid) }
     }
     .padding(.vertical, 12)
     .contentShape(Rectangle())
@@ -303,12 +304,11 @@ struct AddPostView: View {
     loading = true
     defer { loading = false }
     if let movie = items.first(where: { $0.supportedContentTypes.contains { $0.conforms(to: .movie) } }) {
-      guard let m = try? await movie.loadTransferable(type: ImportedMovie.self) else {
+      guard let file = await movie.movie() else {
         nav.say(Toast(tr("这份视频读不出来", "This video cannot be read")))
         return
       }
-      let file = ImportedFile(m.url)
-      let seconds = await CardImportMedia.length(m.url)
+      let seconds = await CardImportMedia.length(file.url)
       media = .video(file, seconds: seconds)
       return
     }
@@ -538,12 +538,12 @@ struct ImportDraftView: View {
           return
         }
       }
-      let error = await flow.keep(itemId, draft: d)
+      let kept = await flow.keep(itemId, draft: d)
       busy = false
-      if let error {
-        nav.say(Toast(error))
-      } else {
-        nav.say(Toast(tr("已存成组合", "Kept as a combo")))
+      switch kept {
+      case .no(let why): nav.say(Toast(why))
+      case .combo(let note):
+        nav.say(Toast(note.map { tr("组合已存好，", "Kept. ") + $0 } ?? tr("已存成组合", "Kept as a combo")))
         dismiss()
       }
     }
