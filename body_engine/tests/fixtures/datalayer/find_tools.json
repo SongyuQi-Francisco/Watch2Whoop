@@ -177,7 +177,7 @@
     ],
     [
      "help",
-     "操作说明（playbook）：规划采购、排一周训练、复盘一周、照片记餐",
+     "操作说明（playbook）：规划采购、排一周训练、复盘一周、照片记餐、博主训练做成卡片",
      [
       "get_playbook"
      ]
@@ -190,26 +190,20 @@
      ]
     ],
     [
-     "circles",
-     "圈子：近期训练动态、排行榜、点赞、评论、生成邀请码",
+     "training_cards",
+     "训练卡片 / 跟练：把跟练博主的视频 / 图文整理成一次训练（热身 + 训练两段，带讲解要点），博主的训练计划和跟练，用户自己拼的组合，排进 / 移出周计划、删除；关注的跟练博主和更新提醒",
      [
-      "get_circle_feed",
-      "get_circle_leaderboard",
-      "like_circle_post",
-      "comment_circle_post",
-      "create_circle_invite"
-     ]
-    ],
-    [
-     "app",
-     "App 与个人概况：饮水查询、同步状态、消息中心、共享摘要、基础资料、开始今日训练",
-     [
-      "start_workout_session",
-      "get_water",
-      "get_sync_status",
-      "get_inbox_summary",
-      "get_sharing_summary",
-      "update_profile_basics"
+      "get_training_cards",
+      "propose_training_card",
+      "save_training_card",
+      "add_card_to_plan",
+      "save_card_plan",
+      "follow_card_plan",
+      "delete_card_plan",
+      "remove_card_from_plan",
+      "delete_training_card",
+      "get_followed_creators",
+      "save_followed_creator"
      ]
     ]
    ]
@@ -332,7 +326,7 @@
     ],
     [
      "help",
-     "操作说明（playbook）：规划采购、排一周训练、复盘一周、照片记餐",
+     "操作说明（playbook）：规划采购、排一周训练、复盘一周、照片记餐、博主训练做成卡片",
      [
       "get_playbook"
      ]
@@ -343,21 +337,12 @@
      null
     ],
     [
-     "circles",
-     "圈子：近期训练动态、排行榜、点赞、评论、生成邀请码",
+     "training_cards",
+     "训练卡片 / 跟练：把跟练博主的视频 / 图文整理成一次训练（热身 + 训练两段，带讲解要点），博主的训练计划和跟练，用户自己拼的组合，排进 / 移出周计划、删除；关注的跟练博主和更新提醒",
      [
-      "get_circle_feed",
-      "get_circle_leaderboard"
-     ]
-    ],
-    [
-     "app",
-     "App 与个人概况：饮水查询、同步状态、消息中心、共享摘要、基础资料、开始今日训练",
-     [
-      "get_water",
-      "get_sync_status",
-      "get_inbox_summary",
-      "get_sharing_summary"
+      "get_training_cards",
+      "propose_training_card",
+      "get_followed_creators"
      ]
     ]
    ]
@@ -490,7 +475,7 @@
    },
    {
     "group": "help",
-    "about": "操作说明（playbook）：规划采购、排一周训练、复盘一周、照片记餐",
+    "about": "操作说明（playbook）：规划采购、排一周训练、复盘一周、照片记餐、博主训练做成卡片",
     "tools": [
      "get_playbook"
     ]
@@ -501,13 +486,8 @@
     "tools": []
    },
    {
-    "group": "circles",
-    "about": "圈子：近期训练动态、排行榜、点赞、评论、生成邀请码",
-    "tools": []
-   },
-   {
-    "group": "app",
-    "about": "App 与个人概况：饮水查询、同步状态、消息中心、共享摘要、基础资料、开始今日训练",
+    "group": "training_cards",
+    "about": "训练卡片 / 跟练：把跟练博主的视频 / 图文整理成一次训练（热身 + 训练两段，带讲解要点），博主的训练计划和跟练，用户自己拼的组合，排进 / 移出周计划、删除；关注的跟练博主和更新提醒",
     "tools": []
    }
   ],
@@ -691,7 +671,7 @@
     ],
     [
      "help",
-     "操作说明（playbook）：规划采购、排一周训练、复盘一周、照片记餐",
+     "操作说明（playbook）：规划采购、排一周训练、复盘一周、照片记餐、博主训练做成卡片",
      [
       "get_playbook"
      ]
@@ -704,26 +684,20 @@
      ]
     ],
     [
-     "circles",
-     "圈子：近期训练动态、排行榜、点赞、评论、生成邀请码",
+     "training_cards",
+     "训练卡片 / 跟练：把跟练博主的视频 / 图文整理成一次训练（热身 + 训练两段，带讲解要点），博主的训练计划和跟练，用户自己拼的组合，排进 / 移出周计划、删除；关注的跟练博主和更新提醒",
      [
-      "get_circle_feed",
-      "get_circle_leaderboard",
-      "like_circle_post",
-      "comment_circle_post",
-      "create_circle_invite"
-     ]
-    ],
-    [
-     "app",
-     "App 与个人概况：饮水查询、同步状态、消息中心、共享摘要、基础资料、开始今日训练",
-     [
-      "start_workout_session",
-      "get_water",
-      "get_sync_status",
-      "get_inbox_summary",
-      "get_sharing_summary",
-      "update_profile_basics"
+      "get_training_cards",
+      "propose_training_card",
+      "save_training_card",
+      "add_card_to_plan",
+      "save_card_plan",
+      "follow_card_plan",
+      "delete_card_plan",
+      "remove_card_from_plan",
+      "delete_training_card",
+      "get_followed_creators",
+      "save_followed_creator"
      ]
     ]
    ]
@@ -899,7 +873,7 @@
    },
    {
     "group": "help",
-    "about": "操作说明（playbook）：规划采购、排一周训练、复盘一周、照片记餐",
+    "about": "操作说明（playbook）：规划采购、排一周训练、复盘一周、照片记餐、博主训练做成卡片",
     "tools": [
      "get_playbook"
     ]
@@ -912,20 +886,20 @@
     ]
    },
    {
-    "group": "circles",
-    "about": "圈子：近期训练动态、排行榜、点赞、评论、生成邀请码",
-    "tools": []
-   },
-   {
-    "group": "app",
-    "about": "App 与个人概况：饮水查询、同步状态、消息中心、共享摘要、基础资料、开始今日训练",
+    "group": "training_cards",
+    "about": "训练卡片 / 跟练：把跟练博主的视频 / 图文整理成一次训练（热身 + 训练两段，带讲解要点），博主的训练计划和跟练，用户自己拼的组合，排进 / 移出周计划、删除；关注的跟练博主和更新提醒",
     "tools": [
-     "start_workout_session",
-     "get_water",
-     "get_sync_status",
-     "get_inbox_summary",
-     "get_sharing_summary",
-     "update_profile_basics"
+     "get_training_cards",
+     "propose_training_card",
+     "save_training_card",
+     "add_card_to_plan",
+     "save_card_plan",
+     "follow_card_plan",
+     "delete_card_plan",
+     "remove_card_from_plan",
+     "delete_training_card",
+     "get_followed_creators",
+     "save_followed_creator"
     ]
    }
   ],

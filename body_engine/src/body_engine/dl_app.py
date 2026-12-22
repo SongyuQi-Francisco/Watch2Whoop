@@ -38,6 +38,7 @@ from .rules.tools import TOOL_SPECS as RULE_TOOL_SPECS
 from .sync.tools import TOOL_SPECS as SYNC_TOOL_SPECS
 from .toolspec import OPTIONAL_DEFAULTS
 from .training import manual as manual_workouts, overrides
+from .training.card_tools import TOOL_SPECS as CARD_TOOL_SPECS
 from .training.tools import TOOL_SPECS as TRAINING_TOOL_SPECS
 from .ui.tools import TOOL_SPECS as UI_TOOL_SPECS
 from .water import store as water_store
@@ -65,6 +66,7 @@ reg.tools(SCENE_TOOL_SPECS, legacy=True)  # scene context tools + playbooks (iss
 reg.tools(SYNC_TOOL_SPECS)  # personal sync status and missing days summary
 reg.tools(INBOX_TOOL_SPECS)  # personal message inbox summary
 reg.tools(PROFILE_TOOL_SPECS)  # read-only sharing summary and safe basic profile updates
+reg.tools(CARD_TOOL_SPECS, legacy=True)  # training cards: warm-up + training sessions from creators' posts (flag training_cards)
 
 for module in (sparky_write, food_combine, overrides, manual_workouts, lab_catalog, water_store, pantry_auto, memory, memory_review):
     module.register_rollbacks(reg)

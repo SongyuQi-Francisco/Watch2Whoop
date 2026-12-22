@@ -172,6 +172,22 @@ FLAGS: dict[str, str] = {
                    "今天页并排三环、搜索框即问 Jarvis、具体示例问题、重点、常驻圈子卡、我的首页（最多 6 块）、我 → 全部功能，"
                    "长按任何卡片问 Jarvis，第 1 天身体概况 + 关注点、首页按关注 / 发现 / 用过排序，不弹新手引导；页面代码在 ui-ai-first.js，只有开着的人才下载；"
                    "关着时页面和以前完全一样",
+    "training_cards": "训练卡片 / 跟练（docs/training-cards.md，迁移 1240、1245）：动作库之上的一层，一张卡片 = 一次训练的热身组合 + 训练组合，多半由 AI 从跟练博主的"
+                      "视频帧 / 图文 / 文字里认出来（操作说明 card_from_post），每个动作可以带博主讲解的要点和片段时间（片段只存在手机上）；博主名下还有训练计划"
+                      "（按顺序的几张卡片，跟练 = 换成这套周计划），用户也可以把几张卡片里的动作拼成自己的组合。AI 工具 get_training_cards / "
+                      "propose_training_card / save_training_card / add_card_to_plan / save_card_plan / follow_card_plan / remove_card_from_plan / "
+                      "delete_training_card / delete_card_plan（开着时内置 AI 也能用，费用算在它每人每月的额度里）和 /v1/users/me/training/"
+                      "{cards,card-plans,follow} 接口；iPhone「记录 → 训练」的第三个入口从动作库换成跟练。服务器不访问任何平台，只存动作处方、要点和出处。"
+                      "关着时工具回「还没有对你开放」、接口 404，周计划、动作库和入口和以前一样",
+    "card_import": "从博主的帖子导入训练组合 + 跟练博主更新提醒（docs/training-cards.md 第 10、11 节，迁移 1250，要 training_cards 也开着）：用户贴帖子链接，"
+                   "再选自己用平台自带的保存存下来的那条视频 / 图片，一次一条或一批；链接只认平台、留作出处（POST .../training/card-imports/link，"
+                   "抖音 / 小红书不发任何请求，别的站只在 ai_web 开着时按 ai/web/fetch.py 的规则读公开页面）；每条（带时间戳的抽帧拼图最多 8 张、"
+                   "视频时长、手机转写的讲解 / 图文图片）由用户自己的 AI 在一轮对话里读成组合草稿（POST .../training/card-imports/{id}/items，"
+                   "走 ai/chat.py 的同一条管线：自己的提供商、预算、审计），每个动作带讲解要点和片段起止秒数；一轮结束后服务器删掉那轮对话、帧和转写，"
+                   "用户确认后才存成训练卡片，讲解片段由手机按秒数从本机视频里截出来存在本机；"
+                   "关注的博主（/v1/users/me/training/creators，跟练页 GET .../training/follow 带上主页链接和提醒状态，AI 工具 get_followed_creators / "
+                   "save_followed_creator）按各自的间隔（默认 7 天）在本地 19 点推一条「去主页看看有没有新计划」（通知类别 training），"
+                   "主页链接是用户自己贴的、只在手机上打开；服务器不访问抖音 / 小红书、不存媒体。关着时接口 404、工具回「还没有对你开放」、不发提醒，训练卡片本身不变",
     "circle_rules": "圈子社区规则（App Store 1.2，friends/rules.py，迁移 1100）：建圈子、加入圈子、写评论之前要先同意一次 docs/legal/community-rules.md"
                     "（版本 friends/params.py RULES_VERSION，换版本要重新同意）；没同意时这些接口回 428，原生 app 先弹规则页；"
                     "旧的网页 / Flutter app 没有规则页，所以 2.0.0 强制升级之后再开；关着时和以前一样不用同意",
@@ -264,4 +280,6 @@ FLAG_META: dict[str, tuple[str, str]] = {
     "ui_ai_first": ("experiment", "2026-10-27"),
     "circle_rules": ("kill_switch", "2026-10-31"),
     "jarvis_actions": ("experiment", "2026-12-02"),
+    "training_cards": ("experiment", "2026-12-12"),
+    "card_import": ("experiment", "2026-12-13"),
 }

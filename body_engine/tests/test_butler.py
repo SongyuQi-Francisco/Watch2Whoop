@@ -22,8 +22,13 @@ from body_engine.db import migrate
 from body_engine.nutrition import constraints
 from body_engine.records import lab_catalog
 from body_engine.rollout import flags
+from clock import SYDNEY, local
 
 TEST_DB = os.environ.get("BODY_TEST_DB_NAME", "body_test_butler")
+# The meal / recipe log tests below write on fixed days (2026-10-15 and 2026-10-16). Logging refuses a day more than
+# sparky_write.MAX_BACKDATE_DAYS before the user's today, so they stand on a frozen clock: noon on 2026-10-17 for a Sydney user
+# (the users table's default zone). On the real clock they started to fail on 2026-12-15.
+LOG_DAY_NOON = local(SYDNEY, 2026, 10, 17, 12, 0)
 
 
 # ---------------------------------------------------------------- no database needed
@@ -876,7 +881,8 @@ def test_meal_log_and_undo(conn, world):
         meals.undo_log(conn, ids["B"], res["log_id"], client=fake)  # someone else's
 
 
-def test_meal_api_auth(client, world, monkeypatch):
+def test_meal_api_auth(client, world, monkeypatch, frozen_clock):
+    frozen_clock(LOG_DAY_NOON)
     ids, tok = world
     fake = FakeSparky()
     monkeypatch.setattr(sparky_write.sparky_client, "write_client_for_user", lambda conn, uid: fake)
@@ -957,7 +963,8 @@ def test_recipe_create_list_update(conn, world):
         recipes.get_recipe(conn, ids["B"], r["id"])  # someone else's
 
 
-def test_recipe_log_and_undo(conn, world):
+def test_recipe_log_and_undo(conn, world, frozen_clock):
+    frozen_clock(LOG_DAY_NOON)
     ids, _ = world
     a = ids["A"]
     r = recipes.create_recipe(conn, a, _new_recipe(name="测试黑椒牛柳", slots=["dinner"], ingredients=[
@@ -1015,7 +1022,8 @@ def test_recipe_suggest_respects_constraints(conn, world, monkeypatch):
         recipes.suggest(conn, b, day, "supper", client=fake)
 
 
-def test_recipe_api_auth(client, world, monkeypatch):
+def test_recipe_api_auth(client, world, monkeypatch, frozen_clock):
+    frozen_clock(LOG_DAY_NOON)
     ids, tok = world
     fake = FakeSparky()
     monkeypatch.setattr(sparky_write.sparky_client, "write_client_for_user", lambda conn, uid: fake)
