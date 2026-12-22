@@ -434,6 +434,11 @@ form (`CreatorEditView`).
 - Above 开始识别 the page says which AI the frames and the text go to and that it is on the user's own account; with no AI
   of their own it says what is missing instead. A post the server refuses for the AI's sake (none, another one than the
   page named, the budget) is not lost: it keeps waiting with the reason shown, and goes when the user starts again.
+- A tap on 开始识别 is for the AI the page names at that moment. When another one is in use by the time a post is about to go
+  (one was set up after the page opened, or it was changed between two posts), the page names it and the posts wait
+  for another tap. A server that does not say which AI it is gets the posts with one tap, as before.
+- The limit of 20 stops new posts only: a full import hides the form, but posts that still wait keep the line about the AI
+  and 开始识别. A post can be removed until it is on its way; one removed while the server is asked is not sent.
 - A superset (two or more exercises done back to back) has **one** prescription: sets, reps, rest and clip. Each of its rows
   carries 超级组, and any of them opens 改超级组, which names all its exercises and says that the change is for the
   whole set; saving puts the same values on every one of them, so what was set on the second exercise is kept as it was

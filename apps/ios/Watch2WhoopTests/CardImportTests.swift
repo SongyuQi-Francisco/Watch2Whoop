@@ -419,14 +419,17 @@ final class CardImportTests: XCTestCase {
   private static let otherAI = #"{"ready": true, "key": "p:8", "name": "Other AI", "sees": true}"#
   private static let noAI = #"{"ready": false, "code": "import_needs_own_ai", "message": "set up your own AI"}"#
 
-  /// A server with one open import: `ai` is what the follow page names, `post` answers the post itself.
-  @MainActor private func flow(shown: String, now ai: @escaping () -> String, post: StubProtocol.Reply) throws -> CardImportFlow {
+  private static let read = StubProtocol.Reply(status: 200, body: #"{"item": {"id": 9, "position": 1, "source_kind": "image_text", "label": "", "status": "draft"}}"#)
+
+  /// A server with one open import (`earlier` drafts in it): `ai` is what the follow page names, `post` answers the post itself.
+  @MainActor private func flow(shown: String, now ai: @escaping () -> String, post: StubProtocol.Reply, earlier: Int = 0) throws -> CardImportFlow {
+    let drafts = (0..<earlier).map { #"{"id": \#(100 + $0), "position": \#($0 + 1), "source_kind": "image_text", "label": "", "status": "draft", "title": "Earlier"}"# }.joined(separator: ",")
     StubProtocol.reset([])
     StubProtocol.route = { r in
       let path = r.url?.path ?? ""
       if path == CardImportAPI.items(3) { return post }
       if path == CardImportAPI.imports {
-        return .init(status: 200, body: #"{"imports": [{"id": 3, "creator": "Creator A", "platform": "", "state": "open", "max_items": 20, "items": []}]}"#)
+        return .init(status: 200, body: #"{"imports": [{"id": 3, "creator": "Creator A", "platform": "", "state": "open", "max_items": 20, "items": [\#(drafts)]}]}"#)
       }
       if path == TrainingCardAPI.follow { return .init(status: 200, body: #"{"creators": [], "mine": [], "platforms": [], "import": {"max_items": 20, "ai": \#(ai())}}"#) }
       if path == CardImportAPI.batch(3) {
@@ -448,6 +451,11 @@ final class CardImportTests: XCTestCase {
       c.fill(CGRect(x: 0, y: 0, width: 40, height: 60))
     }
     f.add(link: nil, pageText: nil, media: .pictures([picture]))
+  }
+
+  /// The AI a sent post was meant for.
+  private func ai(_ r: URLRequest) throws -> String? {
+    try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(r.httpBodyStream.map(DeltaRemoteTests.read) ?? r.httpBody)) as? [String: Any])["ai"] as? String
   }
 
   private func sent() -> [URLRequest] { StubProtocol.requests.filter { $0.httpMethod == "POST" && $0.url?.path == CardImportAPI.items(3) } }
@@ -504,5 +512,157 @@ final class CardImportTests: XCTestCase {
     f.run()
     try await until("failed") { f.posts.first?.stage == .failed("still answering") }
     XCTAssertNil(f.held)
+  }
+
+  /// The page said there is no AI to send to: one that turns up with the tap is named first, and gets the post with the next.
+  @MainActor func testAnAIFoundAfterTheTapIsNamedBeforeAnythingIsSent() async throws {
+    let f = try flow(shown: Self.noAI, now: { Self.ownAI }, post: Self.read)
+    defer { StubProtocol.reset([]) }
+    add(f)
+    f.run()
+    try await until("the run is over") { !f.started }
+    XCTAssertEqual(f.posts.map(\.stage), [.waiting])
+    XCTAssertTrue(f.held?.contains("Example AI") == true, "says who would get it: \(String(describing: f.held))")
+    XCTAssertEqual(f.reader?.name, "Example AI", "and the page says on whose bill")
+    XCTAssertTrue(StubProtocol.requests.allSatisfy { $0.httpMethod == "GET" }, "nothing was sent")
+    XCTAssertTrue(f.canStart)
+
+    f.run()
+    try await until("draft") { f.posts.first?.stage == .draft }
+    XCTAssertEqual(try sent().map(ai), ["p:7"])
+    XCTAssertNil(f.held)
+  }
+
+  /// The page looks again when it comes back on screen: the reason follows, and the AI it names then may be tapped at once.
+  @MainActor func testTheReasonToWaitFollowsTheAIInUse() async throws {
+    var now = Self.noAI
+    let f = try flow(shown: Self.noAI, now: { now }, post: Self.read)
+    defer { StubProtocol.reset([]) }
+    add(f)
+    f.run()
+    try await until("the run is over") { !f.started }
+    XCTAssertEqual(f.held, "set up your own AI")
+    now = Self.ownAI
+    await f.resume()
+    XCTAssertTrue(f.held?.contains("Example AI") == true, "the old reason is over")
+    f.run()
+    try await until("draft") { f.posts.first?.stage == .draft }
+    XCTAssertEqual(try sent().map(ai), ["p:7"])
+  }
+
+  /// Two posts, and the AI changes while the first is being read: the second goes only after the user saw the new one.
+  @MainActor func testAnAIChangedInTheMiddleOfAnImportIsNamedBeforeTheNextPost() async throws {
+    var now = Self.ownAI
+    let reading = StubProtocol.Reply(status: 200, body: #"{"item": {"id": 9, "position": 1, "source_kind": "image_text", "label": "", "status": "reading"}}"#)
+    let f = try flow(shown: Self.ownAI, now: { now }, post: reading)
+    defer { StubProtocol.reset([]) }
+    add(f)
+    add(f)
+    XCTAssertFalse(f.running, "added, not started")
+    f.run()
+    try await until("the first is with the AI") { f.posts.first?.itemId == 9 }
+    XCTAssertTrue(f.running)
+    now = Self.otherAI
+    await f.resume()   // the page came back on screen
+    try await until("the run is over") { !f.started }
+    XCTAssertEqual(f.posts.map(\.stage), [.draft, .waiting])
+    XCTAssertTrue(f.held?.contains("Other AI") == true)
+    XCTAssertEqual(try sent().map(ai), ["p:7"], "the second was not sent to an AI the user had not seen")
+
+    f.run()
+    try await until("draft") { f.posts.last?.stage == .draft }
+    XCTAssertEqual(try sent().map(ai), ["p:7", "p:8"])
+  }
+
+  /// The AI changes while the phone still makes the frames: they are not sent either.
+  @MainActor func testAnAIChangedWhileTheFramesAreMadeIsNamedToo() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("w2w-queue-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let video = ImportedFile(try await makeVideo(90, in: dir))
+    let f = try flow(shown: Self.ownAI, now: { Self.otherAI }, post: Self.read)
+    defer { StubProtocol.reset([]) }
+    f.listen = false
+    f.add(link: nil, pageText: nil, media: .video(video, seconds: 90))
+    f.run()
+    try await until("frames") { f.posts.first?.stage == .frames }
+    await f.askReader()
+    try await until("the run is over") { !f.started }
+    XCTAssertEqual(f.posts.map(\.stage), [.waiting])
+    XCTAssertTrue(f.held?.contains("Other AI") == true)
+    XCTAssertEqual(sent().count, 0)
+  }
+
+  /// A server that does not say which AI it is: one tap, as before, and no key goes along.
+  @MainActor func testAServerThatNamesNoAIWorksAsBefore() async throws {
+    let f = try flow(shown: "null", now: { "null" }, post: Self.read)
+    defer { StubProtocol.reset([]) }
+    add(f)
+    f.run()
+    try await until("draft") { f.posts.first?.stage == .draft }
+    XCTAssertEqual(try sent().map(ai), [nil])
+    XCTAssertNil(f.held)
+  }
+
+  /// The limit stops new posts. The one that waits can still be started, and started again, with the AI in view.
+  @MainActor func testAFullImportCanStillBeStarted() async throws {
+    var now = Self.noAI
+    let f = try flow(shown: Self.noAI, now: { now }, post: Self.read, earlier: 19)
+    defer { StubProtocol.reset([]) }
+    await f.resume()
+    XCTAssertEqual(f.earlier.count, 19)
+    XCTAssertTrue(f.room)
+    XCTAssertFalse(f.canStart, "nothing waits")
+    add(f)
+    XCTAssertFalse(f.room, "20 of 20")
+    XCTAssertTrue(f.canStart)
+    f.run()
+    try await until("the run is over") { !f.started }
+    XCTAssertEqual(f.held, "set up your own AI")
+    XCTAssertTrue(!f.room && f.canStart, "full, and the user can try again")
+
+    now = Self.ownAI
+    f.run()
+    try await until("the run is over") { !f.started }
+    XCTAssertEqual(sent().count, 0)
+    XCTAssertTrue(!f.room && f.canStart)
+    f.run()
+    try await until("draft") { f.posts.first?.stage == .draft }
+    XCTAssertEqual(try sent().map(ai), ["p:7"])
+    XCTAssertFalse(f.canStart)
+  }
+
+  /// A post removed while the server is asked about the AI is gone: it is not sent and leaves no reason behind.
+  @MainActor func testAPostRemovedWhileTheAIIsAskedForIsNotSent() async throws {
+    for others in [0, 1] {
+      let f = try flow(shown: Self.noAI, now: { Self.ownAI }, post: Self.read)
+      defer { StubProtocol.reset([]) }
+      for _ in 0...others { add(f) }
+      let gone = try XCTUnwrap(f.posts.first?.id)
+      let route = StubProtocol.route
+      StubProtocol.route = { r in
+        if r.url?.path == TrainingCardAPI.follow { DispatchQueue.main.sync { MainActor.assumeIsolated { f.remove(gone) } } }
+        return route?(r)
+      }
+      f.run()
+      try await until("the run is over") { !f.started }
+      XCTAssertEqual(f.posts.map(\.stage), Array(repeating: .waiting, count: others))
+      XCTAssertTrue(StubProtocol.requests.allSatisfy { $0.httpMethod == "GET" }, "neither the post nor an import for it")
+      XCTAssertEqual(f.held == nil, others == 0, "only a post that still waits has a reason to")
+    }
+  }
+
+  @MainActor func testTheReasonGoesWithTheLastPostThatWaited() async throws {
+    let f = try flow(shown: Self.noAI, now: { Self.noAI }, post: Self.read)
+    defer { StubProtocol.reset([]) }
+    add(f)
+    add(f)
+    f.run()
+    try await until("the run is over") { !f.started }
+    f.remove(f.posts[0].id)
+    XCTAssertEqual(f.held, "set up your own AI", "one still waits for it")
+    f.remove(f.posts[0].id)
+    XCTAssertNil(f.held)
+    XCTAssertTrue(f.posts.isEmpty)
   }
 }

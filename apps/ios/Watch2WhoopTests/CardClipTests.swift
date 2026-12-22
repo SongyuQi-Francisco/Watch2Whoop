@@ -9,7 +9,7 @@ import XCTest
 private func json(_ s: String) -> [String: Any] { (try? JSONSerialization.jsonObject(with: Data(s.utf8))) as? [String: Any] ?? [:] }
 
 /// A video of `seconds` seconds, one shade per second; a key frame only every 5 s, so a cut rarely starts on one.
-private func makeVideo(_ seconds: Double, in dir: URL, name: String = UUID().uuidString) async throws -> URL {
+func makeVideo(_ seconds: Double, in dir: URL, name: String = UUID().uuidString) async throws -> URL {
   let url = dir.appendingPathComponent(name + ".mp4")
   let size = CGSize(width: 320, height: 240)
   let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)

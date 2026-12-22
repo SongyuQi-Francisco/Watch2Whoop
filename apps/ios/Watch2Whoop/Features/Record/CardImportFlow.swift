@@ -161,7 +161,10 @@ final class CardImportFlow: ObservableObject {
   /// Why the waiting posts were not sent (no AI of the user's own, another one than the page named, its budget …). They
   /// keep waiting: the user decides and starts again.
   @Published private(set) var held: String?
-  private var task: Task<Void, Never>?
+  /// The posts are being sent, one after another.
+  @Published private(set) var started = false
+  /// The AI the page named when the user last tapped 开始识别: the only one a post may go to.
+  private var agreed: ImportReader?
 
   init(store: TrainingStore, creator: FollowCreator, limits: ImportLimits) {
     self.store = store
@@ -170,7 +173,12 @@ final class CardImportFlow: ObservableObject {
     reader = limits.reader
   }
 
-  var running: Bool { posts.contains { ($0.stage == .waiting && held == nil) || $0.stage.working } }
+  private var waiting: Bool { posts.contains { $0.stage == .waiting } }
+
+  var running: Bool { posts.contains { $0.stage.working } || (started && held == nil && waiting) }
+
+  /// Posts wait for the user to start (again). Has nothing to do with `room`: a full import is still read.
+  var canStart: Bool { waiting && !running }
 
   /// Posts can still be added (the server's limit per import).
   var room: Bool {
@@ -214,7 +222,15 @@ final class CardImportFlow: ObservableObject {
 
   /// Which AI is in use now (the user may have changed it in AI settings meanwhile); as before when it cannot be asked.
   func askReader() async {
-    if let now = try? await store.importReader() { reader = now }
+    guard let now = try? await store.importReader(), now != reader else { return }
+    reader = now
+    if held != nil { held = Self.ask(now) }   // the old reason may be over
+  }
+
+  /// Why posts wait although nothing was refused: no AI to send them to, or one the page has not named to the user yet.
+  private static func ask(_ r: ImportReader) -> String {
+    guard r.ready else { return r.message ?? tr("先在「我 → AI 设置」里接入你自己的 AI", "Set up your own AI in Me → AI settings first") }
+    return tr("现在用的 AI 是「\(r.name)」，等着的帖子还没发出去。再点一次「开始识别」就发给它。", "The AI in use now is “\(r.name)”. The waiting posts have not been sent; tap Start reading again to send them to it.")
   }
 
   private func ensureBatch() async throws -> ImportBatch {
@@ -241,27 +257,36 @@ final class CardImportFlow: ObservableObject {
     posts.append(Post(link: link, pageText: pageText, media: media))
   }
 
-  /// A post that has not been sent yet leaves the list.
+  /// A post that has not been sent yet leaves the list; with the last one goes the reason they were waiting for.
   func remove(_ id: UUID) {
     posts.removeAll { $0.id == id && $0.stage == .waiting }
+    if !waiting { held = nil }
   }
 
-  /// Reads the waiting posts, one after another.
+  /// Reads the waiting posts, one after another, with the AI the page names at this moment.
   func run() {
-    guard task == nil else { return }
+    agreed = reader
+    guard !started else { return }
     held = nil
-    task = Task { [weak self] in
+    started = true
+    Task { [weak self] in
       await self?.work()
-      self?.task = nil
+      self?.started = false
     }
   }
 
   private func work() async {
-    while let next = posts.first(where: { $0.stage == .waiting }) {
-      if Task.isCancelled { return }
-      await read(next)
-      if held != nil { return }
+    while held == nil, let next = posts.first(where: { $0.stage == .waiting }) { await read(next) }
+  }
+
+  /// A post goes only to the AI the user was shown when they started; any other one is named first and they start again.
+  /// (nil on both sides: a server that does not say which AI it is.)
+  private func mayGo(_ id: UUID) -> Bool {
+    if let r = reader, !r.ready || r != agreed {
+      hold(id, Self.ask(r))
+      return false
     }
+    return true
   }
 
   /// The post waits on, with the reason: nothing of it was sent.
@@ -283,11 +308,8 @@ final class CardImportFlow: ObservableObject {
 
   private func read(_ p: Post) async {
     if reader?.ready == false { await askReader() }
-    let to = reader
-    if let to, !to.ready {
-      hold(p.id, to.message ?? tr("先在「我 → AI 设置」里接入你自己的 AI", "Set up your own AI in Me → AI settings first"))
-      return
-    }
+    guard posts.contains(where: { $0.id == p.id }) else { return }   // removed while the server was asked
+    guard mayGo(p.id) else { return }
     set(p.id) { $0.stage = .frames }
     do {
       let b = try await ensureBatch()
@@ -316,6 +338,8 @@ final class CardImportFlow: ObservableObject {
       if let d = prepared.durationSec { body["duration_sec"] = d }
       if let transcript { body["transcript"] = transcript }
       if let text = p.pageText { body["page_text"] = text }
+      guard mayGo(p.id) else { return }   // changed while the frames were made
+      let to = agreed
       if let key = to?.key { body["ai"] = key }
       let item: ImportItem
       do {

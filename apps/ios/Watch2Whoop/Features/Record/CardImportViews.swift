@@ -100,6 +100,10 @@ struct AddPostView: View {
       VStack(alignment: .leading, spacing: 12) {
         Text(tr("来自 \(flow.creator.name)", "From \(flow.creator.name)")).font(Typo.caption).foregroundColor(Palette.text2)
         if !flow.posts.isEmpty { progress }
+        if !flow.room {   // the limit stops new posts, not the ones that wait
+          if flow.canStart { start }
+          ImportNote(text: tr("一次导入最多 \(flow.limits.maxItems) 条，这次已经满了。", "An import takes at most \(flow.limits.maxItems) posts, and this one is full."))
+        }
         if !flow.earlier.isEmpty { earlier }
         if flow.room { compose }
       }
@@ -224,15 +228,20 @@ struct AddPostView: View {
                   subtitle: tr("在这台手机上识别，声音不上传；能帮 AI 找到每个动作的讲解位置", "Recognised on this phone, the audio is not uploaded; it helps the AI find where each exercise is explained"), isOn: $flow.listen)
       }
     }
+    start
+    if !flow.running {
+      SecondaryButton(icon: .plus, title: tr("再加一条帖子", "Add another post"), background: Palette.inSheet) { submit(start: false) }
+    }
+  }
+
+  /// Which AI gets the posts and on whose bill, right above the button that sends them.
+  @ViewBuilder private var start: some View {
     if let r = flow.reader, !r.ready {
       if flow.held == nil { Banner(text: r.message ?? tr("先在「我 → AI 设置」里接入你自己的 AI", "Set up your own AI in Me → AI settings first"), tone: .mid) }
     } else {
       ImportNote(text: ImportReader.note(flow.reader))
     }
     PrimaryButton(title: tr("开始识别", "Start reading"), busy: loading) { submit(start: true) }
-    if !flow.running {
-      SecondaryButton(icon: .plus, title: tr("再加一条帖子", "Add another post"), background: Palette.inSheet) { submit(start: false) }
-    }
   }
 
   @ViewBuilder private var linkNote: some View {
@@ -325,7 +334,7 @@ struct AddPostView: View {
 
   /// Hands the post in the form over; `start` also begins reading.
   private func submit(start: Bool) {
-    if let m = media {
+    if let m = media, flow.room {
       var url: String?
       var text: String?
       if !link.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
