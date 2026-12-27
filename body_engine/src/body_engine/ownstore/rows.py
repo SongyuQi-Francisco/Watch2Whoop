@@ -120,7 +120,9 @@ def checkins(conn: psycopg.Connection, user_id: int, start: date, end: date) -> 
 
 # ---------------------------------------------------------------- exercise library
 def exercises(conn: psycopg.Connection, user_id: int) -> list[dict]:
-    """The user's exercise library in the shape of sparky_client.exercises()."""
+    """The user's exercise library in the shape of sparky_client.exercises(). source_id: w2w:<catalog slug> for an
+    exercise made for a catalog exercise (the form SparkyFitness keeps it in), so both stores link the same way."""
     rows = conn.execute("SELECT * FROM user_exercises WHERE user_id = %s ORDER BY name, id", (user_id,)).fetchall()
-    return [{"id": r["id"], "name": r["name"], "category": r["category"], "modality": r["modality"], "source_id": None,
+    return [{"id": r["id"], "name": r["name"], "category": r["category"], "modality": r["modality"],
+             "source_id": f"w2w:{r['catalog_slug']}" if r["catalog_slug"] else None,
              "primary_muscles": list(r["primary_muscles"] or []), "description": r["description"]} for r in rows]

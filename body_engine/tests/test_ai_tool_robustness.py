@@ -153,7 +153,14 @@ class FakeSparky:
         if path == "/exercise-preset-entries":
             return {"id": "ws-1", "name": body["name"], "exercises": [
                 {"exercise_snapshot": {"name": e["exercise_id"]}, "sets": e["sets"]} for e in body["exercises"]]}
+        if (method, path) == ("POST", "/exercises"):   # a new library exercise is listed from then on
+            ex = {"id": f"new-{len(self.library)}", **body}
+            self.library.append(ex)
+            return ex
         return None
+
+    def created(self):
+        return [body for method, path, body in self.writes if (method, path) == ("POST", "/exercises")]
 
 
 LIBRARY = ["杠铃深蹲", "器械腿屈伸", "硬拉", "高位下拉", "器械腿弯举", "坐姿划船", "哑铃卧推"]
@@ -215,3 +222,119 @@ def test_log_workout_unknown_name_error_lists_the_closest(conn, uid):
     with pytest.raises(ValueError, match="对不上") as e:
         sparky_write.log_workout(conn, uid, w, client=FakeSparky(LIBRARY))
     assert '"candidates": []' not in str(e.value) and "杠铃深蹲" in str(e.value)
+
+
+# ---------- log_workout: whatever search_exercises returns can be logged (FB-26, FB-28, FB-29) ----------
+MY_EXERCISE = {"name_zh": "俯身哑铃后束划船", "name_en": "Dumbbell Rear Delt Row", "aliases": ["俯身提拉"],
+               "primary_muscles": ["shoulders"], "secondary_muscles": [], "equipment": ["dumbbell"]}
+
+
+@pytest.fixture(scope="module")
+def my_slug(dsn, uid):
+    """The user's own exercise (my_N), added the way their AI adds one: only the catalog knows it, the log's library does not."""
+    from body_engine.training import custom
+    with psycopg.connect(dsn, row_factory=dict_row) as c:
+        return custom.add(c, uid, MY_EXERCISE, source="ai")["slug"]
+
+
+def _log(conn, uid, fake, *exercises, create=False):
+    """exercises: (name, exercise_id or None)."""
+    d = sparky_write.user_today(conn, uid).isoformat()
+    sets = [{"reps": 12, "weight_kg": 10, "rir": 2, "duration_s": None, "set_type": None, "notes": None}] * 2
+    return sparky_write.log_workout(conn, uid, {
+        "date": d, "name": "肩背", "notes": None, "allow_duplicate": False, "create_missing_exercises": create,
+        "exercises": [{"exercise": n, "exercise_id": i, "notes": None, "sets": sets} for n, i in exercises]}, client=fake)
+
+
+def _logged_ids(fake):
+    return [[e["exercise_id"] for e in body["exercises"]] for _, path, body in fake.writes if path == "/exercise-preset-entries"]
+
+
+def _found(conn, uid, fake, query, slug):
+    return next(x for x in sparky_write.search_exercises(conn, uid, query, client=fake) if x["slug"] == slug)
+
+
+def test_fb29_own_exercise_from_search_is_logged_by_its_id(conn, uid, my_slug):
+    fake = FakeSparky(LIBRARY)
+    found = _found(conn, uid, fake, "后束", my_slug)
+    assert found["exercise_id"] == my_slug and found["name"] == "俯身哑铃后束划船"   # not in the log's library: search gives my_N
+    # the three calls of the report: Chinese name + ID, English name + ID, and the ID with any wording
+    res = _log(conn, uid, fake, ("俯身哑铃后束划船", found["exercise_id"]))
+    assert res["new_exercises_in_library"] == ["俯身哑铃后束划船"]
+    (new,) = fake.created()
+    assert new["name"] == "俯身哑铃后束划船" and new["source_id"] == f"w2w:{my_slug}"
+    assert new["primary_muscles"] == ["shoulders"] and new["equipment"] == ["dumbbell"]
+    lib_id = fake.library[-1]["id"]
+    _log(conn, uid, fake, ("Dumbbell Rear Delt Row", my_slug))
+    _log(conn, uid, fake, ("后束划船", my_slug))
+    # by name alone: Chinese, English, and the alias the user says
+    for name in ("俯身哑铃后束划船", "dumbbell rear delt row", "俯身提拉"):
+        _log(conn, uid, fake, (name, None))
+    assert _logged_ids(fake) == [[lib_id]] * 6 and len(fake.created()) == 1   # one library entry, reused every time
+    assert _found(conn, uid, fake, "后束", my_slug)["exercise_id"] == lib_id    # search now answers with the library ID
+
+
+@pytest.mark.parametrize("name,exercise_id,slug,library_name", [
+    ("直臂下压", "straight_arm_pulldown", "straight_arm_pulldown", "直臂下压"),                       # FB-26: the slug as exercise_id
+    ("随便写的名字", "straight_arm_pulldown", "straight_arm_pulldown", "直臂下压"),                   # the ID decides, not the wording
+    ("straight_arm_pulldown", None, "straight_arm_pulldown", "直臂下压"),                              # the slug given as the name
+    ("直臂下拉", None, "straight_arm_pulldown", "直臂下压"),                                           # an alias
+    ("Straight-Arm Pulldown", None, "straight_arm_pulldown", "直臂下压"),                              # the English name
+    ("俯身哑铃飞鸟（肩后束）", "rear_delt_dumbbell_fly", "rear_delt_dumbbell_fly", "俯身哑铃飞鸟（肩后束）"),   # FB-28
+    ("俯身哑铃飞鸟", None, "rear_delt_dumbbell_fly", "俯身哑铃飞鸟（肩后束）"),                        # the standard name without its bracket
+    ("Rear Delt Fly", "an-id-that-does-not-exist", "rear_delt_dumbbell_fly", "俯身哑铃飞鸟（肩后束）"),   # a stale ID falls back to the name
+])
+def test_fb26_fb28_catalog_exercise_is_logged_without_being_in_the_library(conn, uid, name, exercise_id, slug, library_name):
+    fake = FakeSparky(LIBRARY)
+    res = _log(conn, uid, fake, (name, exercise_id))     # create_missing_exercises stays false: it is not a new exercise
+    (new,) = fake.created()
+    assert new["name"] == library_name and new["source_id"] == f"w2w:{slug}"
+    assert res["new_exercises_in_library"] == [library_name]
+    assert _logged_ids(fake) == [[fake.library[-1]["id"]]]
+
+
+def test_the_same_new_catalog_exercise_twice_in_a_workout_is_one_library_entry(conn, uid):
+    fake = FakeSparky([])
+    _log(conn, uid, fake, ("直臂下压", "straight_arm_pulldown"), ("直臂下拉", None), ("高位下拉", None))
+    assert [b["name"] for b in fake.created()] == ["直臂下压", "高位下拉（正手，略宽于肩）"]   # under the catalog's standard name
+    (ids,) = _logged_ids(fake)
+    assert ids[0] == ids[1] != ids[2]
+
+
+def test_library_entry_made_for_a_catalog_exercise_is_found_again_after_a_rename(conn, uid):
+    # the entry carries source_id w2w:<slug>: found by the slug even when its name no longer says so
+    library = [{"id": "ex-renamed", "name": "我改过名字的下压", "category": "strength", "description": None,
+                "source_id": "w2w:straight_arm_pulldown"}]
+    fake = FakeSparky([])
+    fake.library = library
+    _log(conn, uid, fake, ("直臂下压", "straight_arm_pulldown"))
+    _log(conn, uid, fake, ("直臂下压", None))
+    assert _logged_ids(fake) == [["ex-renamed"]] * 2 and fake.created() == []
+
+
+def test_a_loose_guess_is_not_written(conn, uid):
+    # "卧推" only matches the alias "卧推（杠铃）" once its bracket is dropped: offered as candidates, never logged as a guess
+    fake = FakeSparky(LIBRARY)
+    with pytest.raises(ValueError, match="对不上") as e:
+        _log(conn, uid, fake, ("卧推", None))
+    assert "哑铃卧推" in str(e.value) and fake.writes == []
+
+
+def test_unknown_name_offers_catalog_names_even_with_an_empty_library(conn, uid):
+    fake = FakeSparky([])
+    with pytest.raises(ValueError, match="对不上") as e:
+        _log(conn, uid, fake, ("直臂", "an-id-that-does-not-exist"))
+    assert '"candidates": []' not in str(e.value) and "直臂下压" in str(e.value) and fake.writes == []
+    # a new exercise still needs the user's confirmation, and is created under the name given
+    res = _log(conn, uid, fake, ("我自己编的动作", None), create=True)
+    assert res["new_exercises_in_library"] == ["我自己编的动作"] and "source_id" not in fake.created()[0]
+
+
+def test_banned_catalog_exercise_is_refused_by_its_slug(conn, uid):
+    conn.execute("""INSERT INTO exercise_meta (user_id, exercise_ref, name_zh, status, reason)
+                    VALUES (%s, 'upright_row', '直立划船', 'banned', '肩峰撞击') ON CONFLICT DO NOTHING""", (uid,))
+    for name, exercise_id in (("随便写的名字", "upright_row"), ("upright_row", None), ("Upright Row", None)):
+        fake = FakeSparky(LIBRARY)
+        with pytest.raises(PermissionError, match="拒绝写入"):
+            _log(conn, uid, fake, ("高位下拉", None), (name, exercise_id))
+        assert fake.writes == []   # nothing was written, not even the allowed exercise or a library entry

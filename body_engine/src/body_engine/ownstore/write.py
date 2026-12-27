@@ -134,10 +134,15 @@ class OwnBackend:
     def library(self) -> list[dict]:
         return R.exercises(self.conn, self.user_id)
 
-    def create_exercise(self, name: str) -> dict:
-        eid = _new_id()
+    def create_exercise(self, name: str, catalog_row: dict | None = None) -> dict:
+        """A new library exercise: a catalog exercise logged for the first time (its category, modality, primary muscles
+        and catalog_slug), or a name the user confirmed as new."""
+        from ..assistant.sparky_write import CATALOG_EXERCISE_NOTE
+        eid, c = _new_id(), catalog_row or {}
         _insert(self.conn, "user_exercises", self.user_id, {
-            "id": eid, "name": name, "category": "strength", "modality": "weight_reps", "description": EXERCISE_NOTE})
+            "id": eid, "name": name, "category": c.get("category") or "strength", "modality": c.get("modality") or "weight_reps",
+            "primary_muscles": list(c.get("primary_muscles") or []), "catalog_slug": c.get("slug"),
+            "description": CATALOG_EXERCISE_NOTE if catalog_row else EXERCISE_NOTE})
         return {"id": eid, "name": name}
 
     # ---------------------------------------------------------------- workouts
