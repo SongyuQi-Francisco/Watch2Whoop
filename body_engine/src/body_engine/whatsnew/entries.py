@@ -25,6 +25,8 @@ class Entry:
 
 
 ENTRIES: tuple[Entry, ...] = (
+    Entry(date(2026, 12, 27), "AI 助手记训练时，动作库里搜得到的动作和你自己加的动作都能直接记上了。",
+          "Your AI assistant can now log any exercise it finds in the library, including the ones you added yourself."),
     Entry(date(2026, 12, 22), "iPhone 上点一下 Jarvis 键直接进对话，网慢或没网也能先把话写好。",
           "Tap Jarvis once on iPhone to open the chat and start typing, even offline."),
     Entry(date(2026, 12, 22), "iPhone 今天页多了睡眠时长和负荷目标，点 HRV、静息心率或步数看趋势。",

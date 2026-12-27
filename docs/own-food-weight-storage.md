@@ -26,7 +26,7 @@
 | 位置 | 用法 |
 |---|---|
 | `sparky_client.py` | HTTP 客户端、每人的只读 / 读写 key、`link_state`；读函数 `training_log`、`food_entries`、`nutrition`、`weight`、`exercises`、`workout_presets`、`workout_plans`、`goal_for_date` |
-| `assistant/sparky_write.py` | 所有写：`log_food`、`log_workout`、`log_weight`、`update_food_entry`、`update_set`、`undo_entry`、`delete_food_entry`、`rollback`，还有动作匹配 / 禁用检查（`exercise_index`、`resolve_exercise`、`search_exercises`） |
+| `assistant/sparky_write.py` | 所有写：`log_food`、`log_workout`、`log_weight`、`update_food_entry`、`update_set`、`undo_entry`、`delete_food_entry`、`rollback`，还有动作匹配 / 禁用检查（`exercise_index`、`resolve_exercise`、`match_exercise`、`search_exercises`） |
 | `assistant/sparky_tools.py` | 读工具 `get_training_log`、`get_nutrition`、`get_weight` |
 | `assistant/butler_tools.py` | 写工具定义：`log_food`、`log_workout`、`log_weight`、`undo_sparky_entry`、`update_food_entry`、`update_training_set`、`search_exercises`、`rollback_write`、`combine_food_entries`、`log_meal_template`、`undo_meal_log`、`log_recipe` |
 | `assistant/meals.py`、`recipes.py`、`food_combine.py` | 快捷记餐、记食谱（走 `log_food`），合并 / 拆开当天饮食（直接建 / 删条目），食谱镜像成 SparkyFitness meal |
@@ -114,7 +114,7 @@
 
 SparkyFitness 里每人「我的动作」（迁移来的 + 记训练时新建的）。保留 id，因为 `exercise_meta.app_exercise_id`、训练记录、计划镜像都引用它。
 
-列：`id TEXT`（主键 `(user_id, id)`）、`user_id`、`name`、`category`、`modality`、`primary_muscles TEXT[]`、`description`、`catalog_slug`（对上 `exercise_catalog` 的动作，`link-exercises` 会填）、`origin`、`synced_at`、时间戳。
+列：`id TEXT`（主键 `(user_id, id)`）、`user_id`、`name`、`category`、`modality`、`primary_muscles TEXT[]`、`description`、`catalog_slug`（对上动作库的动作：`log_workout` 第一次记一个动作库动作、把它加进来时填，自建动作是 `my_N`；读出来是 `source_id = w2w:<slug>`，和 SparkyFitness 里的写法一样）、`origin`、`synced_at`、时间戳。
 
 和现有动作表的关系：`exercise_catalog` 是共享字典，`custom_exercises`（#189）是用户用 AI / 页面加的自己的动作，`exercise_meta` 是每人的禁用 / 小心标记。第 3 期起动作匹配（`exercise_index`）读 `user_exercises` 代替 SparkyFitness 动作库；第 4 期之后新建的「记录用动作」直接写 `custom_exercises`，`user_exercises` 只留历史（以后可以合并成一张，不在本次范围）。
 

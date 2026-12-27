@@ -515,12 +515,12 @@ def test_only_mode_weight_and_workouts_without_sparkyfitness(conn, flag_state, m
     assert sparky_client.weight(reader, d, d) == [{"date": d.isoformat(), "weight_kg": 89}]
 
     with pytest.raises(ValueError, match="对不上"):
-        sparky_write.log_workout(conn, uid, _workout(d, ("哑铃卧推", [(10, 20)]), create=False))
-    wk = sparky_write.log_workout(conn, uid, _workout(d, ("哑铃卧推", [(10, 20), (8, 22.5)])))
-    assert wk["new_exercises_in_library"] == ["哑铃卧推"] and wk["created"]["exercises"] == [{"name": "哑铃卧推", "sets": 2}]
-    assert sparky_write.log_workout(conn, uid, _workout(d, ("哑铃卧推", [(10, 20)])))["skipped_duplicate"]
+        sparky_write.log_workout(conn, uid, _workout(d, ("自编动作一号", [(10, 20)]), create=False))
+    wk = sparky_write.log_workout(conn, uid, _workout(d, ("自编动作一号", [(10, 20), (8, 22.5)])))
+    assert wk["new_exercises_in_library"] == ["自编动作一号"] and wk["created"]["exercises"] == [{"name": "自编动作一号", "sets": 2}]
+    assert sparky_write.log_workout(conn, uid, _workout(d, ("自编动作一号", [(10, 20)])))["skipped_duplicate"]
     log = sparky_client.training_log(reader, d, d)
-    assert [(s["id"], [x["name"] for x in s["exercises"]]) for s in log] == [(wk["created"]["id"], ["哑铃卧推"])]
+    assert [(s["id"], [x["name"] for x in s["exercises"]]) for s in log] == [(wk["created"]["id"], ["自编动作一号"])]
     sets = log[0]["exercises"][0]["sets"]
     assert [(x["set"], x["reps"], x["weight_kg"]) for x in sets] == [(1, 10, 20), (2, 8, 22.5)]
     assert sparky_write.update_set(conn, uid, d.isoformat(), sets[1]["id"], 9, None, None)["updated"]["now"]["reps"] == 9
@@ -532,8 +532,51 @@ def test_only_mode_weight_and_workouts_without_sparkyfitness(conn, flag_state, m
     assert _count(conn, "logged_workouts", uid) == 0 and _count(conn, "logged_workout_sets", uid) == 0
     restored = sparky_write.rollback(conn, uid, "session", "delete", session, None)["restored"]
     again = sparky_client.training_log(reader, d, d)
-    assert [s["id"] for s in again] == [restored] and again[0]["exercises"][0]["name"] == "哑铃卧推"
+    assert [s["id"] for s in again] == [restored] and again[0]["exercises"][0]["name"] == "自编动作一号"
     assert [x["reps"] for x in again[0]["exercises"][0]["sets"]] == [9]
+
+
+def test_only_mode_logs_what_search_exercises_returns(conn, flag_state, monkeypatch):
+    """FB-26 / FB-28 / FB-29 on the own tables: a catalog exercise or the user's own my_N that search_exercises lists can be
+    logged by its exercise_id; it joins user_exercises once (catalog_slug), and later logs and searches find that entry."""
+    from body_engine.training import custom
+    uid = _user(conn, "only-catalog")
+    _no_sparky(monkeypatch)
+    flag_state(source.ONLY_FLAG)
+    days = [_today() - timedelta(days=n) for n in range(1, 6)]
+    mine = custom.add(conn, uid, {"name_zh": "俯身哑铃后束划船", "name_en": "Dumbbell Rear Delt Row", "aliases": ["俯身提拉"],
+                                  "primary_muscles": ["shoulders"], "secondary_muscles": [], "equipment": ["dumbbell"]}, source="ai")
+
+    def found():
+        return next(x for x in sparky_write.search_exercises(conn, uid, "后束") if x["slug"] == mine["slug"])
+
+    def log(d, name, exercise_id):
+        w = _workout(d, (name, [(12, 10)]), create=False)
+        w["exercises"][0]["exercise_id"] = exercise_id
+        return sparky_write.log_workout(conn, uid, w)
+
+    assert found()["exercise_id"] == mine["slug"]                       # nothing logged yet: search answers with my_N
+    res = log(days[0], "俯身哑铃后束划船", mine["slug"])
+    assert res["created"]["exercises"] == [{"name": "俯身哑铃后束划船", "sets": 1}]
+    assert res["new_exercises_in_library"] == ["俯身哑铃后束划船"]
+    (row,) = conn.execute("SELECT * FROM user_exercises WHERE user_id = %s", (uid,)).fetchall()
+    assert (row["name"], row["catalog_slug"], row["primary_muscles"]) == ("俯身哑铃后束划船", mine["slug"], ["shoulders"])
+    assert found()["exercise_id"] == row["id"]                          # search now answers with the library ID
+
+    log(days[1], "Dumbbell Rear Delt Row", mine["slug"])                # the other calls of FB-29: same entry
+    log(days[2], "俯身提拉", None)                                       # the alias the user says, no ID
+    custom.update(conn, uid, mine["id"], {"name_zh": "俯身后束划船"})     # renamed in 我的动作: catalog_slug still links it
+    log(days[3], "俯身后束划船", mine["slug"])
+    assert _count(conn, "user_exercises", uid) == 1 and _count(conn, "logged_workouts", uid) == 4
+
+    res = log(days[4], "直臂下压", "straight_arm_pulldown")              # FB-26: a shared catalog exercise by its slug
+    assert res["new_exercises_in_library"] == ["直臂下压"]
+    log(days[3], "直臂下拉", None)                                       # its alias on another day: the same entry
+    rows = conn.execute("SELECT name, catalog_slug FROM user_exercises WHERE user_id = %s", (uid,)).fetchall()
+    assert {(r["name"], r["catalog_slug"]) for r in rows} == {("俯身哑铃后束划船", mine["slug"]), ("直臂下压", "straight_arm_pulldown")}
+    with pytest.raises(ValueError, match="对不上"):                     # in neither: still asks, nothing is created
+        log(days[4], "谁也不认识的动作", "an-id-that-does-not-exist")
+    assert _count(conn, "user_exercises", uid) == 2
 
 
 def test_only_mode_merge_and_split(conn, flag_state, monkeypatch):
@@ -593,7 +636,8 @@ def test_only_mode_today_page_training_week_and_day(conn, flag_state, monkeypatc
     week = views.training_week(conn, uid, uid, d)        # no plan anywhere: the page offers the splits, log "connected"
     assert week["plan"] is None and week["available_splits"] and week["sparky"]["state"] == "connected"
     day = views.training_today(conn, uid, uid, d)
-    assert [x["name"] for s in day["logged"] for x in s["exercises"]] == ["哑铃卧推"] and not day["sparky"]["can_connect"]
+    # an everyday name of a catalog exercise is logged under the catalog's standard name
+    assert [x["name"] for s in day["logged"] for x in s["exercises"]] == ["哑铃平板卧推"] and not day["sparky"]["can_connect"]
 
 
 def test_only_mode_change_portion_api(conn, dsn, flag_state, monkeypatch):

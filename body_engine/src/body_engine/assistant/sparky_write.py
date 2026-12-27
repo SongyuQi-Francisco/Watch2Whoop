@@ -7,7 +7,9 @@ They use the read-write key (sparky_client.write_client_for_user) and check befo
   (only written with allow_duplicates=true). Each entry carries source=body_assistant and a source_id computed from its content, which SparkyFitness uses for idempotency
   (retrying the same entry never writes twice). SparkyFitness requires food entries to hang on a food in the food library, so a custom food is created / reused by content
   (provider_external_id = ba:<content hash>, 1 serving = this portion).
-- Workouts: each exercise is first matched against the SparkyFitness exercise library (ID / name / Chinese and English names and aliases in exercise_meta / the bilingual catalog); a match that is banned
+- Workouts: each exercise is first matched against the log's exercise library (ID / name / Chinese and English names and aliases in exercise_meta / the bilingual catalog);
+  one the library does not have yet but the catalog does (a shared exercise or the user's own my_N, by the slug search_exercises returns as exercise_id or by an exact
+  name / alias) joins the library under its catalog name (match_exercise; FB-26 / FB-28 / FB-29), only a name nobody knows needs create_missing_exercises; a match that is banned
   (marked banned in exercise_meta or 【禁用】 in the SparkyFitness description) rejects the whole call with the reason; the same exercise already logged that day is treated as a duplicate and skipped.
 - Weight: an existing different value on the same day is not overwritten (only with overwrite=true), an identical one is skipped.
 Edit / delete (issue #30, any source; deletes ask the user first): update_food_entry, update_set, undo_entry (food entry by id or an exact
@@ -37,6 +39,11 @@ from ..weightlog import store as weight_store
 from . import writelog
 
 SOURCE = "body_assistant"
+# source_id of a library exercise made for a catalog exercise: w2w:<slug> (training/plans.ensure_sparky_exercise, log_workout;
+# the own user_exercises carry the slug in catalog_slug and read back the same way), bm:<slug> from the first migration script
+CATALOG_SOURCE_PREFIXES = ("w2w:", "bm:")
+CATALOG_EXERCISE_NOTE = "Watch2Whoop 动作库同步"   # description of a library exercise made for a catalog exercise (as plans.py writes)
+CATALOG_CANDIDATE_MIN_RATIO = 0.5   # difflib ratio from which a curated / own catalog name is offered as "did you mean"
 MEALS = {"breakfast": "早餐", "lunch": "午餐", "dinner": "晚餐", "snacks": "加餐 / 零食"}
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 MAX_BACKDATE_DAYS = 60
@@ -219,6 +226,8 @@ def _meta_names(m: dict) -> list[str]:
 def banned_reason(idx: dict, name: str, exercise_id: str | None) -> str | None:
     """Whether this exercise is banned: exercise_meta (by ID or name / alias) or 【禁用】 in the SparkyFitness description."""
     metas = [idx["meta_by_app_id"].get(exercise_id)] if exercise_id else []
+    if exercise_id:   # search_exercises gives the catalog slug as exercise_id while the exercise is not in the log's library
+        metas += [m for m in idx["meta"] if m["exercise_ref"] == exercise_id]
     metas += [m for m in idx["meta"] if any(_norm(n) == _norm(name) for n in _meta_names(m))]
     for m in metas:
         if m and m["status"] == "banned":
@@ -246,10 +255,12 @@ def _library_for_catalog_row(idx: dict, row: dict) -> list[dict]:
     """The user's library entries that are this catalog exercise: linked by exercise_meta, or named like one of its names."""
     from ..training.catalog import norm as cnorm, strip_paren as cstrip
     ids = {m["app_exercise_id"] for m in idx["meta"] if m.get("app_exercise_id") and m.get("exercise_ref") == row["slug"]}
+    refs = {prefix + row["slug"] for prefix in CATALOG_SOURCE_PREFIXES}
     forms = [row["name_zh"], row["name_en"], *(row.get("aliases") or [])]
     names = {cnorm(x) for x in forms if x} | {cnorm(cstrip(x)) for x in forms if x}
     names.discard("")
-    return [e for e in idx["library"] if e["id"] in ids or cnorm(e["name"]) in names or cnorm(cstrip(e["name"])) in names]
+    return [e for e in idx["library"] if e["id"] in ids or e.get("source_id") in refs
+            or cnorm(e["name"]) in names or cnorm(cstrip(e["name"])) in names]
 
 
 def _closest(idx: dict, queries: list[str], limit: int) -> list[str]:
@@ -264,13 +275,11 @@ def _closest(idx: dict, queries: list[str], limit: int) -> list[str]:
     return [name for _, name in scored[:limit]]
 
 
-def resolve_exercise(idx: dict, name: str, exercise_id: str | None) -> tuple[dict | None, list[str]]:
-    """Exercise name -> SparkyFitness exercise. Returns (exercise or None, candidate names). Order: ID -> name -> exercise_meta name / alias ->
-    name without brackets -> the bilingual catalog (an everyday Chinese or English name or alias leads to a catalog exercise, and that one
-    to the library entry). Without a match the candidates are the library names that contain it, filled up with the most similar ones."""
+def _library_hits(idx: dict, name: str) -> tuple[list[dict], list[dict]]:
+    """Library entries this name means, and the catalog rows it was looked up through (only filled when nothing matched
+    directly). Order: name -> exercise_meta name / alias -> name without brackets -> the bilingual catalog (an everyday
+    Chinese or English name or alias leads to a catalog exercise, and that one to the library entry)."""
     lib = idx["library"]
-    if exercise_id:
-        return idx["by_id"].get(exercise_id), []
     n = _norm(name)
     hits = [e for e in lib if _norm(e["name"]) == n]
     if not hits:
@@ -288,14 +297,122 @@ def resolve_exercise(idx: dict, name: str, exercise_id: str | None) -> tuple[dic
                 if e["id"] not in seen:
                     seen.add(e["id"])
                     hits.append(e)
-    if len(hits) == 1:
-        return hits[0], []
+    return hits, rows
+
+
+def _library_candidates(idx: dict, name: str, hits: list[dict], rows: list[dict]) -> list[str]:
+    """Names to offer when a name is not exactly one library entry: the several it matched, else the library names that
+    contain it, filled up with the most similar ones."""
+    lib, n = idx["library"], _norm(name)
     cands = [e["name"] for e in hits] or [e["name"] for e in lib if n and (n in _norm(e["name"]) or _strip_paren(e["name"]) in n)]
     cands = cands[:8]
     if len(cands) < 5 and lib:   # nothing (or little) contains the name: offer the most similar ones instead of an empty list
         queries = [name, *(x for r in rows for x in (r["name_zh"], r["name_en"]))]
         cands += [c for c in _closest(idx, queries, 5) if c not in cands][:5 - len(cands)]
-    return None, cands
+    return cands
+
+
+def resolve_exercise(idx: dict, name: str, exercise_id: str | None) -> tuple[dict | None, list[str]]:
+    """Exercise name -> the exercise in the log's library (SparkyFitness, or the own user_exercises). Returns (exercise or
+    None, candidate names). Order: ID -> the steps of _library_hits. An ID the library does not have (a catalog slug, a stale
+    ID) does not end the search: the name is tried next. Without a match the candidates are the library names that contain
+    the name, filled up with the most similar ones. match_exercise() adds the catalog exercises that are not in the library yet."""
+    if exercise_id and (hit := idx["by_id"].get(exercise_id)):
+        return hit, []
+    hits, rows = _library_hits(idx, name)
+    if len(hits) == 1:
+        return hits[0], []
+    return None, _library_candidates(idx, name, hits, rows)
+
+
+def _catalog_candidates(idx: dict, name: str, limit: int) -> list[str]:
+    """Catalog names like the asked name, for an exercise that is in neither the library nor the catalog: names (or aliases)
+    that contain it or are contained in it first, then the most similar among the curated exercises and the user's own ones
+    (the imported thousands would only add look-alikes). Best first; curated and own exercises before imported ones."""
+    from ..training.catalog import norm as cnorm
+    q = cnorm(name)
+    if not q:
+        return []
+    scored: list[tuple[int, int, float, str]] = []
+    for r in idx.get("catalog") or []:
+        forms = [f for f in (cnorm(x) for x in (r["name_zh"], r["name_en"], *(r.get("aliases") or [])) if x) if f]
+        contains = any(q in f or (len(f) >= 2 and f in q) for f in forms)
+        ours = r.get("source") in ("curated", "user_custom")
+        if not contains and not ours:
+            continue
+        score = max((difflib.SequenceMatcher(None, q, f).ratio() for f in forms), default=0.0)
+        if contains or score >= CATALOG_CANDIDATE_MIN_RATIO:
+            scored.append((0 if contains else 1, 0 if ours else 1, -score, r["name_zh"]))
+    return list(dict.fromkeys(n for *_, n in sorted(scored)))[:limit]
+
+
+def _names_catalog_row(row: dict, meta: dict | None, name: str) -> bool:
+    """Whether a name is this catalog exercise for a write: its slug, a full name or alias (the user's own names for it
+    too), or its standard name with a bracketed note left out on either side ("俯身哑铃飞鸟" for "俯身哑铃飞鸟（肩后束）").
+    An alias that only matches without its bracket ("卧推" for the alias "卧推（杠铃）") is a guess: fine for a search,
+    not for writing sets under it."""
+    from ..training.catalog import norm as cnorm, strip_paren as cstrip
+    own = [] if not meta or meta.get("inherited_from") else [meta.get("name_zh"), meta.get("name_en"), *(meta.get("aliases") or [])]
+    full = {cnorm(x) for x in (row["slug"], row["name_zh"], row["name_en"], *(row.get("aliases") or []), *own) if x}
+    standard = {cnorm(cstrip(x)) for x in (row["name_zh"], row["name_en"]) if x}
+    n, short = cnorm(name), cnorm(cstrip(name))
+    return bool(n) and (n in full or n in standard or (bool(short) and (short in full or short in standard)))
+
+
+def match_exercise(conn, user_id: int, idx: dict, name: str, exercise_id: str | None = None) -> dict:
+    """What log_workout writes one exercise under, so that whatever search_exercises returns can be logged (FB-26, FB-28,
+    FB-29: search knows the whole catalog and the user's own exercises, the log's library only what was logged or planned
+    before). Returns {"hit": library exercise or None, "catalog": the catalog exercise (shared, or the user's own my_N) it
+    is, or None, "banned": the reason when the user's rules ban that catalog exercise (a variant of a banned exercise
+    included), "candidates": names to offer when it stays unknown}. hit None with a catalog row = a known exercise that is
+    not in the library yet: log_workout adds it (no create_missing_exercises needed, it is not a new exercise).
+
+    Order: exercise_id as a library ID (also as search's `custom:<id>`) -> exercise_id as a catalog slug -> the name in the
+    library (resolve_exercise's steps) -> the name in the catalog (training/catalog.resolve_with_candidates, the resolver
+    behind search_exercises / get_exercise: slug, Chinese / English name, alias, the user's own names for it)."""
+    from ..training import catalog as tr_catalog
+    out = {"hit": None, "catalog": None, "banned": None, "candidates": []}
+    ref = str(exercise_id or "").strip()
+    row = meta = None
+    if ref:
+        hit = idx["by_id"].get(ref)
+        if hit is None and ref.startswith(tr_catalog.LOG_PREFIX):
+            hit = idx["by_id"].get(ref[len(tr_catalog.LOG_PREFIX):])
+        if hit is not None:
+            return {**out, "hit": hit}
+        r, m, _ = tr_catalog.resolve_with_candidates(conn, user_id, ref)
+        if r is not None and (r["slug"].lower() == ref.lower() or (m or {}).get("app_exercise_id") == ref):
+            row, meta = r, m   # any other answer took the ID for a name: the name the caller gave decides instead
+    if row is None:
+        hits, rows = _library_hits(idx, name)
+        if len(hits) == 1:
+            return {**out, "hit": hits[0]}
+        if hits:   # several library entries carry this name: the caller picks one
+            return {**out, "candidates": _library_candidates(idx, name, hits, rows)}
+        row, meta, several = tr_catalog.resolve_with_candidates(conn, user_id, name)
+        if row is None or several or not _names_catalog_row(row, meta, name):
+            # nothing by that name, several catalog exercises share it, or only a loose match (a guess is not written)
+            cands = list(dict.fromkeys([*list(several)[:5], *_library_candidates(idx, name, [], rows)[:5]]))
+            cands += [c for c in _catalog_candidates(idx, name, 8) if c not in cands][:5]
+            return {**out, "candidates": cands}
+    out["catalog"] = row
+    if meta and meta.get("status") == "banned":
+        out["banned"] = f"{row['name_zh']} 是禁用动作" + (f"：{meta['reason']}" if meta.get("reason") else "")
+    entries = _library_for_catalog_row(idx, row)
+    if len(entries) > 1:   # several library entries are this catalog exercise: the linked one, else the one named like it
+        linked = {(meta or {}).get("app_exercise_id")} - {None}
+        refs = {prefix + row["slug"] for prefix in CATALOG_SOURCE_PREFIXES}
+        for narrower in ([e for e in entries if e["id"] in linked], [e for e in entries if e.get("source_id") in refs],
+                         [e for e in entries if _norm(e["name"]) == _norm(row["name_zh"])]):
+            if len(narrower) == 1:
+                entries = narrower
+                break
+    if len(entries) == 1:
+        out["hit"] = entries[0]
+    elif entries:
+        out["catalog"] = None
+        out["candidates"] = [e["name"] for e in entries][:8]
+    return out
 
 
 def search_exercises(conn, user_id: int, query: str | None = "", client=None,
@@ -412,6 +529,12 @@ def _banned_message(reasons: list[str]) -> str:
             "请把禁用动作去掉（或换成替代动作，get_exercise_rules 看要点）再记。")
 
 
+def _link_meta(conn, user_id: int, slug: str, exercise_id) -> None:
+    """The user's exercise_meta row of this catalog exercise (when there is one without a library ID) now points at it."""
+    conn.execute("UPDATE exercise_meta SET app_exercise_id = %s WHERE user_id = %s AND exercise_ref = %s AND app_exercise_id IS NULL",
+                 (str(exercise_id), user_id, slug))
+
+
 def log_workout(conn: psycopg.Connection, user_id: int, a: dict, client=None) -> dict:
     d = check_date(conn, user_id, a["date"])
     if not a["exercises"]:
@@ -430,18 +553,21 @@ def log_workout(conn: psycopg.Connection, user_id: int, a: dict, client=None) ->
     be = backend(conn, user_id, client)
     idx = exercise_index(conn, user_id, be)
     # Check all exercises (a banned one rejects the whole call), then write
+    from ..training import catalog as tr_catalog
     banned, unknown, resolved = [], [], []
-    for ex in a["exercises"]:
-        if reason := banned_reason(idx, ex["exercise"], ex.get("exercise_id")):
-            banned.append(reason)
-            continue
-        hit, cands = resolve_exercise(idx, ex["exercise"], ex.get("exercise_id"))
-        if hit and (reason := banned_reason(idx, hit["name"], hit["id"])):
-            banned.append(reason)
-            continue
-        if hit is None and not a["create_missing_exercises"]:
-            unknown.append({"exercise": ex["exercise"], "candidates": cands})
-        resolved.append((ex, hit))
+    with tr_catalog.lookup_scope():   # the catalog and the user's own exercises are read once for the whole workout
+        for ex in a["exercises"]:
+            if reason := banned_reason(idx, ex["exercise"], ex.get("exercise_id")):
+                banned.append(reason)
+                continue
+            m = match_exercise(conn, user_id, idx, ex["exercise"], ex.get("exercise_id"))
+            hit = m["hit"]
+            if reason := m["banned"] or (hit and banned_reason(idx, hit["name"], hit["id"])):
+                banned.append(reason)
+                continue
+            if hit is None and m["catalog"] is None and not a["create_missing_exercises"]:
+                unknown.append({"exercise": ex["exercise"], "candidates": m["candidates"]})
+            resolved.append((ex, hit, m["catalog"]))
     if banned:
         raise PermissionError(_banned_message(banned))
     if unknown:
@@ -449,18 +575,26 @@ def log_workout(conn: psycopg.Connection, user_id: int, a: dict, client=None) ->
                          + "。用候选里的名字或 exercise_id 再试；确实是新动作就让用户确认后用 create_missing_exercises=true")
     existing = be.workout_day(d)
     done_ids = set().union(*(_session_exercise_ids(s) for s in existing)) if existing else set()
-    exercises, created_ex = [], []
-    for i, (ex, hit) in enumerate(resolved):
-        if hit is None:  # New exercise confirmed by the user: create it in SparkyFitness
-            hit = be.create_exercise(ex["exercise"].strip())
-            created_ex.append(hit["name"])
+    exercises, created_ex, added = [], [], {}
+    for i, (ex, hit, row) in enumerate(resolved):
+        if hit is None:
+            # A catalog exercise (shared, or the user's own my_N) logged for the first time joins the library under its
+            # catalog name; anything else is a new exercise the user confirmed, created under the name given. Once per
+            # workout: the same exercise listed twice is one library entry.
+            key = ("catalog", row["slug"]) if row else ("name", _norm(ex["exercise"]))
+            if key not in added:
+                added[key] = be.create_exercise(row["name_zh"] if row else ex["exercise"].strip(), catalog_row=row)
+                if row:
+                    _link_meta(conn, user_id, row["slug"], added[key]["id"])
+                created_ex.append(added[key]["name"])
+            hit = added[key]
         exercises.append({
             "exercise_id": hit["id"], "sort_order": i, "duration_minutes": 0, "notes": ex.get("notes"),
             "sets": [{k: v for k, v in {
                 "set_number": n + 1, "set_type": s.get("set_type") or "Working Set", "reps": s.get("reps"),
                 "weight": s.get("weight_kg"), "rir": s.get("rir"), "duration": s.get("duration_s"),
                 "notes": s.get("notes")}.items() if v is not None} for n, s in enumerate(ex["sets"])]})
-    dups = [ex["exercise"] for (ex, _), e in zip(resolved, exercises) if e["exercise_id"] in done_ids]
+    dups = [ex["exercise"] for (ex, *_), e in zip(resolved, exercises) if e["exercise_id"] in done_ids]
     if dups and not a["allow_duplicate"]:
         return {"created": None, "skipped_duplicate": True, "reason":
                 f"{d} 已经记过 {'、'.join(dups)}（可能在 SparkyFitness app 里记过了），当作重复没写；"
@@ -925,10 +1059,20 @@ class SparkyBackend:
     def library(self) -> list[dict]:
         return sparky_client.exercises(self.client)
 
-    def create_exercise(self, name: str) -> dict:
-        return self.client.request("POST", "/exercises", {
-            "name": name, "category": "strength", "source": "custom", "is_custom": True,
-            "modality": "weight_reps", "description": "身体管家记录训练时新建（用户确认过）"}, multipart_field="exerciseData")
+    def create_exercise(self, name: str, catalog_row: dict | None = None) -> dict:
+        """A new library exercise: a catalog exercise logged for the first time (its muscles, equipment and source_id
+        w2w:<slug>, like the ones a saved plan creates), or a name the user confirmed as new."""
+        body = {"name": name, "category": "strength", "source": "custom", "is_custom": True,
+                "modality": "weight_reps", "description": "身体管家记录训练时新建（用户确认过）"}
+        if catalog_row:
+            body.update({k: v for k, v in {
+                "category": catalog_row.get("category"), "modality": catalog_row.get("modality"),
+                "source_id": CATALOG_SOURCE_PREFIXES[0] + catalog_row["slug"], "description": CATALOG_EXERCISE_NOTE,
+                "equipment": catalog_row.get("equipment") or None,
+                "primary_muscles": catalog_row.get("primary_muscles") or None,
+                "secondary_muscles": catalog_row.get("secondary_muscles") or None}.items() if v is not None})
+        new = self.client.request("POST", "/exercises", body, multipart_field="exerciseData")
+        return {**new, "name": new.get("name") or name}
 
     # workouts
     def workout_day(self, d: date) -> list[dict]:
